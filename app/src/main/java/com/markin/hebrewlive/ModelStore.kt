@@ -72,6 +72,36 @@ class ModelStore(context: Context) {
         stage("Q4_0 готова за ${(System.currentTimeMillis() - t0) / 1000} с")
     }
 
+    // ---- Gemma 4 for LiteRT-LM (Google's files on Hugging Face) ----
+
+    /** One translator choice of the control panel that runs on LiteRT-LM. */
+    class Gemma(val key: String, val label: String, val repo: String, val revision: String, val fileName: String,
+                val size: Long, val sha256: String, val backend: String) {
+        val url get() = "https://huggingface.co/litert-community/$repo/resolve/$revision/$fileName"
+    }
+
+    fun gemmaFile(g: Gemma) = File(folder, g.fileName)
+    private fun gemmaMarker(g: Gemma) = File(folder, g.fileName + ".verified")
+    fun gemmaReady(g: Gemma): Boolean = gemmaFile(g).let { it.isFile && it.length() == g.size } && gemmaMarker(g).isFile
+
+    /** Downloads a Gemma file with resume and checks its SHA-256; a copied file of the right size is only checked. */
+    fun prepareGemma(g: Gemma, progress: (String) -> Unit) {
+        if (gemmaReady(g)) return
+        val f = gemmaFile(g)
+        if (f.isFile && f.length() == g.size) {
+            val ok = sha256(f) { done, total -> progress("Проверяю ${g.label}: ${done * 100 / total} %") } == g.sha256
+            if (!ok) {
+                f.delete()
+                throw IllegalStateException("Файл ${g.fileName} не совпал с контрольной суммой, удалён")
+            }
+        } else {
+            fetch(g.url, g.size, g.sha256, f) { done, total ->
+                progress(String.format(java.util.Locale.US, "Скачиваю %s: %.2f из %.2f ГБ (%d %%)", g.label, done / 1e9, total / 1e9, done * 100 / total))
+            }
+        }
+        gemmaMarker(g).writeText(g.sha256)
+    }
+
     /** Resumable download into `dest` through `dest.part`, checked against `sha`. */
     private fun fetch(url: String, size: Long, sha: String, dest: File, progress: (Long, Long) -> Unit) {
         cancelled = false
@@ -151,5 +181,20 @@ class ModelStore(context: Context) {
         const val Q8_URL =
             "https://huggingface.co/mradermacher/MiLMMT-46-4B-v1.0-GGUF/resolve/$REVISION/$Q8_FILE_NAME"
         const val FAST_FILE_NAME = "MiLMMT-46-4B-v1.0.Q4_0-pure.gguf"
+
+        // Pinned revisions of litert-community/gemma-4-E2B-it-litert-lm and gemma-4-E4B-it-litert-lm (27.11.2026).
+        private const val E2B_REV = "2e12bfd869b2962984f97a1f2a26807316d534cc"
+        private const val E4B_REV = "f254b5ba6e36f7d89cc7892e268e9877bc20f0a0"
+        val GEMMAS = listOf(
+            Gemma("e2b_npu", "Gemma 4 E2B, нейропроцессор", "gemma-4-E2B-it-litert-lm", E2B_REV,
+                "gemma-4-E2B-it_Google_Tensor_G5.litertlm", 3_206_299_658L,
+                "72d056066f34362adcecf6b76995de67ad899f6f33dfe9079593c1acd2984191", GemmaTranslator.NPU),
+            Gemma("e2b_gpu", "Gemma 4 E2B, видеочип", "gemma-4-E2B-it-litert-lm", E2B_REV,
+                "gemma-4-E2B-it-gpu.litertlm", 2_340_870_772L,
+                "d3cfec6ae2e027a994e51366d44dbf522ec7531a4a35fbbfcd3e9cc9b927afc1", GemmaTranslator.GPU),
+            Gemma("e4b_gpu", "Gemma 4 E4B, видеочип", "gemma-4-E4B-it-litert-lm", E4B_REV,
+                "gemma-4-E4B-it-gpu.litertlm", 3_310_938_740L,
+                "ea168f5a601b543e02712f9381f26b06ddc7d4cbe2406410387c82d69b995a60", GemmaTranslator.GPU),
+        )
     }
 }

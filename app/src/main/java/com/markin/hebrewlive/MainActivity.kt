@@ -37,7 +37,9 @@ class MainActivity : Activity(), LiveEngine.Listener {
     private lateinit var callLine: TextView
     private lateinit var callButton: Button
     private var callState: CallAudio.State? = null
-    private var translator: Translator? = null
+    private var translator: MtEngine? = null
+    /** A translator is being loaded (or downloaded): a second switch waits. */
+    @Volatile private var loading = false
 
     private lateinit var status: TextView
     private lateinit var modelLine: TextView
@@ -66,7 +68,7 @@ class MainActivity : Activity(), LiveEngine.Listener {
             Trace.event("asr_loaded", "ms" to ms, "model" to "ivrit-ai zipformer2-66m int8")
             main.post { status.text = "Распознавание загружено за ${ms} мс" }
         }
-        if (store.isReady() || store.fastReady()) loadTranslator()
+        if (LiveSettings.translator != MILMMT || store.isReady() || store.fastReady()) loadTranslator()
         main.postDelayed(object : Runnable {
             override fun run() {
                 showMetrics()
@@ -180,6 +182,10 @@ class MainActivity : Activity(), LiveEngine.Listener {
 
     private fun refreshModel() {
         when {
+            translator is GemmaTranslator -> {
+                modelLine.text = "Перевод: ${gemmaLabel(translator!!.modelName)}"
+                modelButton.visibility = View.GONE
+            }
             translator != null -> {
                 modelLine.text = "Перевод: MiLMMT-46-4B ${modelName(currentModel())}, ${translator?.threads} потоков"
                 modelButton.visibility = View.GONE
@@ -201,7 +207,7 @@ class MainActivity : Activity(), LiveEngine.Listener {
                 modelButton.visibility = View.VISIBLE
             }
         }
-        benchButton.isEnabled = translator != null
+        benchButton.isEnabled = translator is Translator
         fastButton.isEnabled = !busy
         fastButton.text = when {
             !store.fastReady() -> "Сделать быструю модель Q4_0 (скачать 4,13 ГБ)"
@@ -226,6 +232,9 @@ class MainActivity : Activity(), LiveEngine.Listener {
         Knob("numbers", "Числа", listOf("true", "false"), onOff),
         Knob("menu", "Меню «нажмите»", listOf("true", "false"), onOff),
         Knob("vocabulary", "Словарь", listOf("true", "false"), onOff),
+        Knob("translator", "Переводчик", LiveSettings.TRANSLATORS) { key ->
+            ModelStore.GEMMAS.firstOrNull { it.key == key }?.label ?: "MiLMMT-4B, процессор"
+        },
     )
 
     private fun current(knob: Knob): String {
@@ -252,9 +261,14 @@ class MainActivity : Activity(), LiveEngine.Listener {
             b.setOnClickListener {
                 val now = current(knob)
                 val next = knob.values[(knob.values.indexOf(now) + 1) % knob.values.size]
+                if (knob.name == "translator" && loading) {
+                    status.text = "Подожди: переводчик ещё загружается"
+                    return@setOnClickListener
+                }
                 if (LiveSettings.set(knob.name, next)) {
                     prefs().edit().putString("knob_${knob.name}", next).apply()
                     Trace.event("settings", "changed" to knob.name, "from" to now, "to" to next, "settings" to LiveSettings.snapshot())
+                    if (knob.name == "translator") loadTranslator()
                 }
                 label()
             }
@@ -317,12 +331,62 @@ class MainActivity : Activity(), LiveEngine.Listener {
     }
 
     private fun reloadTranslator() {
-        val old = translator
-        translator = null
-        engine.attachTranslator(null)
-        old?.close()
         refreshModel()
         loadTranslator()
+    }
+
+    private fun gemmaLabel(fileName: String) = ModelStore.GEMMAS.firstOrNull { it.fileName == fileName }?.label ?: fileName
+
+    /**
+     * Loads the translator the panel names, downloading a Gemma file first if needed, and puts it in place of the
+     * one in use between two calls (also during a recording); the old one is closed after. On failure the old one
+     * stays.
+     */
+    private fun loadTranslator() {
+        if (loading) return
+        val choice = LiveSettings.translator
+        val gemma = ModelStore.GEMMAS.firstOrNull { it.key == choice }
+        if (gemma == null) {
+            loadMilmmt()
+            return
+        }
+        loading = true
+        status.text = "Загружаю ${gemma.label}…"
+        thread(name = "mt-load") {
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                store.prepareGemma(gemma) { line -> main.post { status.text = line } }
+                val t1 = SystemClock.elapsedRealtime()
+                val file = store.gemmaFile(gemma)
+                val t = GemmaTranslator(file, gemma.backend, applicationInfo.nativeLibraryDir, File(cacheDir, "litertlm").apply { mkdirs() })
+                val warm = t.translate("שלום")
+                val ms = SystemClock.elapsedRealtime() - t1
+                Trace.event("mt_loaded", "model" to file.name, "bytes" to file.length(), "backend" to gemma.backend,
+                    "download_ms" to t1 - t0, "load_ms" to t.loadMs, "warmup_ms" to ms - t.loadMs, "warmup" to warm,
+                    "warmup_stats" to t.lastStats.toString())
+                Trace.system("mt_loaded")
+                main.post { attach(t, "${gemma.label} загружена за ${"%.1f".format(Locale.US, ms / 1000.0)} с: «$warm»") }
+            } catch (e: Throwable) {
+                Trace.error("mt_load_error", e, "model" to gemma.fileName, "backend" to gemma.backend)
+                main.post {
+                    loading = false
+                    status.text = "${gemma.label} не загрузилась: ${e.message}"
+                    refreshModel()
+                }
+            }
+        }
+    }
+
+    /** Puts `t` in use; the old translator is closed once no call holds it. */
+    private fun attach(t: MtEngine, line: String) {
+        translator = t
+        status.text = line
+        refreshModel()
+        thread(name = "mt-swap") {
+            val old = engine.attachTranslator(t)
+            if (old !== t) old?.close()
+            main.post { loading = false }
+        }
     }
 
     private fun onModelButton() {
@@ -358,7 +422,13 @@ class MainActivity : Activity(), LiveEngine.Listener {
         }
     }
 
-    private fun loadTranslator() {
+    private fun loadMilmmt() {
+        if (!(store.isReady() || store.fastReady())) {
+            status.text = "Модели MiLMMT нет на телефоне"
+            refreshModel()
+            return
+        }
+        loading = true
         status.text = "Загружаю перевод…"
         val key = if (store.isReady() || store.fastReady()) currentModel() else BASE
         val threads = prefs().getInt("threads_$key", DEFAULT_THREADS)
@@ -374,15 +444,13 @@ class MainActivity : Activity(), LiveEngine.Listener {
                 Trace.event("mt_loaded", "model" to file.name, "bytes" to file.length(), "threads" to threads,
                     "n_ctx" to 2048, "load_ms" to loadMs, "warmup_ms" to ms - loadMs, "warmup_stats" to t.lastStats.toString())
                 Trace.system("mt_loaded")
-                main.post {
-                    translator = t
-                    engine.attachTranslator(t)
-                    status.text = "Перевод загружен за ${"%.1f".format(Locale.US, ms / 1000.0)} с"
-                    refreshModel()
-                }
+                main.post { attach(t, "Перевод загружен за ${"%.1f".format(Locale.US, ms / 1000.0)} с") }
             } catch (e: Throwable) {
                 Trace.error("mt_load_error", e, "model" to key)
-                main.post { status.text = "Перевод не загрузился: ${e.message}" }
+                main.post {
+                    loading = false
+                    status.text = "Перевод не загрузился: ${e.message}"
+                }
             }
         }
     }
@@ -413,7 +481,7 @@ class MainActivity : Activity(), LiveEngine.Listener {
 
     /** Five fixed phrases with 4 and 6 threads; keeps the faster count. */
     private fun onBench() {
-        val t = translator ?: return
+        val t = translator as? Translator ?: return
         if (engine.isRecording) {
             status.text = "Сначала пауза"
             return
@@ -605,6 +673,7 @@ class MainActivity : Activity(), LiveEngine.Listener {
         private const val DEFAULT_THREADS = 4
         private const val BASE = "q4km"
         private const val FAST = "q40"
+        private const val MILMMT = "milmmt"
         private val BENCH = listOf(
             "שלום, אני רוצה לקבוע תור לרופא שיניים ביום שלישי בשעה עשר בבוקר",
             "אני חבר במכבי, האם הטיפול מכוסה בביטוח המשלים",

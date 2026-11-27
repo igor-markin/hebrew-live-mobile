@@ -421,8 +421,8 @@ class AppendLive(
                 // nothing heard after: a cap on new words; else the stand-in for AlignAtt
                 val cap = if (relative == words.size) LiveText.newWordsCap(upto - c.covered) else null
                 // AlignAtt stops by the attention at the first word after `upto`; without it, a count of words
-                val frontier = if (cap == null && !LiveSettings.alignAtt) frontierWords(upto - c.covered) else null
-                val until = if (cap == null && LiveSettings.alignAtt) relative else null
+                val frontier = if (cap == null && !LiveSettings.alignAttNow) frontierWords(upto - c.covered) else null
+                val until = if (cap == null && LiveSettings.alignAttNow) relative else null
                 result = mt.generate(text, forced, context, maxNew = cap, why = why, frontier = frontier, upto = until)
             }
             if (close && result.words.isEmpty() && c.out.isEmpty() && context.isNotEmpty() && LiveText.speech(text)) {

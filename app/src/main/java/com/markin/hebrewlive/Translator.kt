@@ -26,34 +26,52 @@ data class MtStats(
 }
 
 /**
+ * A translation model as the live screen and the bench use it: one raw greedy call at a time
+ * (live/ClauseMt), plus the old whole-phrase call for warm-up and the bench.
+ */
+interface MtEngine : AutoCloseable {
+    val modelName: String
+    /** CPU threads, where the engine has them (0: not a CPU engine). */
+    var threads: Int
+    /** AlignAtt: false where the engine cannot report its attention; setting it then keeps false. */
+    var attention: Boolean
+    val lastStats: MtStats
+    val lastBudget: Int
+    fun translate(text: String, pairs: List<Pair<String, String>> = emptyList(), onText: (String) -> Boolean = { true }): String
+    fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String
+    /** Extra fields for the journal's `mt` line. */
+    fun info(): Map<String, Any?> = emptyMap()
+}
+
+/**
  * MiLMMT through llama.cpp. Same prompt contract as the desktop app
  * (src/hebrew_live/translation.py): raw text, no chat template, greedy, stop on <eos>/<end_of_turn>.
  * Not thread safe: one caller at a time (TranslationWorker).
  */
-class Translator(model: File, threads: Int) : AutoCloseable {
-    val modelName: String = model.name
+class Translator(model: File, threads: Int) : MtEngine {
+    override val modelName: String = model.name
     private val handle: Long = NativeTranslator.load(model.absolutePath, threads, 2048)
 
     init {
         require(handle != 0L) { "Не удалось загрузить модель перевода" }
     }
 
-    var threads: Int = threads
+    override var threads: Int = threads
         set(value) {
             field = value
             NativeTranslator.setThreads(handle, value)
         }
 
-    var lastStats: MtStats = MtStats(0, 0.0, 0, 0.0, 0.0)
+    override var lastStats: MtStats = MtStats(0, 0.0, 0, 0.0, 0.0)
         private set
     /** The exact prompt and token budget of the last call, for the journal. */
     var lastPrompt: String = ""
         private set
-    var lastBudget: Int = 0
+    override var lastBudget: Int = 0
         private set
 
     /** AlignAtt: the stop by the model's attention, as on the desktop. Switching builds a new context. */
-    var attention: Boolean = false
+    override var attention: Boolean = false
         set(value) {
             if (value != field) field = NativeTranslator.setAttention(handle, value)
         }
@@ -70,7 +88,7 @@ class Translator(model: File, threads: Int) : AutoCloseable {
      * `pairs`: (Hebrew, Russian) of the sentences right before `text`; they open both sides of the
      * prompt so the model continues its own translation, as the desktop does.
      */
-    fun translate(text: String, pairs: List<Pair<String, String>> = emptyList(), onText: (String) -> Boolean = { true }): String {
+    override fun translate(text: String, pairs: List<Pair<String, String>>, onText: (String) -> Boolean): String {
         val prompt: String
         val done: String
         if (pairs.isEmpty()) {
@@ -91,7 +109,7 @@ class Translator(model: File, threads: Int) : AutoCloseable {
     }
 
     /** One raw call for the append-only screen (live/ClauseMt): the prompt as given, the text as generated. */
-    fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
+    override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
         lastPrompt = prompt
         lastBudget = maxTokens
         val raw = NativeTranslator.generate(handle, prompt, maxTokens, ADD_BOS, bounds, upto) { text, frontier -> onText(text, frontier) }
@@ -100,6 +118,8 @@ class Translator(model: File, threads: Int) : AutoCloseable {
     }
 
     override fun close() = NativeTranslator.free(handle)
+
+    override fun info(): Map<String, Any?> = mapOf("threads" to threads)
 
     companion object {
         /** No BOS, as the desktop MLX path (add_special_tokens=False); the host check gave the same text either way. */

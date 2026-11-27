@@ -29,10 +29,19 @@ object LiveSettings {
         set(value) { MenuWords.enabled = value }
     /** The owner's names and terms given to the translator. */
     @Volatile var vocabulary = true
+    /** Which translator: MiLMMT-4B on llama.cpp, or Gemma 4 on LiteRT-LM (see ModelStore.GEMMAS). The screen loads it. */
+    @Volatile var translator = "milmmt"
+    /** Whether the translator attached now reports its attention; without it AlignAtt falls back to the word count. */
+    @Volatile var attentionAvailable = true
+
+    /** AlignAtt as the live screen uses it: switched on, and possible with this translator. */
+    val alignAttNow: Boolean get() = alignAtt && attentionAvailable
+
+    val TRANSLATORS = listOf("milmmt", "e2b_npu", "e2b_gpu", "e4b_gpu")
 
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "recheck" to recheck, "recheck_split" to recheckSplit, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "vocabulary" to vocabulary)
+        "menu" to menu, "vocabulary" to vocabulary, "translator" to translator)
 
     /** Sets one switch by its journal name; false for an unknown name or value. */
     fun set(name: String, value: String): Boolean {
@@ -46,6 +55,7 @@ object LiveSettings {
             "numbers" -> numbers = value.toBooleanStrictOrNull() ?: return false
             "menu" -> menu = value.toBooleanStrictOrNull() ?: return false
             "vocabulary" -> vocabulary = value.toBooleanStrictOrNull() ?: return false
+            "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
             else -> return false
         }
         return true

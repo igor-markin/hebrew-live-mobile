@@ -10,6 +10,9 @@
         android:icon="@android:drawable/ic_btn_speak_now"
         android:largeHeap="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- GPU for LiteRT-LM (GemmaTranslator); the Tensor NPU's libraries come with its runtime's manifest. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

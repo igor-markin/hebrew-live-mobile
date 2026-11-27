@@ -44,7 +44,7 @@ class LiveEngine(
     }
 
     private val recognizer: OnlineRecognizer by lazy { OnlineRecognizer(assets, recognizerConfig()) }
-    @Volatile private var translator: Translator? = null
+    @Volatile private var translator: MtEngine? = null
 
     /** The owner's words from the desktop app, built into the APK (assets/vocabulary.json, not in the repository). */
     val vocabulary: Vocabulary by lazy {
@@ -57,29 +57,36 @@ class LiveEngine(
         v
     }
 
+    /** Held through each model call, so a translator is swapped (and the old one closed) only between calls. */
+    private val callLock = Any()
+
     /** The model as [ClauseMt] sees it: the translator attached now, or none. */
     private val model = object : RawModel {
-        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
-            val t = translator ?: throw IllegalStateException("no translation model")
-            // Switched here, on the translator's thread, between calls: a switch builds a new context.
-            if (t.attention != LiveSettings.alignAtt) {
-                t.attention = LiveSettings.alignAtt
-                Trace.event("alignatt", "on" to t.attention)
-                if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
-            }
-            return t.generateRaw(prompt, maxTokens, bounds, upto, onText)
-        }
+        @Volatile private var info: Map<String, Any?> = mapOf("stop" to "error")
 
-        override fun lastCallInfo(): Map<String, Any?> {
-            val t = translator ?: return mapOf("stop" to "error")
-            val s = t.lastStats
-            lastStats = s
-            return mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
-                "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
-                "tok_per_s" to s.tokensPerSecond, "threads" to t.threads, "model" to t.modelName, "budget" to t.lastBudget,
-                "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
-                "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks)
-        }
+        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String =
+            synchronized(callLock) {
+                val t = translator ?: throw IllegalStateException("no translation model")
+                // Switched here, on the translator's thread, between calls: a switch builds a new context.
+                if (t is Translator && t.attention != LiveSettings.alignAtt) {
+                    t.attention = LiveSettings.alignAtt
+                    Trace.event("alignatt", "on" to t.attention)
+                    if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
+                }
+                try {
+                    t.generateRaw(prompt, maxTokens, bounds, upto, onText)
+                } finally {
+                    val s = t.lastStats
+                    lastStats = s
+                    info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
+                        "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
+                        "tok_per_s" to s.tokensPerSecond, "model" to t.modelName, "budget" to t.lastBudget,
+                        "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
+                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks) + t.info()
+                }
+            }
+
+        override fun lastCallInfo(): Map<String, Any?> = info
     }
 
     /** Stats of the last model call, for the screen. */
@@ -105,9 +112,13 @@ class LiveEngine(
     private var log: java.io.Writer? = null
     private var wav: WavWriter? = null
 
-    fun attachTranslator(t: Translator?) {
+    /** Puts `t` in place of the translator now attached, between two calls; returns the old one, no longer in use. */
+    fun attachTranslator(t: MtEngine?): MtEngine? = synchronized(callLock) {
+        val old = translator
         translator = t
-        Trace.event("translator", "model" to t?.modelName, "threads" to t?.threads)
+        if (t != null) LiveSettings.attentionAvailable = t is Translator
+        Trace.event("translator", "model" to t?.modelName, "attention" to LiveSettings.attentionAvailable, "info" to t?.info())
+        old
     }
 
     val isRecording: Boolean get() = recording
@@ -148,7 +159,7 @@ class LiveEngine(
         live?.shutdown()
         live = newLive()
         Trace.event("session_start", "session" to name, "wav" to "$name.wav",
-            "model" to translator?.modelName, "threads" to translator?.threads,
+            "model" to translator?.modelName, "translator_info" to translator?.info(),
             "audio_mode" to audioManager.mode, "shizuku" to callAudio?.state()?.name,
             "config" to mapOf(
                 "rate" to RATE, "asr_threads" to 2, "screen" to "append-only (desktop append_live)",

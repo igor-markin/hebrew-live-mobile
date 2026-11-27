@@ -53,9 +53,21 @@ carries the settings it was translated with.
 | Уточнения (`recheck`) | a closed sentence whose number or day differs from its Hebrew is translated again: «(Уточнение: …)» | on |
 | Уточнения внутри карточки (`recheck_split`) | the same for a sentence split off inside a card | off |
 | Дни недели, Числа, Меню «нажмите», Словарь | the desktop's checks and the owner's vocabulary | on |
+| Переводчик (`translator`) | MiLMMT-4B on the CPU / Gemma 4 E2B on the Tensor G5 NPU / Gemma 4 E2B on the GPU / Gemma 4 E4B on the GPU | MiLMMT-4B |
 
 The defaults come from a replay of a recorded call (below): with the desktop's 4.5 s and 2 sentences the
 translator was busy almost all the time on a long sentence, and the lag grew.
+
+## Gemma 4 on the NPU and the GPU
+
+**Переводчик** on the control panel switches the translator, also during a recording: the new one is loaded
+next to the old one and takes over between two calls. The Gemma files are Google's LiteRT-LM builds from Hugging Face
+(`litert-community/gemma-4-E2B-it-litert-lm`, `gemma-4-E4B-it-litert-lm`, pinned revisions, SHA-256 checked,
+`ModelStore.GEMMAS`): `gemma-4-E2B-it_Google_Tensor_G5.litertlm` is compiled ahead of time for the G5 NPU, the
+`-gpu` files run on the GPU. `GemmaTranslator` runs them through `com.google.ai.edge.litertlm:litertlm-android` and
+`litert-npu-runtime-google-tensor`. The live screen's prompt goes in as one Gemma turn, and the translation shown so
+far opens the model's answer, so Gemma continues it as MiLMMT does. Gemma gives no attention, so AlignAtt falls back
+to the word count. The journal's `mt` lines carry `backend` and `session_ms`.
 
 ## Vocabulary
 

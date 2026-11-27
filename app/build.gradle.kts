@@ -27,8 +27,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.6.0-pixel" + if (kleidiai) "-kleidiai" else ""
+        versionCode = 8
+        versionName = "0.7.0-pixel" + if (kleidiai) "-kleidiai" else ""
         ndk { abiFilters += listOf("arm64-v8a") }
         buildConfigField("boolean", "KLEIDIAI", kleidiai.toString())
         externalNativeBuild {
@@ -101,7 +101,9 @@ android {
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        // The Tensor NPU dispatch library is loaded from nativeLibraryDir (GemmaTranslator), so the .so files are
+        // extracted on install.
+        jniLibs { useLegacyPackaging = true }
     }
 }
 
@@ -122,6 +124,9 @@ dependencies {
     // Call audio through Shizuku (already running on the phone for the call recorder).
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Gemma 4 on the Tensor G5 NPU and the GPU (GemmaTranslator): Google's LiteRT-LM and its Tensor NPU runtime.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-google-tensor:2.4.0")
     testImplementation("junit:junit:4.13.2")
     // The real org.json for JVM tests (Android's is a stub there).
     testImplementation("org.json:json:20240303")
