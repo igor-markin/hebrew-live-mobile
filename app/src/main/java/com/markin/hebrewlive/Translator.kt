@@ -11,6 +11,13 @@ data class MtStats(
     val stop: String = "",
     /** Prompt tokens already in the context from the previous call, not read again. */
     val reusedTokens: Int = 0,
+    /** AlignAtt of the last check: the aligned Hebrew token, the attention past the frontier, the Hebrew tokens
+     * the call may cover and all of them in the prompt, checks made. */
+    val aligned: Int = 0,
+    val mass: Double = 0.0,
+    val accessible: Int = 0,
+    val hebrewTokens: Int = 0,
+    val checks: Int = 0,
 ) {
     /** The model ended the translation itself, so it covers the whole source. */
     val complete: Boolean get() = stop == "eos" || stop == "newline"
@@ -45,7 +52,19 @@ class Translator(model: File, threads: Int) : AutoCloseable {
     var lastBudget: Int = 0
         private set
 
+    /** AlignAtt: the stop by the model's attention, as on the desktop. Switching builds a new context. */
+    var attention: Boolean = false
+        set(value) {
+            if (value != field) field = NativeTranslator.setAttention(handle, value)
+        }
+
     fun cancel() = NativeTranslator.cancel(handle)
+
+    private fun stats(): MtStats {
+        val s = NativeTranslator.lastStats(handle)
+        return MtStats(s[0].toInt(), s[1], s[2].toInt(), s[3], s[4], STOPS.getOrElse(s[5].toInt()) { "?" }, s[6].toInt(),
+            s[7].toInt(), s[8], s[9].toInt(), s[10].toInt(), s[11].toInt())
+    }
 
     /**
      * `pairs`: (Hebrew, Russian) of the sentences right before `text`; they open both sides of the
@@ -66,10 +85,18 @@ class Translator(model: File, threads: Int) : AutoCloseable {
         val budget = (4 * (text.length / 3 + 1) + 32).coerceIn(96, 512)
         lastPrompt = prompt
         lastBudget = budget
-        val raw = NativeTranslator.generate(handle, prompt, budget, ADD_BOS) { onText(clean(it)) }
-        val s = NativeTranslator.lastStats(handle)
-        lastStats = MtStats(s[0].toInt(), s[1], s[2].toInt(), s[3], s[4], STOPS.getOrElse(s[5].toInt()) { "?" }, s[6].toInt())
+        val raw = NativeTranslator.generate(handle, prompt, budget, ADD_BOS, null, -1) { text, _ -> onText(clean(text)) }
+        lastStats = stats()
         return clean(raw)
+    }
+
+    /** One raw call for the append-only screen (live/ClauseMt): the prompt as given, the text as generated. */
+    fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
+        lastPrompt = prompt
+        lastBudget = maxTokens
+        val raw = NativeTranslator.generate(handle, prompt, maxTokens, ADD_BOS, bounds, upto) { text, frontier -> onText(text, frontier) }
+        lastStats = stats()
+        return raw
     }
 
     override fun close() = NativeTranslator.free(handle)
