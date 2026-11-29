@@ -50,18 +50,24 @@ object ShellLink {
 
     private fun changed() = listeners.forEach { runCatching { it() } }
 
+    /** READY only for a process of this APK's version: an older one (left from before an update) counts as OFF. */
     fun state(context: Context): State = when {
-        service?.asBinder()?.pingBinder() == true -> State.READY
+        service?.asBinder()?.pingBinder() == true && serviceVersion == BuildConfig.VERSION_CODE -> State.READY
         starting -> State.STARTING
         !Adb.isPaired(context) -> State.NOT_PAIRED
         else -> State.OFF
     }
 
-    /** The app may switch Wireless debugging on by itself (granted by the first start). */
-    fun canSwitchWireless(context: Context): Boolean =
+    /** Android 17 refused to switch Wireless debugging (it wants MANAGE_DEBUGGING): the user switches it. */
+    @Volatile private var switchRefused = false
+
+    /** The app may switch Wireless debugging on by itself (granted by the first start; not on Android 17). */
+    fun canSwitchWireless(context: Context): Boolean = !switchRefused &&
         context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
-    fun wirelessOn(context: Context): Boolean = Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) == 1
+    /** False also when Android does not let the app read it. */
+    fun wirelessOn(context: Context): Boolean =
+        runCatching { Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) == 1 }.getOrDefault(false)
 
     /** From [ShellProvider]: a shell process offers its binder. True when it is ours (the token matches). */
     fun accept(context: Context, binder: IBinder, token: String, version: Int): Boolean {
@@ -120,8 +126,15 @@ object ShellLink {
         var switchedOn = false
         try {
             if (!wirelessOn(ctx) && canSwitchWireless(ctx)) {
-                Settings.Global.putInt(ctx.contentResolver, ADB_WIFI, 1)
-                switchedOn = true
+                try {
+                    Settings.Global.putInt(ctx.contentResolver, ADB_WIFI, 1)
+                    switchedOn = true
+                } catch (e: SecurityException) {
+                    // Android 17: «Permission denial, must have one of: [android.permission.MANAGE_DEBUGGING]».
+                    // Go on: Wireless debugging may be on already (and only unreadable).
+                    switchRefused = true
+                    Trace.event("shell_link", "event" to "switch_refused", "error" to e.message?.take(200))
+                }
             }
             Adb.connect(ctx, discoverMs = if (switchedOn) 15_000 else 6_000)
             val pkg = ctx.packageName
@@ -147,7 +160,9 @@ object ShellLink {
                 "switched_on" to switchedOn, "grant" to grant.take(200), "launch" to out.take(200))
             return ok
         } catch (e: Throwable) {
-            lastError = e.message ?: e.toString()
+            lastError = (e.message ?: e.toString()).let {
+                if (switchRefused && !wirelessOn(ctx)) "Android не даёт включить «Отладку по Wi-Fi» само. Включи её и нажми «Запустить». ($it)" else it
+            }
             failures++
             Log.w(TAG, "start", e)
             Trace.event("shell_link", "event" to "start", "ok" to false, "error" to lastError.take(300),

@@ -402,7 +402,7 @@ fun CallAccessStep(state: AppState, actions: AppActions) {
         CallAccessUi.OFF -> Step(StepState.WARN, "Звук звонка", "Нужно запустить") {
             Notice((if (state.canSwitchWireless) "После перезагрузки Hebrew Live запускает звук звонка сам, когда телефон в Wi-Fi. " +
                 "Сейчас не получилось: проверь, что Wi-Fi включён, и нажми «Запустить»."
-            else "Включи «Отладку по Wi-Fi» и нажми «Запустить». После первого запуска это будет происходить само.") + error) {
+            else "Включи «Отладку по Wi-Fi» и нажми «Запустить». Потом отладку можно выключить: звук звонка работает до перезагрузки телефона.") + error) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("Запустить", true, onWarn = true) { actions.startCallAccess() }
                     Pill("Отладка по Wi-Fi", false, onWarn = true) { actions.openWirelessDebugging() }

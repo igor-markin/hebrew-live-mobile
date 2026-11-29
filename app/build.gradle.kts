@@ -29,8 +29,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.16.1-pixel" + if (kleidiai) "-kleidiai" else ""
+        versionCode = 39
+        versionName = "0.16.2-pixel" + if (kleidiai) "-kleidiai" else ""
         ndk { abiFilters += listOf("arm64-v8a") }
         buildConfigField("boolean", "KLEIDIAI", kleidiai.toString())
         externalNativeBuild {
