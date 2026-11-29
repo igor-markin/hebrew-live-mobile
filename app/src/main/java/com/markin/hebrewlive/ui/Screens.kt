@@ -543,6 +543,11 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 val on = actions.knob(name) == "true"
                 key(state.tick) { SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) } }
             }
+            SectionTitle("Переводчик")
+            key(state.tick) {
+                SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
+                    actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
+            }
             SectionTitle("Журнал")
             LogBlock(state, actions)
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))

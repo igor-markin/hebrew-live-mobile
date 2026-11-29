@@ -121,6 +121,7 @@ class LiveEngine(
                 }
                 // the output layer for the target language's tokens only (Igor 28.11); the switch off: all of it
                 t.target(if (LiveSettings.shortlist) lang else "")
+                if (t is Translator) t.guess = if (LiveSettings.guess) Translator.GUESS else 0
                 try {
                     t.generateRaw(prompt, maxTokens, bounds, upto, onText)
                 } finally {
@@ -130,7 +131,8 @@ class LiveEngine(
                         "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
                         "tok_per_s" to s.tokensPerSecond, "model" to t.modelName, "budget" to t.lastBudget,
                         "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
-                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks) + t.info()
+                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks, "passes" to s.passes, "guessed" to s.guessed,
+                        "taken" to s.taken) + t.info()
                 }
             }
 

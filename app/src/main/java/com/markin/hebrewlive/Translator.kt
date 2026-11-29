@@ -18,6 +18,10 @@ data class MtStats(
     val accessible: Int = 0,
     val hebrewTokens: Int = 0,
     val checks: Int = 0,
+    /** Guessing: forward passes of the generation, tokens guessed, guessed tokens taken (a token taken costs no pass). */
+    val passes: Int = 0,
+    val guessed: Int = 0,
+    val taken: Int = 0,
 ) {
     /** The model ended the translation itself, so it covers the whole source. */
     val complete: Boolean get() = stop == "eos" || stop == "newline"
@@ -80,6 +84,13 @@ class Translator(model: File, threads: Int) : MtEngine {
 
     fun cancel() = NativeTranslator.cancel(handle)
 
+    /** Tokens guessed from the earlier calls per pass; 0: one token per pass. */
+    var guess: Int = GUESS
+        set(value) {
+            if (value != field) NativeTranslator.setGuess(handle, value)
+            field = value
+        }
+
     /** Output rows of the shortlist in use; 0: the whole vocabulary. */
     var outputRows: Int = 0
         private set
@@ -91,7 +102,7 @@ class Translator(model: File, threads: Int) : MtEngine {
     private fun stats(): MtStats {
         val s = NativeTranslator.lastStats(handle)
         return MtStats(s[0].toInt(), s[1], s[2].toInt(), s[3], s[4], STOPS.getOrElse(s[5].toInt()) { "?" }, s[6].toInt(),
-            s[7].toInt(), s[8], s[9].toInt(), s[10].toInt(), s[11].toInt())
+            s[7].toInt(), s[8], s[9].toInt(), s[10].toInt(), s[11].toInt(), s[12].toInt(), s[13].toInt(), s[14].toInt())
     }
 
     /**
@@ -121,7 +132,7 @@ class Translator(model: File, threads: Int) : MtEngine {
 
     override fun close() = NativeTranslator.free(handle)
 
-    override fun info(): Map<String, Any?> = mapOf("threads" to threads, "output_rows" to outputRows)
+    override fun info(): Map<String, Any?> = mapOf("threads" to threads, "output_rows" to outputRows, "guess" to guess)
 
     companion object {
         /** MiLMMT's prompt; earlier (Hebrew, Russian) pairs open both sides, so the model continues its own translation. */
@@ -132,6 +143,9 @@ class Translator(model: File, threads: Int) : MtEngine {
 
         /** No BOS, as the desktop MLX path (add_special_tokens=False); the host check gave the same text either way. */
         const val ADD_BOS = false
+
+        /** Tokens guessed per pass, as translator_jni.cpp starts with. */
+        const val GUESS = 8
 
         /** After a context sentence the model sometimes starts with the punctuation that joins them (", до свидания"). */
         fun clean(text: String): String = text.trim().trimStart(',', ';', ':', '.', '—', '-', ' ')
