@@ -49,21 +49,27 @@ class IvrMenu {
 
         /** The item of one card, or null when its Hebrew does not end with a button number. */
         fun parse(cardId: Int, hebrewWords: List<String>, russian: String, at: Double): Item? {
-            if (hebrewWords.isEmpty() || !MenuWords.button(hebrewWords)) return null
+            if (hebrewWords.isEmpty()) return null
             val fixed = MenuWords.fix(hebrewWords.joinToString(" ")).split(" ")
-            val last = fixed.last().trim { it in ".,?!…:;\"" }
-            val digitText = last.substringAfter("הקישו-")
-            val digit = digitText.firstOrNull { it.isDigit() } ?: when (digitText) {
-                "כוכבית" -> '*'
-                "סולמית" -> '#'
-                else -> return null
-            }
+            if (!MenuWords.button(hebrewWords)) return parseFirst(cardId, hebrewWords, fixed, russian, at)
+            val digit = MenuWords.digit(fixed.last()) ?: return null
             // the Hebrew subject: the words before the verb, without «please»
-            val verb = fixed.indexOfLast { it.trim { c -> c in ".,?!…:;\"" }.let { w -> w == "הקישו" || w == "להקיש" || w.startsWith("הקישו-") } }
+            val verb = fixed.indexOfLast { MenuWords.isVerb(it) || it.trim { c -> c in ".,?!…:;\"" }.startsWith("הקישו-") }
             val subject = fixed.subList(0, maxOf(0, verb)).map { it.trim { c -> c in ".,?!…:;\"" } }
                 .dropWhile { it in HEBREW_LEAD }.dropLastWhile { it in HEBREW_LEAD }
             val sentence = lastSentenceWith(russian, digit)
             return Item(digit, label(sentence, digit), subject.takeLast(6).joinToString(" "), cardId, at)
+        }
+
+        /** «הקישו 1 למוקד המידע»: the button first, its subject after it. */
+        private fun parseFirst(cardId: Int, hebrewWords: List<String>, fixed: List<String>, russian: String, at: Double): Item? {
+            val at1 = MenuWords.buttonFirst(hebrewWords)
+            if (at1 < 0) return null
+            val digit = MenuWords.digit(fixed[at1]) ?: return null
+            val subject = fixed.subList(at1 + 1, fixed.size).map { it.trim { c -> c in ".,?!…:;\"" } }
+                .filter { it.isNotEmpty() }.dropLastWhile { it in HEBREW_LEAD }
+            if (subject.isEmpty()) return null
+            return Item(digit, label(lastSentenceWith(russian, digit), digit), subject.take(6).joinToString(" "), cardId, at)
         }
 
         /** The Russian sentence that names this digit, the whole text if none does. */

@@ -99,7 +99,8 @@ switches to it when the phone enters a call and back to the microphone when the 
 The first start also runs `pm grant … WRITE_SECURE_SETTINGS`, so after a reboot the app switches Wireless debugging
 on for a moment by itself (`adb_wifi_enabled`), starts the process and switches it off again. Android 17 refuses that
 write (it wants MANAGE_DEBUGGING, which shell cannot grant), so there the user switches Wireless debugging on and
-presses «Запустить» after a reboot or an app update (an older process counts as not running). The process lives
+presses «Запустить» after a reboot. After an app update the running process starts the new APK's one itself
+(`ICallAudio.relaunch`, from versionCode 42 on; an older process counts as not running). The process lives
 until the phone restarts; it outlives the adb session and Wireless debugging being off. Nothing reads
 `adb_enabled`: Android 17 on Pixel shows it as 0 to every app (that is Shizuku's «USB debugging is not enabled»).
 Every start goes to the journal as `shell_link`.

@@ -97,12 +97,30 @@ object ShellLink {
         return true
     }
 
+    /** The first versionCode whose shell process can start its successor ([ICallAudio.relaunch]). */
+    private const val RELAUNCH_SINCE = 42
+    /** How long after the app's start an automatic start waits for a running process's binder. */
+    private const val HANDOVER_MS = 8_000L
+    /** The old process's version a relaunch was tried for: one try each, then adb. */
+    @Volatile private var relaunchTried = 0
+
     /** Starts the process in the background if it should be running and is not; unless [force], with a growing pause after failures. */
     fun kick(context: Context, force: Boolean = false) {
         val ctx = context.applicationContext
-        val current = service?.asBinder()?.pingBinder() == true && serviceVersion == BuildConfig.VERSION_CODE
-        if (current || starting || !Adb.isPaired(ctx)) return
+        val alive = service?.asBinder()?.pingBinder() == true
+        val current = alive && serviceVersion == BuildConfig.VERSION_CODE
+        if (current || starting) return
+        // an update: the old process starts the new one itself, no Wireless debugging needed
+        if (alive && serviceVersion >= RELAUNCH_SINCE && relaunchTried != serviceVersion) {
+            relaunchTried = serviceVersion
+            thread(name = "shell-relaunch") { relaunch(ctx) }
+            return
+        }
+        if (!Adb.isPaired(ctx)) return
         val now = SystemClock.elapsedRealtime()
+        // Just started (after an update the old process hands its binder over within a few seconds): wait for it,
+        // so that it can start the new one; adb comes only if it does not (29.11: adb went first, 0.6 s in).
+        if (!force && !alive && now - android.os.Process.getStartElapsedRealtime() < HANDOVER_MS) return
         val pause = minOf(60_000L shl minOf(failures, 4), 15 * 60_000L)
         if (!force && now - lastAttempt < pause) return
         // Wireless debugging off and no way to switch it on: nothing to try until the user does
@@ -171,6 +189,35 @@ object ShellLink {
         } finally {
             Adb.disconnect()
             if (switchedOn) runCatching { Settings.Global.putInt(ctx.contentResolver, ADB_WIFI, 0) }
+            starting = false
+            changed()
+        }
+    }
+
+    /** Asks the running older process to start this APK's one, and waits for its binder. */
+    private fun relaunch(ctx: Context): Boolean {
+        val old = service ?: return false
+        val from = serviceVersion
+        starting = true
+        changed()
+        val t0 = SystemClock.elapsedRealtime()
+        try {
+            val result = runCatching { old.relaunch(ctx.applicationInfo.sourceDir, BuildConfig.VERSION_CODE) }
+                .getOrElse { "error: $it" }
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            while (result == "ok" && SystemClock.elapsedRealtime() < deadline &&
+                !(service?.asBinder()?.pingBinder() == true && serviceVersion == BuildConfig.VERSION_CODE)) {
+                Thread.sleep(150)
+            }
+            val ok = service?.asBinder()?.pingBinder() == true && serviceVersion == BuildConfig.VERSION_CODE
+            if (ok) {
+                failures = 0
+                lastError = ""
+            }
+            Trace.event("shell_link", "event" to "relaunch", "ok" to ok, "from" to from, "result" to result.take(200),
+                "ms" to (SystemClock.elapsedRealtime() - t0))
+            return ok
+        } finally {
             starting = false
             changed()
         }

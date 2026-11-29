@@ -130,6 +130,14 @@ class CallAudioService() : ICallAudio.Stub() {
         out.toString().trim()
     }
 
+    override fun relaunch(apk: String, version: Int): String = withShellIdentity {
+        try {
+            com.markin.hebrewlive.shell.ShellMain.relaunch(apk, version)
+        } catch (e: Throwable) {
+            "error: ${describe(e)}"
+        }
+    }
+
     override fun destroy() {
         stop()
         System.exit(0)

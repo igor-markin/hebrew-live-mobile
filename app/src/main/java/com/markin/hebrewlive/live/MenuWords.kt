@@ -28,7 +28,9 @@ object MenuWords {
         "ישו" to setOf("הענק", "ענק", "אנהג"),
         "ישוע" to setOf("הענק", "ענק", "אנהג"),
     )
-    private val VERBS = setOf("הקישו", "להקיש")
+    // «הקישו» and the other ways menus say it: «לחצו», «בחרו» (Igor 29.11), and the singular («לחץ», «בחר»).
+    // Not «הקש»: it also dictates a phone number («הקש אפס חמש ארבע», desktop cases).
+    private val VERBS = setOf("הקישו", "להקיש", "הקישי", "לחצו", "לחץ", "לחצי", "בחרו", "בחר", "בחרי")
     private val SIX = Regex("ה?קישוש+י*ש+")
     private val JOINED = Regex("(\\S+?)-(\\S+)")
     private val TWO_DIGITS = Regex("[0-9]{1,2}")
@@ -89,6 +91,33 @@ object MenuWords {
         }
         val joined = Regex("הקישו-(\\S+)").matchEntire(core(said.last()))
         return joined != null && number(joined.groupValues[1]) && said.size >= 2
+    }
+
+    /** Whether this word (after [fix]) says «press»: «הקישו», «לחצו», «בחרו»… */
+    fun isVerb(word: String): Boolean = core(word) in VERBS
+
+    /** The button of a number word after [fix]: '0'..'9', '*', '#', or null. */
+    fun digit(word: String): Char? {
+        val w = core(word).substringAfter("הקישו-")
+        if (TWO_DIGITS.matches(w)) return w.first()
+        return when (w) {
+            "כוכבית" -> '*'
+            "סולמית" -> '#'
+            else -> DIGITS[w]?.first()
+        }
+    }
+
+    /**
+     * The button said first, its subject after: «הקישו 1 למוקד המידע». The index of the number word after [fix],
+     * or -1. Only at the start (after «אנא»), with at least one word of subject after it.
+     */
+    fun buttonFirst(words: List<String>): Int {
+        val said = fix(words.joinToString(" ")).split(" ")
+        var i = 0
+        while (i < said.size && core(said[i]) in setOf("אנא", "נא", "ו", "או")) i++
+        if (i < said.size && core(said[i]).startsWith("הקישו-") && digit(said[i]) != null) return if (i + 1 < said.size) i else -1
+        if (i + 2 < said.size && core(said[i]) in VERBS && digit(said[i + 1]) != null) return i + 1
+        return -1
     }
 
     /** Whether this Hebrew ends right before a button number («…, אנא הקישו»). */
