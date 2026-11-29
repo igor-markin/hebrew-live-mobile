@@ -59,6 +59,8 @@ class Vocabulary(val entries: List<Entry>) {
             Entry("מכבי דנט", "Маккаби Дент"),
             Entry("מכבי פארם", "Маккаби Фарм"),
             Entry("מכבי", "Маккаби"),
+            // Maccabi Dent menu, Pixel 29.11: «נציג אסותא» → «представитель компании "Эсата"».
+            Entry("אסותא", "Ассута"),
             // Phone-menu words the small model got wrong (Maccabi *3555, Pixel 28.11: «בשפה העברית» → «на английском»).
             Entry("בשפה העברית", "на иврите"),
             Entry("זימון תורים", "запись к врачу"),
