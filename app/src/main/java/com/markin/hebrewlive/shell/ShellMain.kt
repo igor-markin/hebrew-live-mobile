@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import com.markin.hebrewlive.CallAudioService
+import com.markin.hebrewlive.ShellEnv
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -34,6 +35,10 @@ object ShellMain {
         val (token, version, pkg) = args
         Log.i(TAG, "start pid ${Process.myPid()} uid ${Process.myUid()} version $version")
         Looper.prepareMainLooper()
+        // AudioRecord needs an ActivityThread with a system context. ActivityThread creates its Handler
+        // on the calling thread's looper, so it must be made here, on the main thread, before anything else (as
+        // scrcpy does); made later on a binder thread it throws.
+        runCatching { ShellEnv.prepare() }.onFailure { Log.w(TAG, "shell environment", it) }
         val service = CallAudioService()
         thread(name = "deliver", isDaemon = true) { deliverForever(service, token, version.toIntOrNull() ?: 0, pkg) }
         Looper.loop()
