@@ -317,29 +317,66 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
                 if (it && !state.overlayAllowed) actions.requestOverlay()
                 actions.setPref("overlay", it.toString())
             }
-            SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
-            ChoiceRow("Хранить записи", "Текст перевода остаётся навсегда", state.keepDays,
-                listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
+            SettingRow("Звук звонка", when (state.callAccess) {
+                CallAccessUi.READY -> "Работает"
+                CallAccessUi.STARTING -> "Запускается…"
+                CallAccessUi.NOT_PAIRED -> "Не настроен: нужно один раз связать с отладкой по Wi-Fi"
+                CallAccessUi.OFF -> "Выключен: нужно запустить"
+            }, onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+
             SectionTitle("Перевод")
             SwitchRow("Чистовик", "Перевести карточку целиком, когда процессор свободен", state.finalPass) { actions.setPref("final_pass", it.toString()) }
             SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
             ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
                 listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
             SettingRow("Словарь имён и слов", state.vocabularyLine.ifEmpty { "Загружается" })
-            SectionTitle("Языки в трубке")
-            PackBlock(state, actions)
-            SectionTitle("Память")
-            SettingRow("Модели", state.modelsLine, onClick = { go("debug") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.outlineSoft)
-            SettingRow("Для отладки", "Журнал, замеры, тонкие настройки", onClick = { go("debug") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go("setup") }.padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart) {
-                T("Проверить разрешения и звук звонка", 16.sp, p.primary, FontWeight.Medium)
+
+            SectionTitle("Записи")
+            SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
+            ChoiceRow("Хранить записи", "Текст перевода остаётся навсегда", state.keepDays,
+                listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
+
+            SectionTitle("Модели")
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                T("Перевод с иврита", 16.sp, p.text, FontWeight.Medium)
+                T(state.model.line, 14.sp, p.muted, line = 20.sp)
+                state.model.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
+                state.model.action?.let { Btn(it, minHeight = 48.dp) { actions.modelAction() } }
             }
+            PackBlock(state, actions)
+            SettingRow("Занято на телефоне", state.modelsLine)
+            if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                T(state.oldLine, 14.sp, p.muted)
+                Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
+            }
+
+            SectionTitle("Журнал")
+            LogBlock(state, actions)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.outlineSoft)
+            SettingRow("Проверить разрешения", "Микрофон, звук звонка, панель, уведомления, пробный звонок", onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+            SettingRow("Для отладки", "Замеры, время ожидания, проверки перевода", onClick = { go("debug") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
         }
         BottomNav("settings", go)
     }
+}
+
+/** «Сохранить журнал»: straight to Downloads/Hebrew Live; «Отправить» adds the share sheet. */
+@Composable
+private fun LogBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn(if (state.sharing) "Собираю…" else "Сохранить журнал", icon = Icons.Download, minHeight = 48.dp, enabled = !state.sharing) { actions.saveLog() }
+            Btn("Отправить", icon = Icons.Share, minHeight = 48.dp, enabled = !state.sharing,
+                container = p.secondaryBox, content = p.onSecondaryBox) { actions.share() }
+        }
+        T(state.logLine.ifEmpty { "Файл ляжет в «Загрузки/Hebrew Live». Ещё быстрее: «Сохранить журнал» в уведомлении Hebrew Live." },
+            13.sp, p.muted, line = 18.sp)
+    }
+    val wav = actions.knob("debug_wav") == "true"
+    key(state.tick) { SwitchRow("Звук сессий в журнале", "WAV каждой сессии, хранится неделю", wav) { actions.setKnob("debug_wav", it.toString()) } }
 }
 
 // ---------------------------------------------------------------- Первый запуск
@@ -485,16 +522,8 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Header("Для отладки", back = back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            SectionTitle("Английский и русский")
-            PackBlock(state, actions)
-            SectionTitle("Модель перевода")
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T(state.model.line, 15.sp, line = 22.sp)
-                state.model.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
-                state.model.action?.let { Btn(it, minHeight = 48.dp) { actions.modelAction() } }
-                if (state.status.isNotEmpty()) T(state.status, 14.sp, p.muted, line = 20.sp)
-            }
             SectionTitle("Сейчас")
+            if (state.status.isNotEmpty()) T(state.status, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
             Text(state.metrics + if (state.lagLine.isNotEmpty()) "\n" + state.lagLine else "", Modifier.padding(horizontal = 16.dp),
                 color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
             SectionTitle("Время")
@@ -510,20 +539,14 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Triple("numbers", "Числа", "Число, до которого иврит ещё не дошёл, убирается"),
                 Triple("menu", "Меню «нажмите»", "Исправляет «нажмите 2» в голосовых меню"),
                 Triple("vocabulary", "Словарь", "Имена и термины"),
-                Triple("debug_wav", "WAV для журнала", "Звук каждой сессии, хранится неделю"),
             )) {
                 val on = actions.knob(name) == "true"
                 key(state.tick) { SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) } }
             }
             SectionTitle("Журнал")
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn(if (state.sharing) "Собираю…" else "Отправить журнал", icon = Icons.Share, minHeight = 48.dp, enabled = !state.sharing) { actions.share() }
-                T(state.oldLine, 14.sp, p.muted)
-                if (state.oldBytes > 0) Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp,
-                    container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
-                T("Версия ${state.version}", 12.sp, p.muted)
-                Spacer(Modifier.height(16.dp))
-            }
+            LogBlock(state, actions)
+            T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

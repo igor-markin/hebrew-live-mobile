@@ -175,7 +175,12 @@ object Trace {
      * Packs the journals of this and the previous launch, the session recordings they mention,
      * bench.txt and the app's own logcat into Downloads/hebrew-live-log-<time>.zip; returns its Uri.
      */
-    fun pack(sessionsDir: File): Pair<Uri, Long> {
+    /** A saved journal: where it is (for the share sheet) and its file name. */
+    class Saved(val uri: Uri, val name: String)
+
+    const val LOG_FOLDER = "Hebrew Live"
+
+    fun pack(sessionsDir: File): Pair<Saved, Long> {
         event("share")
         system("share")
         val journals = dir.listFiles { f -> f.name.endsWith(".jsonl") }?.sortedBy { it.name }?.takeLast(2).orEmpty()
@@ -193,6 +198,7 @@ object Trace {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, "application/zip")
             put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/" + LOG_FOLDER)
         }
         val resolver = app.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("Downloads недоступны")
@@ -215,7 +221,7 @@ object Trace {
             }
         }
         resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-        return uri to size
+        return Saved(uri, name) to size
     }
 
     /** A file in Downloads with these bytes, as the owner shares a call's text or subtitles. */
