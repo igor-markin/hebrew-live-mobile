@@ -75,16 +75,29 @@ class IvrMenu {
         /** «Чтобы получить ссылку на приложение, нажмите 5.» → «Получить ссылку на приложение». */
         fun label(sentence: String, digit: Char): String {
             val s = sentence.trim().trimEnd('.', '!', '…', ' ')
-            var subject = PRESS_AFTER.find(s)?.takeIf { it.groupValues[2].firstOrNull() == digit }?.groupValues?.get(1)?.trim()
-            if (subject.isNullOrEmpty()) {
-                subject = PRESS_FIRST.find(s)?.takeIf { it.groupValues[1].firstOrNull() == digit }?.groupValues?.get(2)?.trim()
-            }
-            if (subject.isNullOrEmpty()) return ""
-            subject = LEAD.replace(subject, "").trim().trim(',', ':', '—', '–', '-', ' ', '«', '»', '"')
-            if (subject.isEmpty()) return ""
+            val before = PRESS_AFTER.find(s)?.takeIf { it.groupValues[2].firstOrNull() == digit }?.groupValues?.get(1)
+            val after = PRESS_FIRST.find(s)?.takeIf { it.groupValues[1].firstOrNull() == digit }?.groupValues?.get(2)
+            var subject = listOfNotNull(before, after).map { clean(it) }.firstOrNull { it.isNotEmpty() } ?: return ""
             if (subject.length > MAX) subject = subject.take(MAX).substringBeforeLast(' ') + "…"
             return subject.replaceFirstChar { it.uppercaseChar() }
         }
+
+        /**
+         * Only the subject: without «пожалуйста», a press verb the translator left in («нажмите на информационный
+         * центр, затем нажмите на 2», Maccabi 29.11) and a dangling «затем».
+         */
+        private fun clean(text: String): String {
+            var t = text.trim()
+            t = PLEASE.replace(t, "")
+            t = VERB_LEAD.replace(t, "")
+            t = THEN_TAIL.replace(t, "")
+            t = LEAD.replace(t.trim(), "")
+            return t.trim().trim(',', ':', '—', '–', '-', ' ', '«', '»', '"')
+        }
+
+        private val PLEASE = Regex("(?iu)^пожалуйста[,!]?\\s*")
+        private val VERB_LEAD = Regex("(?iu)^(?:нажмите|наберите|нажми|выберите)\\s+(?:на\\s+)?")
+        private val THEN_TAIL = Regex("(?iu)[,\\s]+(?:затем|потом|после этого)$")
 
         const val MAX = 48
     }

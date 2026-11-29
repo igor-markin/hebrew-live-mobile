@@ -14,6 +14,12 @@ class IvrMenuTest {
 
     @Test fun labelAfterPress() = assertEquals("Часы работы", IvrMenu.label("Нажмите 4 — часы работы.", '4'))
 
+    @Test fun pressVerbLeftInByTheTranslator() = assertEquals("Информационный центр",
+        IvrMenu.label("Пожалуйста, нажмите на информационный центр, затем нажмите на 2.", '2'))
+
+    @Test fun pleaseBeforePressTakesTheSubjectAfter() = assertEquals("Заказа лекарств на доставку",
+        IvrMenu.label("Пожалуйста, нажмите 4, для заказа лекарств на доставку.", '4'))
+
     @Test fun otherDigitGivesNoLabel() = assertEquals("", IvrMenu.label("Для клиники Хайфа нажмите 2.", '3'))
 
     @Test fun itemFromCard() {
