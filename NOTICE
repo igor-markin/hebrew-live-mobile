@@ -1,0 +1,12 @@
+Hebrew Live for Android
+
+Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+
+The translator, MiLMMT-46-1B-v1.0 (Xiaomi Inc., built on Gemma 3 1B), is a Gemma
+Model Derivative. Its use is subject to the use restrictions in Section 3.2 of the
+Gemma Terms of Use and the Gemma Prohibited Use Policy
+(gemma.ai/resources/prohibited_use_policy). The app downloads the unmodified GGUF
+file from Hugging Face; at run time llama.cpp computes only a subset of the output
+layer (patches/llama-output-rows.patch), the weight file itself is not changed.
+
+See THIRD_PARTY_NOTICES.md for every model, data set and library in the app.

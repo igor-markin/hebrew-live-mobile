@@ -38,6 +38,12 @@ adb push MiLMMT-46-1B-v1.0.Q8_0.gguf /sdcard/Android/data/com.markin.hebrewlive/
 
 Then press **Проверить** in the app (it checks the SHA-256 once).
 
+## Install, privacy, licences
+
+- [INSTALL.ru.md](INSTALL.ru.md): how to install the APK, the restricted-settings step and Shizuku (in Russian).
+- [PRIVACY.md](PRIVACY.md): what the app keeps on the phone and what goes over the network.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [NOTICE](NOTICE): models, data and libraries with their licences.
+
 ## Control panel
 
 **Пульт** opens the switches of the live screen (`live/LiveSettings.kt`). Each one takes effect at the next
