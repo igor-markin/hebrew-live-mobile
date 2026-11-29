@@ -29,8 +29,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 36
-        versionName = "0.15.1-pixel" + if (kleidiai) "-kleidiai" else ""
+        versionCode = 37
+        versionName = "0.16.0-pixel" + if (kleidiai) "-kleidiai" else ""
         ndk { abiFilters += listOf("arm64-v8a") }
         buildConfigField("boolean", "KLEIDIAI", kleidiai.toString())
         externalNativeBuild {
@@ -92,6 +92,8 @@ android {
                 project.findProperty(key)?.let { test.systemProperty(key, it) }
             }
             project.findProperty("replay.lib")?.let { test.systemProperty("java.library.path", it) }
+            // conscrypt-android has no host library: Robolectric must not try to install it.
+            test.systemProperty("robolectric.conscryptMode", "OFF")
             test.outputs.upToDateWhen { false }
         }
     }
@@ -124,9 +126,14 @@ tasks.named("preBuild") { dependsOn(copyVocabulary) }
 
 dependencies {
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
-    // Call audio through Shizuku (already running on the phone for the call recorder).
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Call audio without Shizuku: the app's own adb client over Wireless debugging (shell/ and adb/).
+    // libadb-android is dual GPL-3.0-or-later OR Apache-2.0: we take Apache-2.0. It brings spake2-android (LGPL-3.0,
+    // a separate .so) and BouncyCastle (MIT).
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    // The bundled Conscrypt: pairing needs TLS 1.3 with exportKeyingMaterial, which the platform's hides.
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    // The adb key's self-signed certificate (bcprov is already a runtime dependency of libadb-android).
+    compileOnly("org.bouncycastle:bcprov-jdk15to18:1.81")
     // The screen: Jetpack Compose with Material 3.
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.compose.material3:material3")

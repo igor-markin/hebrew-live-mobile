@@ -47,7 +47,8 @@ data class SessionUi(
     val paused: Boolean = false,
 )
 
-enum class ShizukuUi { OFF, NO_PERMISSION, READY }
+/** The app's own shell process for call audio (started over Wireless debugging, no Shizuku). */
+enum class CallAccessUi { NOT_PAIRED, OFF, STARTING, READY }
 
 /** The model download / check line on the debug and setup screens. */
 data class ModelUi(val line: String, val action: String?, val progress: Float?, val ready: Boolean)
@@ -60,7 +61,11 @@ class AppState {
 
     // readiness
     var micAllowed by mutableStateOf(false)
-    var shizuku by mutableStateOf(ShizukuUi.OFF)
+    var callAccess by mutableStateOf(CallAccessUi.NOT_PAIRED)
+    /** Why the last start of the call-audio process failed, empty when it did not. */
+    var callAccessError by mutableStateOf("")
+    /** The app may switch Wireless debugging on by itself (after a reboot too). */
+    var canSwitchWireless by mutableStateOf(false)
     var callLogAllowed by mutableStateOf(false)
     var overlayAllowed by mutableStateOf(false)
     var notificationsAllowed by mutableStateOf(false)
@@ -115,7 +120,7 @@ class AppState {
     var version by mutableStateOf("")
 
     val ready: Boolean
-        get() = micAllowed && shizuku == ShizukuUi.READY && overlayAllowed && asrReady && translatorReady
+        get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed && asrReady && translatorReady
 }
 
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
@@ -126,8 +131,11 @@ interface AppActions {
     fun toDialer() {}
     fun press(digit: Char, fromApp: Boolean) {}
     fun requestMic() {}
-    fun openShizuku() {}
-    fun checkShizuku() {}
+    /** Opens Wireless debugging and waits for the pairing code in a notification. */
+    fun pairCallAccess() {}
+    /** Starts the call-audio process now. */
+    fun startCallAccess() {}
+    fun openWirelessDebugging() {}
     fun requestCallLog() {}
     fun requestOverlay() {}
     fun requestNotifications() {}

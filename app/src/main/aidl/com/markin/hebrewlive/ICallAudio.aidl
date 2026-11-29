@@ -1,6 +1,6 @@
 package com.markin.hebrewlive;
 
-// Runs in a Shizuku user service as the shell user (uid 2000), which may record call audio.
+// Runs in the app's own shell process (shell/ShellMain, uid 2000), which may record call audio.
 interface ICallAudio {
     // Starts recording `source` (MediaRecorder.AudioSource); returns the read end of a pipe
     // carrying 16 kHz mono 16-bit little-endian PCM, or null when recording could not start.
@@ -19,6 +19,6 @@ interface ICallAudio {
     // Lets `pkg` follow calls as a non-UI InCallService (app op MANAGE_ONGOING_CALLS), for real DTMF tones.
     // The output of `appops set`, or "error: …".
     String allowCallControl(String pkg) = 8;
-    // Shizuku calls this transaction code to end the service process.
+    // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }

@@ -321,7 +321,7 @@ fun MenuScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                     }
                 }
             }
-            Notice("«Нажать» отправит цифру в звонок через Shizuku. Это ещё не проверено на Pixel: если меню не ответило, нажми цифру на звонилке.")
+            Notice("«Нажать» отправит цифру в звонок. Это ещё не проверено на Pixel: если меню не ответило, нажми цифру на звонилке.")
         }
     }
 }
@@ -360,7 +360,7 @@ fun OverlayPanel(state: AppState, collapsed: Boolean, onCollapse: () -> Unit, on
             val last = done.lastOrNull()
             val before = done.dropLast(1).lastOrNull()
             when {
-                s?.input == null -> T(if (state.shizuku == ShizukuUi.READY) "Жду звук звонка…" else "Shizuku выключен: звука звонка нет. Открой Hebrew Live.",
+                s?.input == null -> T(if (state.callAccess == CallAccessUi.READY) "Жду звук звонка…" else "Звук звонка не запущен. Открой Hebrew Live.",
                     16.sp, p.muted, line = 22.sp)
                 last == null -> T("Перевод появится, как только собеседник заговорит.", 16.sp, p.muted, line = 22.sp)
                 else -> {

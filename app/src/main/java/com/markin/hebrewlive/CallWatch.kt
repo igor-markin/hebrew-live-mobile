@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Follows phone calls without any screen of its own, so that «Нажать» sends a real DTMF tone into the call.
- * Telecom binds it only while the app holds the MANAGE_ONGOING_CALLS app op, which Shizuku grants
+ * Telecom binds it only while the app holds the MANAGE_ONGOING_CALLS app op, which the app's own shell process grants
  * ([CallAudio.allowCallControl]). Without it [dtmf] answers false and the key goes to the dialer as before.
  */
 class CallWatch : InCallService() {

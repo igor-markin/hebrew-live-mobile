@@ -57,7 +57,7 @@ class ScreensTest {
     }
 
     private fun ready() = AppState().apply {
-        micAllowed = true; shizuku = ShizukuUi.READY; overlayAllowed = true; asrReady = true; translatorReady = true
+        micAllowed = true; callAccess = CallAccessUi.READY; overlayAllowed = true; asrReady = true; translatorReady = true
         callLogAllowed = true; notificationsAllowed = true
         model = ModelUi("MiLMMT-1B 8 бит загружена", null, null, true)
         history += call; history += mic
@@ -79,7 +79,7 @@ class ScreensTest {
     }
 
     private fun firstRun() = AppState().apply {
-        micAllowed = true; shizuku = ShizukuUi.OFF; asrReady = true
+        micAllowed = true; callAccess = CallAccessUi.NOT_PAIRED; asrReady = true
         model = ModelUi("Скачано 0,8 из 1,1 ГБ", "Стоп", .7f, false)
     }
 
@@ -210,7 +210,7 @@ class ScreensTest {
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
     @Test fun settings() = shot("settings", ready(), "settings")
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
-    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Открыть Shizuku").assertExists() }
+    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists() }
     @Test fun setupDark() = shot("setup-dark", firstRun(), "setup", dark = true)
     @Test fun debug() = shot("debug", ready().apply { metrics = "ввод выключен\nраспознавание 0.150 с на 1 с звука"; oldLine = "Других файлов моделей нет" }, "debug")
 

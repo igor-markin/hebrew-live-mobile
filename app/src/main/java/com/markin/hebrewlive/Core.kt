@@ -26,7 +26,8 @@ import com.markin.hebrewlive.ui.langLabel
 import com.markin.hebrewlive.ui.MenuItemUi
 import com.markin.hebrewlive.ui.ModelUi
 import com.markin.hebrewlive.ui.SessionUi
-import com.markin.hebrewlive.ui.ShizukuUi
+import com.markin.hebrewlive.ui.CallAccessUi
+import com.markin.hebrewlive.shell.ShellLink
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,7 +56,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private var translator: MtEngine? = null
     @Volatile private var loadGen = 0
     private var modelBusy = false
-    private var lastShizuku: CallAudio.State? = null
+    private var lastCallAccess: CallAudio.State? = null
 
     // the session
     private var session: History.Session? = null
@@ -115,26 +116,35 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.callLogAllowed = app.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
         state.notificationsAllowed = app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         state.overlayAllowed = Settings.canDrawOverlays(app)
-        refreshShizuku()
+        refreshCallAccess()
         refreshModel()
     }
 
-    private fun refreshShizuku() {
+    private fun refreshCallAccess() {
         val s = calls.state()
-        state.shizuku = when (s) {
-            CallAudio.State.READY -> ShizukuUi.READY
-            CallAudio.State.NO_PERMISSION -> ShizukuUi.NO_PERMISSION
-            CallAudio.State.NO_SHIZUKU -> ShizukuUi.OFF
+        state.callAccess = when (s) {
+            CallAudio.State.READY -> CallAccessUi.READY
+            CallAudio.State.STARTING -> CallAccessUi.STARTING
+            CallAudio.State.NOT_PAIRED -> CallAccessUi.NOT_PAIRED
+            CallAudio.State.OFF -> CallAccessUi.OFF
         }
-        if (s != lastShizuku) {
-            lastShizuku = s
-            Trace.event("shizuku", "state" to s.name, "error" to calls.lastError.ifEmpty { null })
-            if (s == CallAudio.State.READY) calls.bind()
+        state.callAccessError = calls.startError
+        state.canSwitchWireless = ShellLink.canSwitchWireless(app)
+        if (s != lastCallAccess) {
+            lastCallAccess = s
+            Trace.event("call_access", "state" to s.name, "error" to calls.startError.ifEmpty { null })
         }
+        // paired but not running (after a reboot, an update): start it, at most once a minute
+        if (s == CallAudio.State.OFF) calls.bind()
+    }
+
+    override fun startCallAccess() {
+        calls.bind(force = true)
+        refreshCallAccess()
     }
 
     private fun everySecond() {
-        refreshShizuku()
+        refreshCallAccess()
         state.overlayAllowed = Settings.canDrawOverlays(app)
         session?.let {
             state.elapsed = (System.currentTimeMillis() - it.startMs) / 1000

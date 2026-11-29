@@ -1,0 +1,101 @@
+package com.markin.hebrewlive.shell
+
+import android.annotation.SuppressLint
+import android.content.AttributionSource
+import android.os.Binder
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Looper
+import android.os.Process
+import android.util.Log
+import com.markin.hebrewlive.CallAudioService
+import kotlin.concurrent.thread
+import kotlin.system.exitProcess
+
+/**
+ * The call-audio process, started by [ShellLink] through the app's own adb session:
+ *
+ *     CLASSPATH=<this APK> app_process /system/bin --nice-name=hebrewlive_shell com.markin.hebrewlive.shell.ShellMain <token> <version> <package>
+ *
+ * It runs as the shell user (uid 2000), which Android lets record a phone call. It hands its [CallAudioService]
+ * binder to the app through the app's [ShellProvider] and then serves it; when the app's process dies it hands the
+ * binder again to the next one. It ends when the app asks ([CallAudioService.destroy]), when the app is gone
+ * (uninstalled) or with the phone.
+ */
+object ShellMain {
+    private const val TAG = "HebrewLiveShell"
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        if (args.size < 3) {
+            System.err.println("usage: ShellMain <token> <version> <package>")
+            exitProcess(2)
+        }
+        val (token, version, pkg) = args
+        Log.i(TAG, "start pid ${Process.myPid()} uid ${Process.myUid()} version $version")
+        Looper.prepareMainLooper()
+        val service = CallAudioService()
+        thread(name = "deliver", isDaemon = true) { deliverForever(service, token, version.toIntOrNull() ?: 0, pkg) }
+        Looper.loop()
+    }
+
+    /** Hands the binder to the app, waits for the app's process to die, hands it again. */
+    private fun deliverForever(service: Binder, token: String, version: Int, pkg: String) {
+        var failures = 0
+        while (true) {
+            val app = runCatching { deliver(service, token, version, pkg) }
+                .onFailure { Log.w(TAG, "deliver", it) }.getOrNull()
+            if (app == null) {
+                failures++
+                // the app was uninstalled, or it refuses this process (an older token): nothing to serve
+                if (failures >= 20) {
+                    Log.w(TAG, "the app does not take the binder: exit")
+                    exitProcess(0)
+                }
+                Thread.sleep(3_000)
+                continue
+            }
+            failures = 0
+            val dead = java.util.concurrent.CountDownLatch(1)
+            val recipient = IBinder.DeathRecipient { dead.countDown() }
+            if (runCatching { app.linkToDeath(recipient, 0) }.isFailure) continue
+            dead.await()
+            Log.i(TAG, "the app's process died: hand the binder to the next one")
+            Thread.sleep(1_000)
+        }
+    }
+
+    /**
+     * One hand-over through the app's provider (`<package>.shell`), the way Shizuku hands its binder:
+     * IActivityManager.getContentProviderExternal, then IContentProvider.call. Returns the app's own binder (its
+     * death means the app's process died), or null when the app said no.
+     */
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+    private fun deliver(service: Binder, token: String, version: Int, pkg: String): IBinder? {
+        val authority = "$pkg.shell"
+        val sm = Class.forName("android.os.ServiceManager")
+        val amBinder = sm.getMethod("getService", String::class.java).invoke(null, "activity") as IBinder
+        val am = Class.forName("android.app.IActivityManager\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, amBinder)!!
+        val get = am.javaClass.methods.first { it.name == "getContentProviderExternal" && it.parameterTypes.size == 4 }
+        val holder = get.invoke(am, authority, 0, null, authority) ?: return null
+        val provider = holder.javaClass.getField("provider").get(holder) ?: return null
+        try {
+            val extras = Bundle().apply {
+                putBinder(ShellProvider.KEY_BINDER, service)
+                putString(ShellProvider.KEY_TOKEN, token)
+                putInt(ShellProvider.KEY_VERSION, version)
+            }
+            val call = provider.javaClass.methods.first {
+                it.name == "call" && it.parameterTypes.size == 5 && it.parameterTypes[0] == AttributionSource::class.java
+            }
+            val source = AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build()
+            val reply = call.invoke(provider, source, authority, ShellProvider.METHOD, null, extras) as Bundle?
+            return reply?.getBinder(ShellProvider.KEY_BINDER)
+        } finally {
+            runCatching {
+                am.javaClass.methods.first { it.name == "removeContentProviderExternal" && it.parameterTypes.size == 2 }
+                    .invoke(am, authority, null)
+            }
+        }
+    }
+}
