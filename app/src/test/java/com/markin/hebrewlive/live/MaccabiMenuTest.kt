@@ -39,6 +39,21 @@ class MaccabiMenuTest {
         assertEquals("מכבי בן דוד", LiveText.heardFix("מכבי בן דוד"))
     }
 
+    @Test fun maccabiDentMenu() {
+        assertEquals("לקבל את קישור להורדת האפליקציה אנא הקישו 0.", MenuWords.fix("לקבל את קישור להורדת האפליקציה ה-K שהוא 0."))
+        assertEquals("אנא הקישו 1 למוקד", MenuWords.fix("ענקי שהוא אחת למוקד"))
+        assertEquals("לקבלת שירות בוואטסאפ אנא הקישו-1", MenuWords.fix("לקבלת שירות בוואטסאפ הענק ישועת"))
+        // «שהוא» is a word: only after these and before a number
+        assertEquals("לחזרה לתסריט שהוא סולמית", MenuWords.fix("לחזרה לתסריט שהוא סולמית"))
+        assertEquals("ענקי שהוא גדול", MenuWords.fix("ענקי שהוא גדול"))
+        assertEquals("ברוכים הבאים למכבי דנט, רשת", LiveText.heardFix("ברוכים הבאים למכבי בידנט, רשת"))
+        assertEquals("תיאום וביטול תור, פנייה למרפאה", LiveText.heardFix("תיאום וביטול תואר, פנייה למרפאה"))
+        assertEquals("צפייה בתורים ועוד.", LiveText.heardFix("צפייה בתורין ועוד."))
+        assertEquals("לשירותכם, מערכת לניתוב שיחות.", LiveText.heardFix("לשירותכם, מערכת לניתוף שיחות."))
+        // a degree stays a degree
+        assertEquals("קיבל תואר שני", LiveText.heardFix("קיבל תואר שני"))
+    }
+
     @Test fun greetingIsNotPeace() {
         assertEquals(listOf("Маккаби,", "здравствуйте,", "я", "Ая."),
             LiveText.greetingWords("מכבי, שלום, אני איה.", listOf("Маккаби,", "мир,", "я", "Ая.")))

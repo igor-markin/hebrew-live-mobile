@@ -117,13 +117,18 @@ object LiveText {
     /**
      * The recognizer's known slips in names, fixed for the translator, word for word (the count of words stays):
      * «מכבי פעם» for «מכבי פארם» (Pixel 28.11); «מכבי בן» before the greeting and «מכבי דנד» for «מכבי דנט»
-     * (calls 27–28.11, «Маккаби Бен-Шалом»).
+     * (calls 27–28.11, «Маккаби Бен-Шалом»), «מכבי בידנט» («Маккаби Бидентан»). The Maccabi Dent menu, three calls
+     * on the Pixel 29.11: «וביטול תואר» for «וביטול תור», «בתורין» for «בתורים», «לניתוף שיחות» for «לניתוב שיחות».
      */
     private val HEARD_AS = listOf(
         Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי פעם(?!\\p{L})") to "מכבי פארם",
         Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי בן(?=,?\\s+שלום(?!\\p{L}))") to "מכבי דנט",
         Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי בן-(?=שלום(?!\\p{L}))") to "מכבי דנט-",
         Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי דנד(?!\\p{L})") to "מכבי דנט",
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי בידנט(?!\\p{L})") to "מכבי דנט",
+        Regex("(?<=ביטול\\s)תואר(?!\\p{L})") to "תור",
+        Regex("(?<=(?:^|\\s))בתורין(?!\\p{L})") to "בתורים",
+        Regex("(?<=(?:^|\\s))לניתוף(?=\\s+שיחות(?!\\p{L}))") to "לניתוב",
     )
 
     fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }
