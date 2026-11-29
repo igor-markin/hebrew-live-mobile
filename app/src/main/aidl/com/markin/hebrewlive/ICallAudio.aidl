@@ -19,6 +19,10 @@ interface ICallAudio {
     // Lets `pkg` follow calls as a non-UI InCallService (app op MANAGE_ONGOING_CALLS), for real DTMF tones.
     // The output of `appops set`, or "error: …".
     String allowCallControl(String pkg) = 8;
+    // Starts a shell process from `apk` (the app's updated APK) with `version`, the same way adb started this one;
+    // this one goes on until the app ends it (destroy). "ok", or why not. Since versionCode 42: an older process
+    // does not have it.
+    String relaunch(String apk, int version) = 9;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }

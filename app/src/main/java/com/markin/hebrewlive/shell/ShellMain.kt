@@ -33,6 +33,8 @@ object ShellMain {
             exitProcess(2)
         }
         val (token, version, pkg) = args
+        launchToken = token
+        launchPackage = pkg
         Log.i(TAG, "start pid ${Process.myPid()} uid ${Process.myUid()} version $version")
         Looper.prepareMainLooper()
         // AudioRecord needs an ActivityThread with a system context. ActivityThread creates its Handler
@@ -42,6 +44,28 @@ object ShellMain {
         val service = CallAudioService()
         thread(name = "deliver", isDaemon = true) { deliverForever(service, token, version.toIntOrNull() ?: 0, pkg) }
         Looper.loop()
+    }
+
+    @Volatile private var launchToken = ""
+    @Volatile private var launchPackage = ""
+    /** The app's APK lives here; anything else (or a quote) is refused. */
+    private val APK = Regex("/data/app/[A-Za-z0-9._~=+/-]+/base\\.apk")
+
+    /**
+     * After an update: starts the new APK's process the way [ShellLink] does over adb, from this process, which
+     * is already the shell user. No Wireless debugging needed. This process keeps serving until the app, given
+     * the new binder, ends it; if the new one never comes, nothing is lost.
+     */
+    fun relaunch(apk: String, version: Int): String {
+        if (!APK.matches(apk)) return "refused: $apk"
+        val main = ShellMain::class.java.name
+        val cmd = "setsid sh -c 'CLASSPATH=$apk exec app_process /system/bin --nice-name=hebrewlive_shell " +
+            "$main $launchToken $version $launchPackage' </dev/null >/dev/null 2>&1 &"
+        val p = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        val code = p.waitFor()
+        Log.i(TAG, "relaunch $version: $code $out")
+        return if (code == 0) "ok" else "sh: $code $out"
     }
 
     /** Hands the binder to the app, waits for the app's process to die, hands it again. */

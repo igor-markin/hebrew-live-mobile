@@ -35,6 +35,34 @@ class IvrMenuTest {
         assertEquals("Узнать часы работы", item.label)
     }
 
+    @Test fun pressWithLachatzu() {
+        val item = IvrMenu.parse(5, he("לשירות לקוחות לחצו 3"), "Для обслуживания клиентов нажмите 3.", 5.0)!!
+        assertEquals('3', item.digit)
+        assertEquals("Обслуживания клиентов", item.label)
+        assertEquals("לשירות לקוחות", item.hebrew)
+    }
+
+    @Test fun chooseWithBachru() {
+        val item = IvrMenu.parse(6, he("לבירור חשבון בחרו שתיים"), "Чтобы узнать о счёте, выберите 2.", 6.0)!!
+        assertEquals('2', item.digit)
+        assertEquals("לבירור חשבון", item.hebrew)
+    }
+
+    @Test fun buttonFirst() {
+        val item = IvrMenu.parse(7, he("הקישו 1 למוקד המידע"), "Нажмите 1 — информационный центр.", 7.0)!!
+        assertEquals('1', item.digit)
+        assertEquals("Информационный центр", item.label)
+        assertEquals("למוקד המידע", item.hebrew)
+    }
+
+    @Test fun buttonFirstAfterPlease() {
+        val item = IvrMenu.parse(8, he("אנא לחצו כוכבית לחזרה לתפריט"), "Пожалуйста, нажмите звёздочку, чтобы вернуться в меню.", 8.0)!!
+        assertEquals('*', item.digit)
+        assertEquals("לחזרה לתפריט", item.hebrew)
+    }
+
+    @Test fun pressWithoutSubjectIsNoItem() = assertNull(IvrMenu.parse(9, he("אנא הקישו 1"), "Пожалуйста, нажмите 1.", 9.0))
+
     @Test fun notAMenu() = assertNull(IvrMenu.parse(1, he("המרפאות סגורות כעת"), "Клиники сейчас закрыты.", 1.0))
 
     @Test fun repeatedDigitReplacesAndPressResets() {
