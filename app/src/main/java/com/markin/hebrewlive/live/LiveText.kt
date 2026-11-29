@@ -119,21 +119,34 @@ object LiveText {
 
     fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }
 
-    private val PEACE = Regex("^([Мм])ир(\\p{P}*)$")
+    /** Words the small model writes for a greeting שלום: «мир», and the Kazakh «сәлем» / «салем» of the final pass. */
+    private val PEACE = Regex("^(?:[Мм]ир|[Сс][әа]л[еэа]м)(\\p{P}*)$")
+    private val GOOD = Regex("^[Дд]о$")
+    private val BYE = Regex("^свидания(\\p{P}*)$")
+    /** Hebrew that does say goodbye: then «до свидания» is right. */
+    private val FAREWELL = Regex("(?<![\\p{L}])[ול]?(?:להתראות|ביי)(?![\\p{L}])")
 
     /**
      * «מכבי שלום, אני איה» is a greeting, but the small model writes «Maccabi, мир» even after the comma (Pixel
-     * 28.11). When the Hebrew greets within its first words, a lone «мир» becomes «здравствуйте».
+     * 28.11), and on 0.16.2 «Маккаби, до свидания, я Ая» live and «Маккаби, Сәлем, это Я» in the final pass
+     * (call 29.11 12:27). When the Hebrew greets within its first words, the first of these becomes «здравствуйте».
      */
     fun greetingWords(hebrew: String, words: List<String>): List<String> {
         val he = hebrew.split(' ')
         val at = he.indexOfFirst { it.trim { c -> c in EDGE } == "שלום" }
         if (at < 0 || at > GREETING_AT) return words
-        val i = words.indexOfFirst { PEACE.matches(it) }
-        if (i < 0) return words
-        val m = PEACE.matchEntire(words[i])!!
-        val first = if (m.groupValues[1] == "М") "Здравствуйте" else "здравствуйте"
-        return words.toMutableList().also { it[i] = first + m.groupValues[2] }
+        val peace = words.indexOfFirst { PEACE.matches(it) }
+        val bye = if (FAREWELL.containsMatchIn(hebrew)) -1
+            else (0 until words.size - 1).firstOrNull { GOOD.matches(words[it]) && BYE.matches(words[it + 1]) } ?: -1
+        val i = listOf(peace, bye).filter { it >= 0 }.minOrNull() ?: return words
+        val capital = i == 0 || SENTENCE.containsMatchIn(words[i - 1])
+        val first = if (capital) "Здравствуйте" else "здравствуйте"
+        val out = words.toMutableList()
+        if (i == bye) {
+            out[i] = first + BYE.matchEntire(words[i + 1])!!.groupValues[1]
+            out.removeAt(i + 1)
+        } else out[i] = first + PEACE.matchEntire(words[i])!!.groupValues[1]
+        return out
     }
 
     fun greetingComma(text: String): String {
