@@ -598,13 +598,20 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 }
                 keep(s)
                 CallService.update(app)
+                // The engine may have closed the cards before the recording was finished: then onSessionDone found
+                // no recording yet and my side waited for the next launch (Pixel 29.11 13:09, issue #8).
+                if (cardsDone == s.id) pendingPasses()
             }
         }
     }
 
+    /** The session whose cards the engine has closed ([onSessionDone]); my side's pass waits for it and the recording. */
+    @Volatile private var cardsDone: String? = null
+
     /** The engine closed every card of `name`: the history gets the final texts; my side is translated next. */
     override fun onSessionDone(name: String) {
         main.post {
+            cardsDone = name
             val s = history.get(name) ?: cardsOwner?.takeIf { it.id == name } ?: return@post
             keep(s)
             pendingPasses()
