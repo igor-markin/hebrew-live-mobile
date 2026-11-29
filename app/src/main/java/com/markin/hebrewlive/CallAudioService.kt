@@ -17,14 +17,11 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * Shizuku user service: lives in a separate process started as the shell user, the same way
- * scrcpy and call recorders get call audio without root. An ordinary app is silenced by Android
+ * The call-audio service of the app's own shell process ([com.markin.hebrewlive.shell.ShellMain]), started as the
+ * shell user over Wireless debugging, the same way scrcpy and call recorders get call audio without root. An ordinary app is silenced by Android
  * during a phone call; the shell user is not. The audio goes to the app through a pipe.
  */
 class CallAudioService() : ICallAudio.Stub() {
-    /** Shizuku 13+ prefers the constructor with a Context. */
-    constructor(@Suppress("UNUSED_PARAMETER") context: Context) : this()
-
     /** One AudioRecord and the thread that pumps it into a pipe. */
     private inner class Slot(val record: AudioRecord, val pump: Thread) {
         @Volatile var running = true

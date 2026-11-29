@@ -17,7 +17,7 @@ import android.provider.Settings
 /**
  * Waits for phone calls while autostart is on, and keeps the process (and its loaded models) alive during a
  * session. A call is seen by the audio mode (MODE_IN_CALL), which needs no permission; its audio comes through
- * Shizuku, so the app itself does not record during a call. The panel over the dialer ([Overlay]) lives here.
+ * the app's own shell process (shell/ShellLink), so the app itself does not record during a call. The panel over the dialer ([Overlay]) lives here.
  */
 class CallService : Service() {
     private val main = Handler(Looper.getMainLooper())

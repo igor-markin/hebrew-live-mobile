@@ -14,8 +14,15 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- The other side's name in the history, read when shown; no number is stored. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
-    <!-- An app op granted through Shizuku: Telecom then binds CallWatch to calls, which plays real DTMF tones. -->
+    <!-- An app op granted by the app's own shell process: Telecom then binds CallWatch to calls, which plays real DTMF tones. -->
     <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" tools:ignore="ProtectedPermissions" />
+    <!-- Granted by the shell process on its first start (pm grant): lets the app switch Wireless debugging on for a
+         moment after a reboot, to start the shell process again without the user. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- mDNS: finding the Wireless debugging ports on this phone. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <application
         android:name=".App"
@@ -60,10 +67,20 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-        <!-- Lets Shizuku hand its binder to the app (call audio during phone calls). -->
+        <!-- Pairing with Wireless debugging: the code is typed into this service's notification. -->
+        <service
+            android:name=".adb.PairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Waits for the Wireless debugging pairing code that the user types into its notification." />
+        </service>
+        <!-- Where the app's own shell process (call audio) hands its binder to the app. Only the shell holds the
+             permission; the provider also checks the caller's uid and a per-install token. -->
         <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
+            android:name=".shell.ShellProvider"
+            android:authorities="${applicationId}.shell"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"

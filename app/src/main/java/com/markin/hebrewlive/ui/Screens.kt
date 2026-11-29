@@ -183,10 +183,11 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 /** What stands between the app and a call, in words. */
 fun missing(state: AppState): List<String> = buildList {
     if (!state.micAllowed) add("Нет доступа к микрофону")
-    when (state.shizuku) {
-        ShizukuUi.OFF -> add("Shizuku выключен: звука звонка нет")
-        ShizukuUi.NO_PERMISSION -> add("Shizuku не дал разрешения")
-        ShizukuUi.READY -> {}
+    when (state.callAccess) {
+        CallAccessUi.NOT_PAIRED -> add("Звук звонка: нужно один раз связать с отладкой по Wi-Fi")
+        CallAccessUi.OFF -> add("Звук звонка выключен: нужна отладка по Wi-Fi")
+        CallAccessUi.STARTING -> add("Звук звонка запускается")
+        CallAccessUi.READY -> {}
     }
     if (!state.overlayAllowed) add("Нет разрешения «Поверх других приложений»")
     if (!state.asrReady) add("Распознавание загружается")
@@ -343,10 +344,42 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 
 // ---------------------------------------------------------------- Первый запуск
 
+/** «Звук звонка»: the app's own shell process, paired once with Wireless debugging. */
+@Composable
+fun CallAccessStep(state: AppState, actions: AppActions) {
+    val error = state.callAccessError.takeIf { it.isNotBlank() }?.let { "\nПоследняя ошибка: $it" }.orEmpty()
+    when (state.callAccess) {
+        CallAccessUi.READY -> Step(StepState.DONE, "Звук звонка", "Работает")
+        CallAccessUi.STARTING -> Step(StepState.LOADING, "Звук звонка", "Запускаю…")
+        CallAccessUi.NOT_PAIRED -> Step(StepState.WARN, "Звук звонка", "Нужно один раз связать") {
+            Notice("Android не даёт приложениям слышать звонок. Hebrew Live получит доступ через отладку по Wi-Fi, " +
+                "без компьютера и без других приложений:\n" +
+                "1. Нажми «Связать»: откроется «Отладка по Wi-Fi». Включи её.\n" +
+                "2. Нажми «Подключить устройство с кодом».\n" +
+                "3. Опусти шторку и введи шесть цифр в уведомление Hebrew Live.$error") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Связать", true, onWarn = true) { actions.pairCallAccess() }
+                }
+            }
+        }
+        CallAccessUi.OFF -> Step(StepState.WARN, "Звук звонка", "Нужно запустить") {
+            Notice((if (state.canSwitchWireless) "После перезагрузки Hebrew Live запускает звук звонка сам, когда телефон в Wi-Fi. " +
+                "Сейчас не получилось: проверь, что Wi-Fi включён, и нажми «Запустить»."
+            else "Включи «Отладку по Wi-Fi» и нажми «Запустить». После первого запуска это будет происходить само.") + error) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Запустить", true, onWarn = true) { actions.startCallAccess() }
+                    Pill("Отладка по Wi-Fi", false, onWarn = true) { actions.openWirelessDebugging() }
+                    Pill("Связать заново", false, onWarn = true) { actions.pairCallAccess() }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
     val p = LocalPalette.current
-    val left = listOf(state.micAllowed, state.shizuku == ShizukuUi.READY, state.overlayAllowed, state.translatorReady).count { !it }
+    val left = listOf(state.micAllowed, state.callAccess == CallAccessUi.READY, state.overlayAllowed, state.translatorReady).count { !it }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(start = 4.dp)) { IconBtn(Icons.Back, "Назад", p.text, back) }
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -358,24 +391,7 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             Step(if (state.micAllowed) StepState.DONE else StepState.TODO, "Микрофон", if (state.micAllowed) "Разрешено" else "Нужно для перевода разговора рядом") {
                 if (!state.micAllowed) LinkBtn("Разрешить") { actions.requestMic() }
             }
-            when (state.shizuku) {
-                ShizukuUi.READY -> Step(StepState.DONE, "Shizuku: звук звонка", "Работает")
-                ShizukuUi.NO_PERMISSION -> Step(StepState.WARN, "Shizuku: звук звонка", "Нужно разрешение") {
-                    Notice("Shizuku запущен, но не разрешил Hebrew Live брать звук звонка.") {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("Разрешить", true, onWarn = true) { actions.checkShizuku() }
-                        }
-                    }
-                }
-                ShizukuUi.OFF -> Step(StepState.WARN, "Shizuku: звук звонка", "Нужно запустить") {
-                    Notice("После перезагрузки телефона Shizuku выключен. Открой его и запусти через беспроводную отладку.") {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("Открыть Shizuku", true, onWarn = true) { actions.openShizuku() }
-                            Pill("Проверить", false, onWarn = true) { actions.checkShizuku() }
-                        }
-                    }
-                }
-            }
+            CallAccessStep(state, actions)
             Step(if (state.callLogAllowed) StepState.DONE else StepState.TODO, "Журнал звонков",
                 if (state.callLogAllowed) "Разрешено: в истории видно, кто звонил" else "Чтобы в истории было имя, а не «Звонок». Номера приложение не сохраняет") {
                 if (!state.callLogAllowed) LinkBtn("Разрешить") { actions.requestCallLog() }
@@ -403,7 +419,7 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 !ready -> "Станет доступно, когда всё выше будет готово. Позвони на любой автоответчик: приложение покажет, слышен ли собеседник."
                 state.testArmed -> "Позвони на любой автоответчик. После звонка здесь будет ответ."
                 result == true -> "✓ Пробный звонок: собеседник слышен, перевод работает."
-                result == false -> "⚠ В пробном звонке собеседника не было слышно. Проверь Shizuku и пришли журнал из «Для отладки»."
+                result == false -> "⚠ В пробном звонке собеседника не было слышно. Проверь шаг «Звук звонка» и пришли журнал из «Для отладки»."
                 else -> "Позвони на любой автоответчик: приложение покажет, слышен ли собеседник."
             }, 13.sp, if (result == true) p.primary else p.muted, line = 18.sp, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }

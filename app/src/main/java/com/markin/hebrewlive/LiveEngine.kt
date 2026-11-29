@@ -50,7 +50,7 @@ class LiveEngine(
         fun onSessionDone(name: String) {}
     }
 
-    /** What a session listens to: the microphone (a talk nearby) or the other side of a phone call (via Shizuku). */
+    /** What a session listens to: the microphone (a talk nearby) or the other side of a phone call (via the app's shell process). */
     enum class Mode { MIC, CALL }
 
     /** Built on first use for the pause on the control panel; built again at a start after the pause was changed. */
@@ -285,7 +285,7 @@ class LiveEngine(
         }
         Trace.event("session_start", "session" to name, "wav" to wav?.let { "$name.wav" }, "mode" to mode.name,
             "model" to translator?.modelName, "translator_info" to translator?.info(),
-            "audio_mode" to audioManager.mode, "shizuku" to callAudio?.state()?.name,
+            "audio_mode" to audioManager.mode, "call_access" to callAudio?.state()?.name,
             "config" to mapOf(
                 "rate" to RATE, "asr_threads" to 2, "screen" to "append-only (desktop append_live)",
                 "pause_join_s" to AppendLive.PAUSE_JOIN, "settings" to LiveSettings.snapshot(),
@@ -336,11 +336,11 @@ class LiveEngine(
         null
     }
 
-    /** The other side of the call via Shizuku; null (and the status says why) while it cannot be opened. */
+    /** The other side of the call via the app's shell process; null (and the status says why) while it cannot be opened. */
     private fun openCall(): AudioInput? {
         val calls = callAudio
-        if (calls == null || calls.state() != CallAudio.State.READY) {
-            listener.onStatus("Shizuku не запущен: звук звонка недоступен")
+        if (calls == null || calls.state() == CallAudio.State.NOT_PAIRED) {
+            listener.onStatus("Звук звонка не настроен: свяжи Hebrew Live с отладкой по Wi-Fi")
             return null
         }
         val call = calls.open()
@@ -360,7 +360,7 @@ class LiveEngine(
 
     private fun traceInput(input: AudioInput, reason: String, error: String? = null) {
         Trace.event("input", "source" to input.label, "reason" to reason, "audio_s" to audioS,
-            "audio_mode" to audioManager.mode, "shizuku" to callAudio?.state()?.name,
+            "audio_mode" to audioManager.mode, "call_access" to callAudio?.state()?.name,
             "silenced" to input.silenced, "error" to error)
     }
 
@@ -369,7 +369,7 @@ class LiveEngine(
         samplesTotal = 0L
         val append = live ?: return
         var input: AudioInput? = null
-        // a call's audio may take a moment (or Shizuku a restart): try again every 2 s while the session runs
+        // a call's audio may take a moment (or the shell process a restart): try again every 2 s while the session runs
         while (recording) {
             input = open()
             if (input != null || mode == Mode.MIC) break
@@ -562,7 +562,7 @@ class LiveEngine(
     }
 }
 
-/** 16 kHz mono 16-bit audio: the microphone or, during a call, the call via Shizuku. */
+/** 16 kHz mono 16-bit audio: the microphone or, during a call, the call via the app's shell process. */
 interface AudioInput {
     val label: String
     val silenced: Boolean

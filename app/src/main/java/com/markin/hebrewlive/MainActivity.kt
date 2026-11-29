@@ -11,12 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.markin.hebrewlive.adb.PairingService
 import com.markin.hebrewlive.ui.AppActions
 import com.markin.hebrewlive.ui.HebrewLiveApp
 
 /**
  * Hebrew Live's window: the screens of ui/ over the process's [Core]. It only asks Android for what the screens
- * need (permissions, the overlay setting, Shizuku, the share sheet); calls and models live in [Core] and
+ * need (permissions, the overlay setting, Wireless debugging, the share sheet); calls and models live in [Core] and
  * [CallService], so a call is translated with this window closed too.
  */
 class MainActivity : ComponentActivity() {
@@ -51,16 +52,29 @@ class MainActivity : ComponentActivity() {
             runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
         }
 
-        override fun openShizuku() {
-            val launch = packageManager.getLaunchIntentForPackage(SHIZUKU)
-            if (launch != null) startActivity(launch) else core.state.note = "Shizuku не установлен"
+        override fun pairCallAccess() {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                // the code is typed into a notification: without them there is nowhere to type it
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                core.state.note = "Разреши уведомления: код сопряжения вводится в уведомлении"
+                return
+            }
+            runCatching { PairingService.start(this@MainActivity) }
+                .onFailure { core.state.note = "Не запустилось сопряжение: ${it.message}" }
+            openWirelessDebugging()
         }
 
-        override fun checkShizuku() {
-            if (core.calls.state() == CallAudio.State.NO_PERMISSION) {
-                core.calls.requestPermission { runOnUiThread { core.refreshAll() } }
+        override fun openWirelessDebugging() {
+            // the Wireless debugging page itself where Settings allows it, else the developer options
+            val direct = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+                putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", "toggle_adb_wireless") })
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            core.refreshAll()
+            runCatching { startActivity(direct) }.onFailure {
+                core.state.note = "Включи «Параметры разработчика»: 7 раз нажми «Номер сборки» в «О телефоне»"
+                runCatching { startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
+            }
         }
 
         override fun toDialer() {
@@ -127,6 +141,5 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SCREEN = "screen"
-        private const val SHIZUKU = "moe.shizuku.privileged.api"
     }
 }

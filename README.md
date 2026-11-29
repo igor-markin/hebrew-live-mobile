@@ -27,7 +27,7 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
 | Live screen | `append_live.py`, `clause_mt.py` | `live/AppendLive.kt`, `live/ClauseMt.kt`, same rules |
 | Stop before the Hebrew | AlignAtt on 4 translation heads (mlx attention patched) | AlignAtt on the same heads (llama.cpp eval callback, flash attention off), or a word count |
 | Checks | weekday_guard, number_guard, menu_words, vocabulary | `live/WeekdayGuard.kt`, `NumberGuard.kt`, `MenuWords.kt`, `Vocabulary.kt` |
-| Audio | microphone, phone call via scrcpy | microphone; during a phone call the other side's voice via Shizuku |
+| Audio | microphone, phone call via scrcpy | microphone; during a phone call the other side's voice via the app's own shell process (Wireless debugging) |
 
 The translation model is not in the APK. The app downloads it once from the pinned Hugging Face
 revision (`ModelStore.kt`, SHA-256 checked), or it can be copied over adb:
@@ -40,7 +40,7 @@ Then press **Проверить** in the app (it checks the SHA-256 once).
 
 ## Install, privacy, licences
 
-- [INSTALL.ru.md](INSTALL.ru.md): how to install the APK, the restricted-settings step and Shizuku (in Russian).
+- [INSTALL.ru.md](INSTALL.ru.md): how to install the APK, the restricted-settings step and the one-time Wireless debugging pairing (in Russian).
 - [PRIVACY.md](PRIVACY.md): what the app keeps on the phone and what goes over the network.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [NOTICE](NOTICE): models, data and libraries with their licences.
 
@@ -88,10 +88,19 @@ repository: `./gradlew assembleRelease -Pvocabulary=/path/to/vocabulary.json` co
 ## Phone calls
 
 During a call Android silences the microphone of every ordinary app, so the app cannot hear the call by
-itself. When Shizuku is running and has allowed Hebrew Live, the app starts `CallAudioService` as a Shizuku
-user service: a separate process under the shell user that records `VOICE_DOWNLINK` (the other side, as the
+itself. The app gets there without Shizuku or a computer: its own adb client (`adb/`, libadb-android) pairs
+once with Wireless debugging (the six-digit code goes into a notification), connects to adbd on the phone and
+starts `shell/ShellMain` with `app_process` from the APK. That process runs as the shell user (uid 2000) and hands
+its `CallAudioService` binder to the app through `shell/ShellProvider` (shell uid and a per-install token are
+checked). It records `VOICE_DOWNLINK` (the other side, as the
 desktop phone mode; `VOICE_CALL` if that fails) and passes 16 kHz PCM to the app through a pipe. The app
 switches to it when the phone enters a call and back to the microphone when the call ends.
+
+The first start also runs `pm grant … WRITE_SECURE_SETTINGS`, so after a reboot the app switches Wireless debugging
+on for a moment by itself (`adb_wifi_enabled`), starts the process and switches it off again. The process lives
+until the phone restarts; it outlives the adb session and Wireless debugging being off. Nothing reads
+`adb_enabled`: Android 17 on Pixel shows it as 0 to every app (that is Shizuku's «USB debugging is not enabled»).
+Every start goes to the journal as `shell_link`.
 
 ## Test builds
 

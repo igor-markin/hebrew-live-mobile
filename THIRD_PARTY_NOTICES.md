@@ -24,7 +24,10 @@ Checked on 2026-11-29 against the licence published by each project.
 | [KleidiAI](https://github.com/ARM-software/kleidiai) (kleidiai builds) | Apache 2.0 |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.3 AAR | Apache 2.0 |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) (inside the sherpa-onnx AAR) | MIT |
-| [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5 | MIT |
+| [libadb-android](https://github.com/MuntashirAkon/libadb-android) 3.1.1 (on-device adb client) | GPL-3.0-or-later OR Apache-2.0; used under Apache 2.0 |
+| [spake2-java](https://github.com/MuntashirAkon/spake2-java) 2.2.1 (adb pairing, a separate native library) | LGPL-3.0 |
+| [Conscrypt](https://github.com/google/conscrypt) 2.5.3 (TLS 1.3 for adb pairing) | Apache 2.0 |
+| [Bouncy Castle](https://www.bouncycastle.org/) bcprov 1.81 (the adb key's certificate) | MIT |
 | AndroidX, Jetpack Compose, Kotlin coroutines | Apache 2.0 |
 
 ## Still to do before a public build
