@@ -10,7 +10,7 @@ endif()
 
 add_subdirectory(${LLAMA_SRC} build-llama)
 
-add_library(hebrewlive SHARED translator_jni.cpp)
+add_library(hebrewlive SHARED translator_jni.cpp foreign_jni.cpp)
 target_compile_options(hebrewlive PRIVATE -Wno-deprecated-declarations)
 target_include_directories(hebrewlive PRIVATE ${LLAMA_SRC}/include ${LLAMA_SRC}/ggml/include)
-target_link_libraries(hebrewlive llama ggml android log)
+target_link_libraries(hebrewlive llama ggml android log dl)

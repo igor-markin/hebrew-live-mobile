@@ -22,6 +22,8 @@ import java.io.File
 import com.markin.hebrewlive.live.AppendLive
 import com.markin.hebrewlive.live.Card
 import com.markin.hebrewlive.live.ClauseMt
+import com.markin.hebrewlive.live.ForeignWatch
+import com.markin.hebrewlive.live.Lexicon
 import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.RawModel
 import com.markin.hebrewlive.live.Vocabulary
@@ -41,10 +43,27 @@ class LiveEngine(
     interface Listener {
         fun onCard(card: Card)
         fun onStatus(text: String)
+        fun onPartial(text: String?) {}
+        /** The input of the session now: the microphone or the call stream (label), or null when none is open. */
+        fun onInput(label: String?) {}
+        /** Every card of session `name` got its last translation and final pass: nothing will change any more. */
+        fun onSessionDone(name: String) {}
     }
 
-    private val recognizer: OnlineRecognizer by lazy { OnlineRecognizer(assets, recognizerConfig()) }
-    @Volatile private var translator: Translator? = null
+    /** What a session listens to: the microphone (a talk nearby) or the other side of a phone call (via Shizuku). */
+    enum class Mode { MIC, CALL }
+
+    /** Built on first use for the pause on the control panel; built again at a start after the pause was changed. */
+    private var recognizerPause = 0.0
+    private var builtRecognizer: OnlineRecognizer? = null
+    private val recognizer: OnlineRecognizer
+        get() = synchronized(this) {
+            builtRecognizer ?: OnlineRecognizer(assets, recognizerConfig(LiveSettings.pause)).also {
+                builtRecognizer = it
+                recognizerPause = LiveSettings.pause
+            }
+        }
+    @Volatile private var translator: MtEngine? = null
 
     /** The owner's words from the desktop app, built into the APK (assets/vocabulary.json, not in the repository). */
     val vocabulary: Vocabulary by lazy {
@@ -52,34 +71,70 @@ class LiveEngine(
             Vocabulary.parse(assets.open("vocabulary.json").bufferedReader().use { it.readText() })
         } catch (_: Exception) {
             Vocabulary.EMPTY
-        }
+        }.withBuiltIn()
         Trace.event("vocabulary", "entries" to v.entries.size)
         v
     }
 
+    /** Words of Hebrew, English and Russian (assets/lex): what tells English and Russian from Hebrew. */
+    val lexicon: Lexicon by lazy {
+        try {
+            Lexicon(listOf("he", "en", "ru").associate { lang ->
+                Lexicon.parse(lang, assets.open("lex/$lang.txt").bufferedReader().use { it.readText() })
+            })
+        } catch (e: Exception) {
+            Trace.error("lexicon", e)
+            Lexicon.EMPTY
+        }
+    }
+
+    /** The English/Russian recognizer of the language pack, null while it is not loaded. */
+    @Volatile var foreignAsr: ForeignAsr? = null
+    @Volatile private var watch: ForeignWatch? = null
+
+    /** Held through each model call, so a translator is swapped (and the old one closed) only between calls. */
+    private val callLock = Any()
+
     /** The model as [ClauseMt] sees it: the translator attached now, or none. */
     private val model = object : RawModel {
-        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
-            val t = translator ?: throw IllegalStateException("no translation model")
-            // Switched here, on the translator's thread, between calls: a switch builds a new context.
-            if (t.attention != LiveSettings.alignAtt) {
-                t.attention = LiveSettings.alignAtt
-                Trace.event("alignatt", "on" to t.attention)
-                if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
-            }
-            return t.generateRaw(prompt, maxTokens, bounds, upto, onText)
+        @Volatile private var info: Map<String, Any?> = mapOf("stop" to "error")
+
+        @Volatile private var lang = ""
+
+        override fun target(lang: String) {
+            this.lang = lang
         }
 
-        override fun lastCallInfo(): Map<String, Any?> {
-            val t = translator ?: return mapOf("stop" to "error")
-            val s = t.lastStats
-            lastStats = s
-            return mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
-                "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
-                "tok_per_s" to s.tokensPerSecond, "threads" to t.threads, "model" to t.modelName, "budget" to t.lastBudget,
-                "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
-                "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks)
-        }
+        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String =
+            synchronized(callLock) {
+                val t = translator ?: throw IllegalStateException("no translation model")
+                // Switched here, on the translator's thread, between calls: a switch builds a new context.
+                val threads = if (LiveSettings.threads > 0) LiveSettings.threads else LiveSettings.benchThreads
+                if (t is Translator && threads > 0 && t.threads != threads) {
+                    t.threads = threads
+                    Trace.event("threads", "threads" to t.threads)
+                }
+                if (t is Translator && t.attention != LiveSettings.alignAtt) {
+                    t.attention = LiveSettings.alignAtt
+                    Trace.event("alignatt", "on" to t.attention)
+                    if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
+                }
+                // the output layer for the target language's tokens only (Igor 28.11); the switch off: all of it
+                t.target(if (LiveSettings.shortlist) lang else "")
+                try {
+                    t.generateRaw(prompt, maxTokens, bounds, upto, onText)
+                } finally {
+                    val s = t.lastStats
+                    lastStats = s
+                    info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
+                        "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
+                        "tok_per_s" to s.tokensPerSecond, "model" to t.modelName, "budget" to t.lastBudget,
+                        "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
+                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks) + t.info()
+                }
+            }
+
+        override fun lastCallInfo(): Map<String, Any?> = info
     }
 
     /** Stats of the last model call, for the screen. */
@@ -91,6 +146,14 @@ class LiveEngine(
 
     @Volatile private var recording = false
     private var audioThread: Thread? = null
+    @Volatile var mode = Mode.MIC
+        private set
+    /** Every 100 ms block of the session's audio as heard (the call recording takes it); on the audio thread. */
+    @Volatile var tap: ((ShortArray, Int) -> Unit)? = null
+    /** False: «Пауза перевода», the audio still goes to [tap] but not to the recognizer. */
+    @Volatile var translating = true
+    /** Keep a WAV of every session's input for the journal. */
+    @Volatile var keepWav = true
 
     /** Loudness of the last 100 ms, dBFS (-90 = silence). */
     @Volatile var levelDb = -90.0
@@ -105,9 +168,19 @@ class LiveEngine(
     private var log: java.io.Writer? = null
     private var wav: WavWriter? = null
 
-    fun attachTranslator(t: Translator?) {
-        translator = t
-        Trace.event("translator", "model" to t?.modelName, "threads" to t?.threads)
+    /** Puts `t` in place of the translator now attached, between two calls; returns the old one, no longer in use. */
+    fun attachTranslator(t: MtEngine?): MtEngine? {
+        val old = synchronized(callLock) {
+            val old = translator
+            translator = t
+            if (t != null) LiveSettings.attentionAvailable = t is Translator
+            Trace.event("translator", "model" to t?.modelName, "attention" to LiveSettings.attentionAvailable, "info" to t?.info())
+            old
+        }
+        // Sentences another translator wrote are no context for this one (journal 5: after Gemma on the GPU wrote
+        // garbage, MiLMMT went on in English).
+        if (old != null && old !== t) live?.forgetContext()
+        return old
     }
 
     val isRecording: Boolean get() = recording
@@ -133,33 +206,98 @@ class LiveEngine(
             override fun trace(event: String, fields: Map<String, Any?>) {
                 Trace.event(event, *(fields + ("audio_s" to audioS)).map { it.key to it.value }.toTypedArray())
             }
+
+            override fun onPartial(text: String?) = listener.onPartial(text)
         }, now = { SystemClock.elapsedRealtimeNanos() / 1e9 })
     }
 
+    /** A translator for whole sentences away from the live screen (the call history's second pass). */
+    fun sentenceMt(): ClauseMt = ClauseMt(model, { vocabulary }) { fields ->
+        val ev = fields["ev"] as String
+        Trace.event("offline_$ev", *fields.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
+    }
+
+    /** One phrase of a recording: Hebrew and where it is, in seconds. */
+    class Phrase(val start: Double, val end: Double, val text: String)
+
+    /**
+     * The phrases of 16 kHz mono `samples` (a call recording's side), each ended by a pause as on the live screen.
+     * Only while no session is running: it uses the same recognizer.
+     */
+    fun transcribe(samples: ShortArray, cancelled: () -> Boolean): List<Phrase> {
+        check(!recording) { "a session is running" }
+        val stream = recognizer.createStream("")
+        val out = mutableListOf<Phrase>()
+        var streamStart = 0.0
+        val block = RATE / 10
+        var at = 0
+        try {
+            while (at < samples.size && !cancelled()) {
+                val n = minOf(block, samples.size - at)
+                stream.acceptWaveform(FloatArray(n) { samples[at + it] / 32768f }, RATE)
+                at += n
+                while (recognizer.isReady(stream)) recognizer.decode(stream)
+                if (recognizer.isEndpoint(stream) || at >= samples.size) {
+                    if (at >= samples.size) {
+                        stream.inputFinished()
+                        while (recognizer.isReady(stream)) recognizer.decode(stream)
+                    }
+                    val r = recognizer.getResult(stream)
+                    val text = r.text.trim()
+                    if (text.isNotEmpty()) {
+                        val first = r.timestamps.firstOrNull()?.toDouble() ?: 0.0
+                        val last = r.timestamps.lastOrNull()?.toDouble() ?: 0.0
+                        out += Phrase(streamStart + first, streamStart + last + .3, text)
+                    }
+                    recognizer.reset(stream)
+                    streamStart = at.toDouble() / RATE
+                }
+            }
+        } finally {
+            stream.release()
+        }
+        return out
+    }
+
     @SuppressLint("MissingPermission")
-    fun start() {
+    fun start(mode: Mode = Mode.MIC, name: String? = null) {
         if (recording) return
+        this.mode = mode
+        translating = true
         recording = true
         sessionsDir.mkdirs()
-        val name = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        synchronized(this) {
+            if (builtRecognizer != null && recognizerPause != LiveSettings.pause) {
+                builtRecognizer?.release()
+                builtRecognizer = null
+                Trace.event("recognizer_rebuilt", "pause" to LiveSettings.pause)
+            }
+        }
+        val name = name ?: java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         log = File(sessionsDir, "$name.jsonl").bufferedWriter()
-        wav = WavWriter(File(sessionsDir, "$name.wav"), RATE)
+        wav = if (keepWav) WavWriter(File(sessionsDir, "$name.wav"), RATE) else null
         sessionName = name
         live?.shutdown()
-        live = newLive()
-        Trace.event("session_start", "session" to name, "wav" to "$name.wav",
-            "model" to translator?.modelName, "threads" to translator?.threads,
+        watch?.shutdown()
+        live = newLive().also { a ->
+            watch = ForeignWatch(a, lexicon, { foreignAsr?.let { asr -> { samples: FloatArray -> asr.recognize(samples) } } },
+                trace = { ev, fields -> Trace.event(ev, *(fields + ("audio_s" to audioS)).map { it.key to it.value }.toTypedArray()) })
+        }
+        Trace.event("session_start", "session" to name, "wav" to wav?.let { "$name.wav" }, "mode" to mode.name,
+            "model" to translator?.modelName, "translator_info" to translator?.info(),
             "audio_mode" to audioManager.mode, "shizuku" to callAudio?.state()?.name,
             "config" to mapOf(
                 "rate" to RATE, "asr_threads" to 2, "screen" to "append-only (desktop append_live)",
                 "pause_join_s" to AppendLive.PAUSE_JOIN, "settings" to LiveSettings.snapshot(),
-                "endpoint" to "silence 0.8 s after speech; phrase 30 s", "vocabulary_entries" to vocabulary.entries.size,
+                "endpoint" to "silence ${LiveSettings.pause} s after speech; phrase 30 s", "vocabulary_entries" to vocabulary.entries.size,
+                "foreign" to (foreignAsr != null), "lexicon" to !lexicon.empty,
             ))
         Trace.system("session_start")
         audioThread = Thread({ audioLoop() }, "asr").apply { start() }
     }
 
     fun stop() {
+        if (!recording && audioThread == null) return
         recording = false
         audioThread?.join(3000)
         audioThread = null
@@ -169,9 +307,7 @@ class LiveEngine(
         wav = null
     }
 
-    fun clear() {}
-
-    private fun recognizerConfig() = OnlineRecognizerConfig(
+    private fun recognizerConfig(pause: Double) = OnlineRecognizerConfig(
         featConfig = FeatureConfig(sampleRate = RATE, featureDim = 80, dither = 0f),
         modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
@@ -188,57 +324,34 @@ class LiveEngine(
             // The endpoint is the desktop's pause: 0.8 s of silence after speech. Sentences are no longer cut by
             // length (cards close at a sentence end), so the 8 s rule of 0.5.0 is off; 30 s bounds a stream.
             rule1 = EndpointRule(false, 1000f, 0f),
-            rule2 = EndpointRule(true, 0.8f, 0f),
+            rule2 = EndpointRule(true, pause.toFloat(), 0f),
             rule3 = EndpointRule(false, 0f, 30f),
         ),
         enableEndpoint = true,
         decodingMethod = "greedy_search",
     )
 
-    private fun inCall() = audioManager.mode == AudioManager.MODE_IN_CALL
-
     private fun openMic(): AudioInput? = MicInput(audioManager).takeIf { it.ok } ?: run {
         listener.onStatus("Микрофон недоступен")
         null
     }
 
-    /** During a phone call Android silences the microphone of ordinary apps: switch to call audio via Shizuku and back. */
-    private fun switchIfNeeded(input: AudioInput, now: Long): AudioInput {
-        if (now - lastSwitchCheck < 1000) return input
-        lastSwitchCheck = now
+    /** The other side of the call via Shizuku; null (and the status says why) while it cannot be opened. */
+    private fun openCall(): AudioInput? {
         val calls = callAudio
-        if (input is MicInput && inCall()) {
-            if (calls == null || calls.state() != CallAudio.State.READY) {
-                if (!warnedNoShizuku) {
-                    warnedNoShizuku = true
-                    traceInput(input, "call without Shizuku")
-                    listener.onStatus("⚠ Идёт звонок: Android заглушил микрофон. Для звука звонка нужен Shizuku с разрешением для Hebrew Live.")
-                }
-                return input
-            }
-            if (now - lastCallAttempt < 10_000) return input
-            lastCallAttempt = now
-            val call = calls.open()
-            if (call == null) {
-                traceInput(input, "call audio failed", calls.lastError)
-                listener.onStatus("⚠ Идёт звонок, а звук звонка не открылся: ${calls.lastError}")
-                return input
-            }
-            input.close()
-            traceInput(call, "call started")
-            listener.onStatus("Звонок: слушаю ${call.label}")
-            return call
+        if (calls == null || calls.state() != CallAudio.State.READY) {
+            listener.onStatus("Shizuku не запущен: звук звонка недоступен")
+            return null
         }
-        if (input is CallStream && !inCall()) {
-            input.close()
-            warnedNoShizuku = false
-            val mic = openMic() ?: return input
-            traceInput(mic, "call ended")
-            listener.onStatus("Звонок закончился, слушаю микрофон")
-            return mic
+        val call = calls.open()
+        if (call == null) {
+            listener.onStatus("Звук звонка не открылся: ${calls.lastError}")
+            Trace.event("input", "source" to "call", "reason" to "call audio failed", "error" to calls.lastError, "audio_s" to audioS)
         }
-        return input
+        return call
     }
+
+    private fun open(): AudioInput? = if (mode == Mode.CALL) openCall() else openMic()
 
     private var sessionName = ""
     /** Samples written to the session WAV so far: the audio clock of every event. */
@@ -251,18 +364,21 @@ class LiveEngine(
             "silenced" to input.silenced, "error" to error)
     }
 
-    private var lastSwitchCheck = 0L
-    private var lastCallAttempt = 0L
-    private var warnedNoShizuku = false
 
     private fun audioLoop() {
-        lastSwitchCheck = 0L
-        lastCallAttempt = 0L
-        warnedNoShizuku = false
         samplesTotal = 0L
         val append = live ?: return
-        var input: AudioInput = openMic() ?: run {
+        var input: AudioInput? = null
+        // a call's audio may take a moment (or Shizuku a restart): try again every 2 s while the session runs
+        while (recording) {
+            input = open()
+            if (input != null || mode == Mode.MIC) break
+            Thread.sleep(2000)
+        }
+        if (input == null) {
             recording = false
+            listener.onInput(null)
+            Thread({ append.finish("no input") ; listener.onSessionDone(sessionName) }, "append-finish").start()
             return
         }
         val stream = recognizer.createStream("")
@@ -271,8 +387,10 @@ class LiveEngine(
         val chunk = ShortArray(RATE / 10)
         var wasSilenced = false
         listener.onStatus("Слушаю ${input.label}")
+        listener.onInput(input.label)
         traceInput(input, "start")
         append.setSource(input.label)
+        var paused = false
         // Per-second audio summary for the journal.
         var secSamples = 0
         var secEnergy = 0.0
@@ -286,31 +404,29 @@ class LiveEngine(
         }
         try {
             while (recording) {
-                val before = input
-                input = switchIfNeeded(input, SystemClock.elapsedRealtime())
-                if (input !== before) {
-                    // A new input: what was heard on the old one ends there, the stream starts again.
-                    val r = recognizer.getResult(stream)
-                    append.collect(r.tokens, r.timestamps, streamStart, false, final = true, reason = "input")
-                    restart()
-                    append.setSource(input.label)
-                }
-                val n = input.read(chunk)
+                val n = input!!.read(chunk)
                 if (n < 0) {
-                    // The call stream ended (the shell process stopped): back to the microphone.
+                    // The stream ended (the shell process stopped): open it again while the session runs.
                     input.close()
                     Trace.event("input_ended", "source" to input.label, "audio_s" to audioS)
-                    input = openMic() ?: break
-                    traceInput(input, "call stream ended")
-                    listener.onStatus("Звук звонка прервался, слушаю микрофон")
-                    append.setSource(input.label)
+                    listener.onStatus("Звук прервался, открываю снова")
+                    listener.onInput(null)
+                    var again: AudioInput? = null
+                    while (recording && again == null) {
+                        Thread.sleep(1000)
+                        again = open()
+                    }
+                    input = again ?: break
+                    traceInput(input, "stream reopened")
+                    listener.onInput(input.label)
+                    listener.onStatus("Слушаю ${input.label}")
                     continue
                 }
                 silenced = input.silenced
                 if (silenced != wasSilenced) {
                     wasSilenced = silenced
                     Trace.event("silenced", "value" to silenced, "source" to input.label, "audio_s" to audioS, "audio_mode" to audioManager.mode)
-                    if (input is MicInput && !inCall()) listener.onStatus(
+                    if (input is MicInput) listener.onStatus(
                         if (silenced) "⚠ Микрофон забрало другое приложение. Распознавание слышит тишину."
                         else "Слушаю ${input.label}"
                     )
@@ -320,8 +436,26 @@ class LiveEngine(
                     continue
                 }
                 wav?.write(chunk, n)
+                tap?.invoke(chunk, n)
+                watch?.feed(chunk, n, translating)
                 samplesTotal += n
                 append.setClock(audioS)
+                if (!translating) {
+                    if (!paused) {
+                        // «Пауза перевода»: what was heard gets its last call, then the recognizer hears nothing
+                        paused = true
+                        val r = recognizer.getResult(stream)
+                        append.collect(r.tokens, r.timestamps, streamStart, false, final = true, reason = "paused")
+                        Trace.event("translation_paused", "audio_s" to audioS)
+                    }
+                    append.tick()
+                    continue
+                }
+                if (paused) {
+                    paused = false
+                    restart()
+                    Trace.event("translation_resumed", "audio_s" to audioS)
+                }
                 val samples = FloatArray(n) { chunk[it] / 32768f }
                 var energy = 0.0
                 for (v in samples) energy += v * v
@@ -369,23 +503,42 @@ class LiveEngine(
             stream.inputFinished()
             while (recognizer.isReady(stream)) recognizer.decode(stream)
             val r = recognizer.getResult(stream)
-            append.collect(r.tokens, r.timestamps, streamStart, true, final = true, reason = "pause pressed")
+            append.collect(r.tokens, r.timestamps, streamStart, true, final = true, reason = "stopped")
         } finally {
-            input.close()
+            input?.close()
+            listener.onInput(null)
             silenced = false
             levelDb = -90.0
             source = ""
             stream.release()
             listener.onStatus("Пауза")
         }
-        // The rest of what was heard gets its last translation; the worker goes on after the screen paused.
-        Thread({ append.finish("pause pressed") }, "append-finish").start()
+        // The rest of what was heard gets its last translation and final pass; the worker goes on after the stop.
+        val name = sessionName
+        val check = watch
+        Thread({
+            check?.finish(8_000)   // the last phrases' language first
+            append.finish("stopped")
+            listener.onSessionDone(name)
+        }, "append-finish").start()
+    }
+
+    /** The owner's choice of a card's language on the live screen: "he", "ru" or "en". */
+    fun setLanguage(cardId: Int, lang: String) {
+        val w = watch
+        if (w == null) {
+            Trace.event("language_set_failed", "card" to cardId, "lang" to lang, "reason" to "no session")
+            return
+        }
+        w.setLanguage(cardId, lang)
     }
 
     private fun writeLog(card: Card) {
         val line = JSONObject().apply {
             put("card", card.id)
             put("source", card.source)
+            put("lang", card.lang)
+            if (card.speech.isNotEmpty()) put("foreign", card.foreignText())
             put("he", card.hebrewText())
             put("ru", card.russianText())
             put("reason", card.reason)

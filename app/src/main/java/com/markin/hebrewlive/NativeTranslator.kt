@@ -21,6 +21,11 @@ object NativeTranslator {
     /** AlignAtt on or off: a new context without flash attention and with the attention callback. True when on. */
     external fun setAttention(handle: Long, on: Boolean): Boolean
     /**
+     * The language of the next translations: "ru" or "he" compute the output layer only for the tokens that
+     * language is written with; anything else (or "") the whole vocabulary. Returns the rows in use, 0 for all.
+     */
+    external fun setTarget(handle: Long, lang: String): Int
+    /**
      * prompt tokens, prompt ms, generated tokens, generation ms, first token ms, stop, reused tokens, aligned
      * Hebrew token, attention mass past the frontier, Hebrew tokens the call may cover, Hebrew tokens, checks
      */
@@ -32,6 +37,4 @@ object NativeTranslator {
     external fun generate(handle: Long, prompt: String, maxTokens: Int, addBos: Boolean, bounds: IntArray?, upto: Int,
                           listener: TextListener): String
     external fun free(handle: Long)
-    /** GGUF -> Q4_0 for every tensor (requantize allowed). 0 on success. */
-    external fun quantizeQ4_0(input: String, output: String, threads: Int): Int
 }

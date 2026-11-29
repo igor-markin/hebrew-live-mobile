@@ -1,0 +1,225 @@
+diff --git a/include/llama.h b/include/llama.h
+index 9cc17a8..01440fb 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1212,6 +1212,11 @@ extern "C" {
+     // (needs a DFlash/DSpark decoder context whose ctx_other has a layer input device buffer).
+     LLAMA_API bool llama_supports_embd_row(const struct llama_context * ctx);
+ 
++    // Output shortlist: the output layer computes only the rows of these token ids, the logits of the other tokens are
++    // -INFINITY. The rows are copied once here (n_ids rows of the token embedding, models with a tied output only);
++    // n_ids = 0 turns it off. Returns false if the model or its output is not supported.
++    LLAMA_API bool llama_set_output_rows(struct llama_context * ctx, const llama_token * ids, int32_t n_ids);
++
+     // Write the unmasked h_nextn rows (see llama_set_embeddings_nextn) of each decode to a device buffer
+     // [n_embd_out, n_batch + n_seq_max] instead of host memory: row r < n_batch is the token at batch index r of the last decode,
+     // row n_batch + s is free for the caller, e.g. for seq s (see llama_set_embeddings_nextn_rows()).
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index aa0b930..01511ec 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1619,6 +1619,82 @@ bool llama_context::h_nextn_dev_alloc() {
+     return true;
+ }
+ 
++bool llama_context::set_output_rows(const llama_token * ids, int32_t n_ids) {
++    cparams.out_rows = nullptr;
++    cparams.out_ids  = nullptr;
++    buf_out_rows.reset();
++    ctx_out_rows.reset();
++    buf_out_ids.reset();
++    ctx_out_ids.reset();
++    if (n_ids <= 0) {
++        return true;
++    }
++
++    ggml_tensor * src = model.tok_embd;
++    ggml_tensor * out = model.output;
++    // a tied output (the token embedding duplicated), no per-tensor scale, no adapters
++    if (model.arch != LLM_ARCH_GEMMA3 || !src || !out || out->type != src->type || out->ne[0] != src->ne[0] || out->ne[1] != src->ne[1] ||
++        model.output_s || (loras && !loras->empty())) {
++        LLAMA_LOG_WARN("%s: the output shortlist is not supported for this model\n", __func__);
++        return false;
++    }
++    const int64_t n_vocab = src->ne[1];
++    // padded to a multiple of 64 rows (repacked weights take rows in tiles) by repeating the first id
++    const int64_t n_rows = (n_ids + 63) / 64 * 64;
++    std::vector<int32_t> rows(n_rows, ids[0]);
++    for (int32_t i = 0; i < n_ids; ++i) {
++        if (ids[i] < 0 || ids[i] >= n_vocab) {
++            LLAMA_LOG_ERROR("%s: token id %d out of range\n", __func__, ids[i]);
++            return false;
++        }
++        rows[i] = ids[i];
++    }
++
++    ggml_init_params params = {
++        /*.mem_size   =*/ ggml_tensor_overhead(),
++        /*.mem_buffer =*/ nullptr,
++        /*.no_alloc   =*/ true,
++    };
++    ctx_out_rows.reset(ggml_init(params));
++    ctx_out_ids.reset(ggml_init(params));
++    ggml_tensor * w   = ggml_new_tensor_2d(ctx_out_rows.get(), src->type, src->ne[0], n_rows);
++    ggml_tensor * idx = ggml_new_tensor_1d(ctx_out_ids.get(), GGML_TYPE_I32, n_rows);
++    ggml_set_name(w,   "output_rows");
++    ggml_set_name(idx, "output_ids");
++
++    // the output's own buffer type (repacked weights stay repacked), plain host memory if that fails
++    ggml_backend_buffer_type_t buft = out->buffer ? ggml_backend_buffer_get_type(out->buffer) : ggml_backend_cpu_buffer_type();
++    buf_out_rows.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_out_rows.get(), buft));
++    if (!buf_out_rows && buft != ggml_backend_cpu_buffer_type()) {
++        buf_out_rows.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_out_rows.get(), ggml_backend_cpu_buffer_type()));
++    }
++    buf_out_ids.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_out_ids.get(), ggml_backend_cpu_buffer_type()));
++    if (!buf_out_rows || !buf_out_ids) {
++        LLAMA_LOG_ERROR("%s: failed to allocate the output shortlist\n", __func__);
++        buf_out_rows.reset();
++        buf_out_ids.reset();
++        ctx_out_rows.reset();
++        ctx_out_ids.reset();
++        return false;
++    }
++    ggml_backend_buffer_set_usage(buf_out_rows.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++
++    // the rows of the token embedding, gathered on the host, then set at once (a repacking buffer takes whole tensors)
++    const size_t row = ggml_row_size(src->type, src->ne[0]);
++    std::vector<uint8_t> data(row*n_rows);
++    for (int64_t i = 0; i < n_rows; ++i) {
++        ggml_backend_tensor_get(src, data.data() + i*row, (size_t) rows[i]*src->nb[1], row);
++    }
++    ggml_backend_tensor_set(w,   data.data(), 0, data.size());
++    ggml_backend_tensor_set(idx, rows.data(), 0, rows.size()*sizeof(int32_t));
++
++    cparams.out_rows = w;
++    cparams.out_ids  = idx;
++    LLAMA_LOG_INFO("%s: %s output shortlist: %d of %lld rows, %.2f MiB\n", __func__,
++            ggml_backend_buffer_name(buf_out_rows.get()), (int) n_ids, (long long) n_vocab, ggml_backend_buffer_get_size(buf_out_rows.get())/1024.0/1024.0);
++    return true;
++}
++
+ bool llama_context::set_embeddings_nextn_dev(bool value) {
+     LLAMA_LOG_DEBUG("%s: value = %d\n", __func__, value);
+ 
+@@ -4717,6 +4793,10 @@ void llama_set_embeddings_nextn(llama_context * ctx, bool value, bool masked) {
+     ctx->set_embeddings_nextn(value, masked);
+ }
+ 
++bool llama_set_output_rows(llama_context * ctx, const llama_token * ids, int32_t n_ids) {
++    return ctx->set_output_rows(ids, n_ids);
++}
++
+ bool llama_set_embeddings_nextn_dev(llama_context * ctx, bool value) {
+     return ctx->set_embeddings_nextn_dev(value);
+ }
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 3e3921c..3fca15f 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -128,6 +128,9 @@ struct llama_context {
+     // whether decode accepts entries whose embd is a row of ctx_other's layer input device buffer
+     bool supports_embd_row() const;
+ 
++    // output shortlist, see llama_set_output_rows()
++    bool set_output_rows(const llama_token * ids, int32_t n_ids);
++
+     // h_nextn device buffer, see llama_set_embeddings_nextn_dev()
+     bool set_embeddings_nextn_dev(bool value);
+     bool get_h_nextn_rows(int64_t row0, int64_t n_rows, float * out);
+@@ -459,6 +462,12 @@ private:
+     // host buffer for the model output (logits and embeddings)
+     ggml_backend_buffer_ptr buf_output;
+ 
++    // the output shortlist rows and ids, see llama_set_output_rows()
++    ggml_context_ptr        ctx_out_rows;
++    ggml_backend_buffer_ptr buf_out_rows;
++    ggml_context_ptr        ctx_out_ids;   // the row ids, in plain host memory: a repacking buffer takes weights only
++    ggml_backend_buffer_ptr buf_out_ids;
++
+     // device buffer with enabled layer inputs, [n_layer_inp*n_embd, n_batch], row = batch index
+     ggml_context_ptr        ctx_layer_inp_dev;
+     ggml_backend_buffer_ptr buf_layer_inp_dev;
+diff --git a/src/llama-cparams.h b/src/llama-cparams.h
+index c71582a..bfdb279 100644
+--- a/src/llama-cparams.h
++++ b/src/llama-cparams.h
+@@ -73,4 +73,9 @@ struct llama_cparams {
+ 
+     // context whose h_nextn device buffer holds the state rows of a batch, see llama_set_ctx_state_src()
+     llama_context * ctx_state_src;
++
++    // output shortlist, see llama_set_output_rows(): the lm_head rows of these token ids only,
++    // the other logits are -INFINITY
++    struct ggml_tensor * out_rows = nullptr; // [n_embd, n_rows], the output weight's type
++    struct ggml_tensor * out_ids  = nullptr; // [n_rows] I32
+ };
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index a96577f..9923768 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1840,6 +1840,17 @@ ggml_tensor * llm_graph_context::build_rope_indexer(ggml_tensor * cur, ggml_tens
+     return rp.n_rot > 0 && rp.n_offs > 0 ? ggml_rope_set_offset(res, rp.n_offs) : res;
+ }
+ 
++ggml_tensor * llm_graph_context::build_shortlist_scatter(ggml_tensor * cur) const {
++    const int64_t n_vocab = model.tok_embd->ne[1];
++    const int64_t n_out   = cur->ne[1];
++    // rows of set_rows are along dim 1: one row per shortlist token, n_out values each
++    ggml_tensor * t    = ggml_cont(ctx0, ggml_transpose(ctx0, cur));                    // [n_out, n_rows]
++    ggml_tensor * full = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_out, n_vocab);
++    full = ggml_fill(ctx0, full, -INFINITY);
++    full = ggml_set_rows(ctx0, full, t, cparams.out_ids);                               // [n_out, n_vocab]
++    return n_out == 1 ? ggml_reshape_2d(ctx0, full, n_vocab, 1) : ggml_cont(ctx0, ggml_transpose(ctx0, full));
++}
++
+ ggml_tensor * llm_graph_context::build_lora_mm(
+           ggml_tensor * w,
+           ggml_tensor * cur,
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 508d055..fd81212 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -974,6 +974,7 @@ struct llm_graph_params {
+             layer_inp_src == other.layer_inp_src &&
+             h_nextn_dev   == other.h_nextn_dev   &&
+             h_nextn_src   == other.h_nextn_src   &&
++            cparams.out_rows == other.cparams.out_rows &&
+             model == other.model &&
+             gtype == other.gtype &&
+             cvec  == other.cvec  &&
+@@ -1191,6 +1192,9 @@ struct llm_graph_context {
+               ggml_tensor * w,
+               ggml_tensor * cur) const;
+ 
++    // logits of the output shortlist rows [n_rows, n_outputs] -> [n_vocab, n_outputs], -INFINITY elsewhere
++    ggml_tensor * build_shortlist_scatter(ggml_tensor * cur) const;
++
+     // do mat_mul, while optionally apply lora and per-tensor scale
+     // w_s defaults to the weight scale of w
+     ggml_tensor * build_lora_mm(
+diff --git a/src/models/gemma3.cpp b/src/models/gemma3.cpp
+index 9520c3f..fe7bc56 100644
+--- a/src/models/gemma3.cpp
++++ b/src/models/gemma3.cpp
+@@ -185,8 +185,8 @@ llama_model_gemma3::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    // lm_head
+-    cur = build_lora_mm(model.output, cur, model.output_s);
++    // lm_head; with an output shortlist only its rows, the other logits -INFINITY
++    cur = cparams.out_rows ? ggml_mul_mat(ctx0, cparams.out_rows, cur) : build_lora_mm(model.output, cur, model.output_s);
+ 
+     if (hparams.f_final_logit_softcapping) {
+         cur = ggml_scale(ctx0, cur, 1.0f / hparams.f_final_logit_softcapping);
+@@ -194,6 +194,10 @@ llama_model_gemma3::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+         cur = ggml_scale(ctx0, cur, hparams.f_final_logit_softcapping);
+     }
+ 
++    if (cparams.out_rows) {
++        cur = build_shortlist_scatter(cur);
++    }
++
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }

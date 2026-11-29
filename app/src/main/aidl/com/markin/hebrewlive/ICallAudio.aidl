@@ -4,12 +4,21 @@ package com.markin.hebrewlive;
 interface ICallAudio {
     // Starts recording `source` (MediaRecorder.AudioSource); returns the read end of a pipe
     // carrying 16 kHz mono 16-bit little-endian PCM, or null when recording could not start.
+    // Stops whatever this service recorded before, the second recording too.
     ParcelFileDescriptor start(int source) = 1;
     // 1 when Android silences this recording, 0 when it is audible, -1 when not recording.
     int silenced() = 2;
     // Short description of the last start or of its error, for the status line.
     String info() = 3;
     void stop() = 4;
+    // A second recording beside the first (my own voice, VOICE_UPLINK, for the call recording); same pipe format.
+    ParcelFileDescriptor startSecond(int source) = 5;
+    void stopSecond() = 6;
+    // Sends one key to the window in front (the dialer): KeyEvent.KEYCODE_0..9, STAR, POUND. 0 when `input` ran.
+    int key(int keyCode) = 7;
+    // Lets `pkg` follow calls as a non-UI InCallService (app op MANAGE_ONGOING_CALLS), for real DTMF tones.
+    // The output of `appops set`, or "error: …".
+    String allowCallControl(String pkg) = 8;
     // Shizuku calls this transaction code to end the service process.
     void destroy() = 16777114;
 }

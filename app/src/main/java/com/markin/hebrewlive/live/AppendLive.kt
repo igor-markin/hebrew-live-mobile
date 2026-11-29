@@ -17,8 +17,15 @@ class Card(val id: Int, val start: Double, val source: String) {
     /** Where the open sentence starts in words / out. */
     var base = 0
     var baseOut = 0
-    /** (start, end) of the «(Уточнение: …)» in out. */
-    val notes = mutableListOf<IntArray>()
+    /**
+     * The final pass: the whole card translated once more by the same model when the translator is free; it
+     * replaces the draft on screen once (Igor 28.11, instead of «(Уточнение: …)»). null while there is none.
+     */
+    var refined: String? = null
+    /** null: no final pass yet; "replaced", "same", "kept" (the draft was better), "skipped". */
+    var finalState: String? = null
+    /** Times a final pass of this card gave way to a draft. */
+    var finalTries = 0
     /** (words heard, upto) of a call that added nothing: not again. */
     var tried: Pair<Int, Int>? = null
     /** The sentence end the model wanted after the shown words. */
@@ -30,11 +37,23 @@ class Card(val id: Int, val start: Double, val source: String) {
     var button = false
     /** A pause came before its sentence ended: see [AppendLive.join]. */
     var held = false
+    /** When it began to close, on the audio clock: a close call may wait a moment for the language check. */
+    var closingAt: Double? = null
+
+    /** "he", or "ru" / "en": the card is Russian or English speech ([Foreign]), its Hebrew is the recognizer's guess. */
+    var lang = "he"
+    /** The owner said what language it is: no automatic change any more. */
+    var langSet = false
+    /** One English or Russian phrase heard in the card's time and its Russian: null while it is being translated. */
+    class SpeechLine(var speech: Speech, var ru: String?)
+    /** The English and Russian phrases in the card's time, in order: all of the card, or a part of a Hebrew card. */
+    val speech = mutableListOf<SpeechLine>()
 
     /** The Hebrew words from `start` to `end` as the translator and the checks get them. */
     fun hebrew(start: Int = 0, end: Int? = null): String {
         val stop = minOf(end ?: words.size, words.size)
-        val text = words.subList(minOf(start, stop), stop).joinToString(" ") { it.text }
+        val heard = words.subList(minOf(start, stop), stop).joinToString(" ") { it.text }
+        val text = LiveText.heardFix(if (start == 0) LiveText.greetingComma(heard) else heard)
         if (text.isEmpty() || !MenuWords.enabled) return text
         val fixed = MenuWords.fix(text)
         val whole = end == null || end >= words.size
@@ -42,7 +61,20 @@ class Card(val id: Int, val start: Double, val source: String) {
     }
 
     fun hebrewText() = words.joinToString(" ") { it.text }
-    fun russianText() = out.joinToString(" ")
+    fun russianText() = if (lang != "he") speech.joinToString(" ") { it.ru ?: "…" } else refined ?: out.joinToString(" ")
+    /** The English and Russian as heard. */
+    fun foreignText() = speech.joinToString(" ") { it.speech.text }
+    /** Seconds of audio the card spans: from a little before its first word to its last word. */
+    fun span(): Pair<Double, Double> = (start - FIRST_WORD) to maxOf(start, words.lastOrNull()?.end ?: start, speech.maxOfOrNull { it.speech.end } ?: start)
+    /** The draft as the live calls wrote it. */
+    fun draftText() = out.joinToString(" ")
+    /** Nothing about this card will change any more. */
+    val settled: Boolean get() = closed && finalState != null && speech.none { it.ru == null }
+
+    companion object {
+        /** A card starts where its first word ends: the word itself began about this long before. */
+        const val FIRST_WORD = .8
+    }
 }
 
 /**
@@ -54,9 +86,10 @@ class Card(val id: Int, val start: Double, val source: String) {
  * made when a clause ends (comma, ;, :) and a word after it is heard, up to that clause; or, without a clause
  * end, when the first untranslated word would otherwise miss [deadline] seconds, up to all but the last word.
  * A sentence end or a pause closes the card with a call that translates the rest. A live call also stops
- * before a number or a day the Hebrew has not said. When a card closes with a number or a day that does not
- * match its Hebrew, the sentence is translated once more as a whole and, if that matches better, added as
- * «(Уточнение: …)».
+ * before a number or a day the Hebrew has not said. A closed card is translated once more as a whole when the
+ * translator has nothing else to do (the final pass); that translation replaces the draft once, unless it
+ * has a number or a day the Hebrew does not, is cut short or still has Hebrew letters. A draft call always
+ * goes first: a final pass that is running gives way to it and is tried again later.
  *
  * The recognizer's endpoint stands in for the desktop's pause detector. Thread safety: every public call
  * takes the engine's lock; the model runs on its own thread.
@@ -70,20 +103,39 @@ class AppendLive(
     interface Listener {
         fun onCard(card: Card)
         fun trace(event: String, fields: Map<String, Any?>)
+        /** The word the recognizer is still writing (shown pale until it is finished), or null. */
+        fun onPartial(text: String?) {}
     }
 
     private val lock = Object()
     private val jobs = LinkedBlockingQueue<Job>()
+
+    /**
+     * The language check ([ForeignWatch]): where on the audio clock its undecided audio begins (null: no check
+     * runs), and how Hebrew a text looks (share of real words). A card whose Hebrew does not look like Hebrew
+     * waits up to [HOLD_MAX] s for it before the translator gets it.
+     */
+    @Volatile var undecidedFrom: () -> Double? = { null }
+    @Volatile var hebrewScore: (String) -> Double = { 1.0 }
     private class Job(val card: Card?, val upto: Int, val why: String, val stopWorker: Boolean = false)
 
     /** (words, seconds) of recent translation calls. */
     private val timings = ArrayDeque<Pair<Int, Double>>()
     @Volatile private var busy = false
     private val cards = mutableListOf<Card>()
+    /** The last cards, closed ones too: the language check finds a phrase's card by its time. */
+    private val recent = ArrayDeque<Card>()
     /** Finished sentences (Hebrew, translation, input): context for the next calls on the same input. */
-    private class Done(val he: String, val ru: String, val source: String)
+    private class Done(val he: String, val ru: String, val source: String, val card: Int)
     private val pairs = mutableListOf<Done>()
     private fun contextFor(c: Card) = pairs.filter { it.source == c.source }.takeLast(LiveSettings.context).map { it.he to it.ru }
+    /** Context of a card's final pass: the sentences before it, not its own. */
+    private fun contextBefore(c: Card) = pairs.filter { it.source == c.source && it.card < c.id }.takeLast(LiveSettings.context).map { it.he to it.ru }
+    /** Closed cards waiting for their final pass, oldest first. */
+    private val finals = ArrayDeque<Card>()
+    /** The call running now is a final pass; `preempt`: a draft is due, so it stops. */
+    @Volatile private var finalRunning = false
+    @Volatile private var preempt = false
     private var card: Card? = null
     private var counter = 0
     /** Audio clock: audio seconds = now() - clock. */
@@ -97,6 +149,7 @@ class AppendLive(
     private var current: Word? = null
     private var idle = 0
     private var streamStart = 0.0
+    private var partial: String? = null
 
     /** Lag of every word's translation (seconds from the end of the word in the audio), for the screen. */
     private val lags = ArrayDeque<Double>()
@@ -108,7 +161,7 @@ class AppendLive(
     }
 
     init {
-        mt.cancelled = { cancelled }
+        mt.cancelled = { cancelled || finalRunning && preempt }
     }
 
     fun audioNow(): Double = clock?.let { now() - it } ?: 0.0
@@ -116,6 +169,15 @@ class AppendLive(
     /** The audio clock: `audioSeconds` of audio have been heard by now. */
     fun setClock(audioSeconds: Double) {
         clock = now() - audioSeconds
+    }
+
+    /** Another translator took over: the sentences the old one translated are not given to it as context. */
+    fun forgetContext() {
+        synchronized(lock) {
+            val n = pairs.size
+            pairs.clear()
+            listener.trace("context_forgotten", mapOf("pairs" to n))
+        }
     }
 
     /** The input changed (microphone ↔ call): close what is open, and no context crosses over. */
@@ -169,6 +231,12 @@ class AppendLive(
             }
             val words = done.filter { it.text.isNotEmpty() }
             if (words.isNotEmpty()) show(words)
+            // 27.11 Igor: the unfinished word at once, pale; it waited for the next word or a pause before
+            val p = current?.text?.takeIf { it.isNotBlank() }
+            if (p != partial) {
+                partial = p
+                listener.onPartial(p)
+            }
             chunk(final, reason, pause)
         }
     }
@@ -217,6 +285,7 @@ class AppendLive(
                 val c = Card(counter, word.end, source)
                 card = c
                 cards += c
+                remember(c)
             }
             val c = card!!
             word.shown = t
@@ -289,34 +358,181 @@ class AppendLive(
         val words = c.words
         val uncovered = words.subList(c.covered, words.size)
         if (uncovered.isEmpty()) return null
-        if (c.held) return words.size to "pause"
+        if (c.held) return if (audioNow() - uncovered[0].shown < HOLD_MAX && waiting(c, words.size)) null else words.size to "pause"
         val clause = (0 until uncovered.size - 1).lastOrNull { LiveText.CLAUSE.containsMatchIn(uncovered[it].text) }
-        if (clause != null) return c.covered + clause + 1 to "clause"
         val t = audioNow()
+        val wait = t - uncovered[0].shown < HOLD_MAX
+        if (clause != null) return if (wait && waiting(c, c.covered + clause + 1)) null else c.covered + clause + 1 to "clause"
         if (t + estimate(uncovered.size) + SAFETY >= uncovered[0].end + LiveSettings.deadline) {
             // all but the last word; the last one too once it is the only one left and no newer word came for QUIET s
             val alone = uncovered.size == 1 && t - uncovered[0].shown >= QUIET
-            return words.size - (if (alone) 0 else 1) to "deadline"
+            val upto = words.size - (if (alone) 0 else 1)
+            return if (wait && waiting(c, upto)) null else upto to "deadline"
         }
         return null
     }
 
     /** Hand the translator its next call while it is idle: the oldest card that is over gets its last call, else the open card one if due. */
     private fun schedule() {
-        if (busy || cancelled) return
-        for (c in cards) {
-            if (c.closed) continue
-            if (c.closing) {
-                busy = true
-                jobs.add(Job(c, -1, "close"))
-                return
-            }
-            val (upto, why) = due(c) ?: return
-            if (upto <= c.covered || c.tried == (c.words.size to upto)) return
-            busy = true
-            jobs.add(Job(c, upto, why))
+        if (cancelled) return
+        if (busy) {
+            if (finalRunning && !preempt && nextDraft() != null) preempt = true   // the draft goes first
             return
         }
+        val job = nextDraft() ?: finals.removeFirstOrNull()?.let { Job(it, -1, "final") } ?: return
+        busy = true
+        finalRunning = job.why == "final"
+        preempt = false
+        jobs.add(job)
+    }
+
+    /** The draft call a card needs now: the oldest card that is over gets its last call, else the open card one if due. */
+    private fun nextDraft(): Job? {
+        // English phrases first: they are what the card says
+        for (c in recent) if (c.speech.any { it.ru == null && it.speech.lang == "en" }) return Job(c, -1, "english")
+        val t = audioNow()
+        for (c in cards.toList()) {
+            if (c.closed) continue
+            if (c.lang != "he") {
+                if (c.closing) close(c)   // Russian or English: nothing to translate from the Hebrew
+                continue
+            }
+            if (c.closing) {
+                val since = c.closingAt ?: t.also { c.closingAt = it }
+                if (waiting(c, c.words.size) && t - since < HOLD_MAX) return null
+                return Job(c, -1, "close")
+            }
+            val (upto, why) = due(c) ?: return null
+            if (upto <= c.covered || c.tried == (c.words.size to upto)) return null
+            return Job(c, upto, why)
+        }
+        return null
+    }
+
+    /**
+     * The card's words up to `upto` do not look like Hebrew and the language check has not decided the audio of
+     * the last of them yet: their translation waits (or nothing waits, when no check runs or the owner chose).
+     */
+    private fun waiting(c: Card, upto: Int): Boolean {
+        if (c.langSet || c.lang != "he" || upto <= c.covered) return false
+        val from = undecidedFrom() ?: return false
+        val words = c.words.subList(c.covered, minOf(upto, c.words.size))
+        if (words.isEmpty() || words.last().end < from - .3) return false
+        return hebrewScore(words.joinToString(" ") { it.text }) < Foreign.HEBREW_BELOW
+    }
+
+    private fun remember(c: Card) {
+        recent.addLast(c)
+        while (recent.size > RECENT) recent.removeFirst()
+    }
+
+    // ---- English and Russian ([Foreign], [ForeignWatch]) ------------------------------------
+
+    /** The Hebrew the recognizer wrote for audio from `start` to `end` s. */
+    fun hebrewBetween(start: Double, end: Double): String = synchronized(lock) {
+        recent.flatMap { it.words }.filter { it.end >= start && it.end <= end + .3 }.joinToString(" ") { it.text } +
+            (current?.takeIf { it.end >= start && it.end <= end + .3 }?.let { " " + it.text } ?: "")
+    }.trim()
+
+    /** The card around `time` s of this input, or null. */
+    private fun cardAt(start: Double, end: Double): Card? = recent.lastOrNull { c ->
+        c.source == source && (c.words.any { it.end >= start - .2 && it.end <= end + .6 } ||
+            c.speech.any { minOf(it.speech.end, end) - maxOf(it.speech.start, start) > 0 })
+    }
+
+    /** Where a card's audio is (seconds on the audio clock), for the owner's choice of its language. */
+    fun spanOf(id: Int): Pair<Double, Double>? = synchronized(lock) {
+        val c = recent.firstOrNull { it.id == id } ?: return null
+        val before = recent.lastOrNull { it.id < id && it.source == c.source }?.span()?.second
+        val (a, b) = c.span()
+        maxOf(a, before ?: a) to b + .3
+    }
+
+    /** English and Russian phrases the check found: each goes on the card it was heard in, or a card of its own. */
+    fun foreign(found: List<Speech>) = synchronized(lock) {
+        if (cancelled) return@synchronized
+        for (s in found) {
+            val c = cardAt(s.start, s.end) ?: Card(++counter, s.start, source).also {
+                // heard where the Hebrew recognizer wrote nothing: a card of its own, over at once
+                it.lang = s.lang
+                it.closing = true
+                it.closed = true
+                it.reason = "foreign"
+                it.finalState = "foreign"
+                remember(it)
+            }
+            if (c.langSet) continue
+            val same = c.speech.indexOfFirst { overlap(it.speech, s) > .5 }
+            val line = Card.SpeechLine(s, if (s.lang == "ru") s.text else null)
+            if (same >= 0) {
+                if (c.speech[same].speech.text == s.text) continue
+                c.speech[same] = line
+            } else c.speech += line
+            c.speech.sortBy { it.speech.start }
+            decide(c)
+            publish(c)
+            listener.trace("foreign_card", mapOf("card" to c.id, "lang" to s.lang, "card_lang" to c.lang, "text" to s.text,
+                "log_prob" to s.logProb, "known" to s.known, "start" to s.start, "end" to s.end))
+        }
+        schedule()
+    }
+
+    private fun overlap(a: Speech, b: Speech): Double {
+        val both = minOf(a.end, b.end) - maxOf(a.start, b.start)
+        return if (both <= 0) 0.0 else both / minOf(a.seconds, b.seconds).coerceAtLeast(.1)
+    }
+
+    /** The card is Russian or English when such phrases cover most of its time; then its Hebrew is not translated. */
+    private fun decide(c: Card) {
+        if (c.lang != "he" || c.speech.isEmpty()) return
+        val (a, b) = c.span()
+        val share = c.speech.sumOf { it.speech.seconds } / maxOf(1.0, b - a)
+        if (share < Foreign.CARD_SHARE && hebrewScore(c.hebrewText()) >= .5) return
+        c.lang = c.speech.groupBy { it.speech.lang }.maxBy { (_, lines) -> lines.sumOf { it.speech.seconds } }.key
+        becameForeign(c)
+    }
+
+    private fun becameForeign(c: Card) {
+        finals.remove(c)
+        pairs.removeAll { it.card == c.id }
+        if (c.closed) c.finalState = "foreign"
+    }
+
+    /** The owner's choice of a card's language. `heard`: what the English/Russian recognizer heard there, for ru/en. */
+    fun setLanguage(id: Int, lang: String, heard: Speech?) = synchronized(lock) {
+        val c = recent.firstOrNull { it.id == id } ?: return@synchronized
+        c.langSet = true
+        if (lang == "he") {
+            c.lang = "he"
+            c.speech.clear()
+            if (c.closed && c.words.isNotEmpty() && LiveText.hasWords(c.hebrewText())) {
+                // its Hebrew was never translated, or only in part: the final pass translates all of it
+                c.finalState = null
+                c.finalTries = 0
+                if (c !in finals) finals.addFirst(c)
+            }
+        } else {
+            c.lang = lang
+            c.speech.clear()
+            if (heard != null) c.speech += Card.SpeechLine(heard.copy(lang = lang), if (lang == "ru") heard.text else null)
+            becameForeign(c)
+        }
+        publish(c)
+        listener.trace("language_set", mapOf("card" to c.id, "lang" to lang, "text" to heard?.text))
+        schedule()
+    }
+
+    private fun translateEnglish(c: Card) {
+        val line = synchronized(lock) { c.speech.firstOrNull { it.ru == null && it.speech.lang == "en" } } ?: return
+        val r = mt.translateEnglish(line.speech.text)
+        synchronized(lock) {
+            if (r.stop == "cancel") return   // a draft went first: again later
+            var ru = r.words.joinToString(" ")
+            if (r.stop == "cap" && ru.isNotEmpty()) ru += "…"
+            line.ru = ru.ifEmpty { line.speech.text }   // no translation: the English as it is
+            publish(c)
+        }
+        listener.trace("english", mapOf("card" to c.id, "en" to line.speech.text, "ru" to line.ru, "stop" to r.stop))
     }
 
     private fun publish(c: Card) = listener.onCard(c)
@@ -325,6 +541,9 @@ class AppendLive(
         if (c.closed) return
         c.closed = true
         cards.remove(c)
+        if (c.lang != "he") c.finalState = "foreign"
+        else if (LiveSettings.finalPass && !cancelled && LiveText.speech(c.hebrewText()) && LiveText.hasWords(c.hebrewText())) finals.addLast(c)
+        else c.finalState = "skipped"
         publish(c)
         listener.trace("card_closed", mapOf("card" to c.id, "reason" to c.reason, "he" to c.hebrewText(), "ru" to c.russianText(),
             "start_audio_s" to c.start, "end_audio_s" to c.words.lastOrNull()?.end))
@@ -338,15 +557,26 @@ class AppendLive(
             if (job.stopWorker) return
             val c = job.card!!
             try {
-                translate(c, job.upto, job.why)
+                when (job.why) {
+                    "final" -> refine(c)
+                    "english" -> translateEnglish(c)
+                    else -> translate(c, job.upto, job.why)
+                }
             } catch (e: Throwable) {   // a failed call must not stop the screen
                 listener.trace("append_failed", mapOf("error" to e.javaClass.simpleName, "detail" to e.message?.take(200),
                     "where" to e.stackTrace.firstOrNull()?.let { "${it.fileName}:${it.lineNumber}" }))
                 synchronized(lock) {
-                    if (job.why == "close" && !c.closed) close(c) else c.tried = c.words.size to job.upto
+                    when {
+                        job.why == "final" -> { if (c.finalState == null) c.finalState = "skipped"; publish(c) }
+                        job.why == "english" -> { c.speech.filter { it.ru == null }.forEach { it.ru = it.speech.text }; publish(c) }
+                        job.why == "close" && !c.closed -> close(c)
+                        else -> c.tried = c.words.size to job.upto
+                    }
                 }
             } finally {
                 synchronized(lock) {
+                    finalRunning = false
+                    preempt = false
                     busy = false
                     schedule()
                     if (!busy) (lock as Object).notifyAll()
@@ -364,7 +594,7 @@ class AppendLive(
         val hebrew = c.hebrew(c.base, c.covered)
         val shown = c.out.subList(c.baseOut, c.out.size).joinToString(" ")
         val before = contextFor(c)
-        pairs += Done(hebrew, shown, c.source)
+        pairs += Done(hebrew, shown, c.source, c.id)
         c.base = c.covered
         c.baseOut = c.out.size
         c.endMark = null
@@ -374,18 +604,9 @@ class AppendLive(
     private fun translate(c: Card, upto0: Int, why: String) {
         val began = System.nanoTime()
         val close = why == "close"
-        var ended: Triple<String, String, List<Pair<String, String>>>? = null
         synchronized(lock) {
-            if (c.endMark != null && c.out.isNotEmpty() && c.covered > c.base) ended = split(c)
+            if (c.endMark != null && c.out.isNotEmpty() && c.covered > c.base) split(c)
             c.endMark = null
-        }
-        ended?.let { (hebrew, shown, before) ->
-            val (better, piece) = if (LiveSettings.recheckSplit) recheck(c, hebrew, shown, before, "split") else "" to ""
-            if (piece.isNotEmpty()) synchronized(lock) {
-                note(c, piece)
-                pairs[pairs.size - 1] = Done(hebrew, better, c.source)
-                publish(c)
-            }
         }
         val words: List<Word>
         val text: String
@@ -421,8 +642,8 @@ class AppendLive(
                 // nothing heard after: a cap on new words; else the stand-in for AlignAtt
                 val cap = if (relative == words.size) LiveText.newWordsCap(upto - c.covered) else null
                 // AlignAtt stops by the attention at the first word after `upto`; without it, a count of words
-                val frontier = if (cap == null && !LiveSettings.alignAtt) frontierWords(upto - c.covered) else null
-                val until = if (cap == null && LiveSettings.alignAtt) relative else null
+                val frontier = if (cap == null && !LiveSettings.alignAttNow) frontierWords(upto - c.covered) else null
+                val until = if (cap == null && LiveSettings.alignAttNow) relative else null
                 result = mt.generate(text, forced, context, maxNew = cap, why = why, frontier = frontier, upto = until)
             }
             if (close && result.words.isEmpty() && c.out.isEmpty() && context.isNotEmpty() && LiveText.speech(text)) {
@@ -455,7 +676,7 @@ class AppendLive(
                     stop = "day"
                 }
             }
-            val (newText, dayIssues) = weekdays(c, upto, plain(c), added.joinToString(" "))
+            val (newText, dayIssues) = weekdays(c, upto, c.draftText(), added.joinToString(" "))
             days = dayIssues
             added.clear()
             added.addAll(newText.split(Regex("\\s+")).filter { it.isNotEmpty() })
@@ -500,17 +721,15 @@ class AppendLive(
                 c.out.clear()
                 c.out.addAll(balanced)
             }
-            val shown = synchronized(lock) { c.out.subList(minOf(c.baseOut, c.out.size), c.out.size).joinToString(" ") }
-            val (better, piece) = recheck(c, text, shown, context, "close")
             synchronized(lock) {
-                if (LiveText.saysSomething(better.ifEmpty { shown }) && stop != "cap") {
-                    pairs += Done(LiveText.asEnded(c.hebrew(c.base)), LiveText.asEnded(better.ifEmpty { shown }), c.source)
+                val shown = c.out.subList(minOf(c.baseOut, c.out.size), c.out.size).joinToString(" ")
+                if (LiveText.saysSomething(shown) && stop != "cap") {
+                    pairs += Done(LiveText.asEnded(c.hebrew(c.base)), LiveText.asEnded(shown), c.source, c.id)
                 }
                 // a sentence split off earlier in this card went to the context with its quote open
                 val from = maxOf(0, pairs.size - CONTEXT)
-                for (i in from until pairs.size) pairs[i] = pairs[i].let { Done(it.he, LiveText.balanceQuotes(it.ru.split(" ")).joinToString(" "), it.source) }
+                for (i in from until pairs.size) pairs[i] = pairs[i].let { Done(it.he, LiveText.balanceQuotes(it.ru.split(" ")).joinToString(" "), it.source, it.card) }
                 while (pairs.size > 64) pairs.removeAt(0)
-                if (piece.isNotEmpty()) note(c, piece)
                 close(c)
             }
         }
@@ -549,39 +768,80 @@ class AppendLive(
     }
 
     /**
-     * (translation, changed words) of a sentence translated once more as a whole, when the shown translation has a
-     * number or a day its Hebrew does not, and the new one has none and was not cut short; else ("", "").
+     * The final pass of a closed card: its whole Hebrew translated at once, with the sentences before it as context.
+     * The new translation replaces the draft when it is whole (the model finished it), not much shorter, has no
+     * Hebrew letters and no number or day that the draft did not already get wrong. A pause card's Hebrew may stop
+     * mid-sentence: the model may not finish it, as in the draft's last call.
      */
-    private fun recheck(c: Card, text: String, shown: String, context: List<Pair<String, String>>, stage: String): Pair<String, String> {
-        if (!LiveSettings.recheck || text.isEmpty() || shown.isEmpty() || cancelled) return "" to ""
-        val issues = mismatches(text, shown)
-        if (issues.isEmpty()) return "" to ""
+    private fun refine(c: Card) {
+        if (c.lang != "he") return
         val began = System.nanoTime()
-        val result = mt.generate(text, "", context, close = true, why = "recheck")
+        val text: String
+        val shown: String
+        val context: List<Pair<String, String>>
+        val pause: Boolean
+        synchronized(lock) {
+            text = c.hebrew()
+            shown = c.draftText()
+            context = contextBefore(c)
+            pause = c.reason != "sentence" && !LiveText.SENTENCE.containsMatchIn(text)
+        }
+        fun run(context: List<Pair<String, String>>): ClauseResult {
+            if (!pause) return mt.generate(text, "", context, close = true, why = "final")
+            val n = text.split(Regex("\\s+")).count { it.isNotEmpty() }
+            val r = mt.generate(text, "", context, close = false, maxNew = LiveText.newWordsCap(n), why = "final-pause")
+            // a pause card: the model's own sentence end is fine unless it came long before the Hebrew's end
+            return if (r.stop == "sentence" && !LiveText.endedEarly(r.words, n)) ClauseResult(r.words, "end", r.endMark, r.tokens) else r
+        }
+        var result = run(context)
+        if (result.stop == "meta" && context.isNotEmpty() && !cancelled && !preempt) {
+            result = run(emptyList())   // Hebrew letters or words about the task: once more without the context
+        }
+        if (result.stop == "cancel") {
+            synchronized(lock) {
+                if (!cancelled && ++c.finalTries < FINAL_TRIES) finals.addFirst(c)
+                else { c.finalState = "skipped"; publish(c) }
+            }
+            listener.trace("final_pass", mapOf("card" to c.id, "state" to "gave_way", "tries" to c.finalTries,
+                "seconds" to Math.round((System.nanoTime() - began) / 1e6) / 1000.0))
+            return
+        }
         var again = result.words.joinToString(" ")
-        if (LiveSettings.weekdays) again = WeekdayGuard.fix(text, again).first
-        val left = if (again.isNotEmpty()) mismatches(text, again) else listOf("empty")
+        if (LiveSettings.weekdays && again.isNotEmpty()) again = WeekdayGuard.fix(text, again).first
+        if (again.isNotEmpty()) again = LiveText.balanceQuotes(again.split(" ")).joinToString(" ")
+        if (pause && result.endMark != null && again.isNotEmpty() && !LiveText.SENTENCE.containsMatchIn(again)) again += result.endMark
+        val before = if (shown.isNotEmpty()) mismatches(text, shown) else emptyList()
+        val after = if (again.isNotEmpty()) mismatches(text, again) else emptyList()
         val whyNot = when {
-            result.stop != "end" || again.split(" ").size < .6 * shown.split(" ").size -> "cut"
-            left.isNotEmpty() -> "mismatch"
+            again.isEmpty() || !LiveText.saysSomething(again) -> "empty"
+            result.stop != "end" -> "cut:${result.stop}"
+            LiveText.hasHebrew(again) -> "hebrew"
+            shown.isNotEmpty() && again.split(" ").size < .6 * shown.split(" ").size -> "short"
+            !before.containsAll(after) -> "mismatch"
             else -> ""
         }
-        val piece = if (whyNot.isNotEmpty()) "" else LiveText.changedPiece(shown, again, "ru")
-        listener.trace("close_recheck", mapOf("card" to c.id, "stage" to stage, "issues" to issues, "better" to piece.isNotEmpty(),
-            "rejected" to (whyNot.ifEmpty { if (piece.isEmpty()) "same" else null }), "seconds" to (System.nanoTime() - began) / 1e9))
-        return if (piece.isNotEmpty()) again to piece else "" to ""
+        val same = whyNot.isEmpty() && LiveText.sameText(again, shown)
+        synchronized(lock) {
+            c.finalState = when {
+                whyNot.isNotEmpty() -> "kept"
+                same -> "same"
+                else -> "replaced"
+            }
+            if (c.finalState == "replaced") {
+                c.refined = again
+                // the next cards' context: this card's sentences as the final pass translated them
+                val at = pairs.indexOfFirst { it.card == c.id }
+                if (at >= 0) {
+                    pairs.removeAll { it.card == c.id }
+                    pairs.add(minOf(at, pairs.size), Done(LiveText.asEnded(text), LiveText.asEnded(again), c.source, c.id))
+                }
+            }
+            publish(c)
+        }
+        listener.trace("final_pass", mapOf("card" to c.id, "state" to c.finalState, "rejected" to whyNot.ifEmpty { null },
+            "stop" to result.stop, "issues_draft" to before, "issues_final" to after, "he" to text, "ru_draft" to shown,
+            "ru_final" to again, "seconds" to Math.round((System.nanoTime() - began) / 1e6) / 1000.0))
     }
-
-    /** The changed words, after the shown translation; the next sentence starts after them. */
-    private fun note(c: Card, piece: String) {
-        val start = c.out.size
-        c.out.addAll("(Уточнение: $piece)".split(" "))
-        c.notes += intArrayOf(start, c.out.size)
-        c.baseOut = c.out.size
-    }
-
-    /** The shown translation without the notes. */
-    private fun plain(c: Card) = c.out.filterIndexed { i, _ -> c.notes.none { i >= it[0] && i < it[1] } }.joinToString(" ")
 
     /** The call's new words with a weekday the Hebrew does not name replaced; only the new words can change. */
     private fun weekdays(c: Card, upto: Int, shown: String, out: String): Pair<String, List<WeekdayGuard.Issue>> {
@@ -619,7 +879,8 @@ class AppendLive(
     fun drain(timeoutMs: Long) {
         val until = System.currentTimeMillis() + timeoutMs
         synchronized(lock) {
-            while ((busy || cards.any { !it.closed }) && System.currentTimeMillis() < until) {
+            while ((busy || cards.any { !it.closed } || finals.isNotEmpty() || recent.any { c -> c.speech.any { it.ru == null } }) &&
+                !cancelled && System.currentTimeMillis() < until) {
                 schedule()
                 (lock as Object).wait(100)
             }
@@ -629,6 +890,9 @@ class AppendLive(
                 close(c)
             }
             card = null
+            for (c in finals) { c.finalState = "skipped"; publish(c) }
+            for (c in recent) if (c.speech.any { it.ru == null }) { c.speech.filter { it.ru == null }.forEach { it.ru = it.speech.text }; publish(c) }
+            finals.clear()
         }
     }
 
@@ -647,5 +911,8 @@ class AppendLive(
         const val QUIET = 1.0      // seconds without a newer word after which the last word may be translated
         const val REACH = 3        // words after a call's Hebrew whose number its translation may already have
         const val GLUE = 1.0       // seconds after a word in which a token without a space still belongs to it
+        const val FINAL_TRIES = 6  // times a card's final pass may give way to a draft before the draft stays
+        const val HOLD_MAX = 4.0   // seconds a translation may wait for the language check
+        const val RECENT = 40      // cards the language check can still reach
     }
 }

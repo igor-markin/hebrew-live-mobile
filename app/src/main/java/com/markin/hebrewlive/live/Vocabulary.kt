@@ -10,6 +10,9 @@ import org.json.JSONObject
 class Vocabulary(val entries: List<Entry>) {
     data class Entry(val he: String, val ru: String)
 
+    /** This list and then the [BUILT_IN] names it does not have. */
+    fun withBuiltIn(): Vocabulary = Vocabulary(entries + BUILT_IN.filter { b -> entries.none { it.he == b.he } })
+
     /**
      * (Hebrew as it stands in [text], translation) of the entries that occur in [text], for the live
      * translation. The recognizer's split of a name does not matter («מכבי דנט», «מכבי-דנט» and «מכבידנט»
@@ -47,6 +50,34 @@ class Vocabulary(val entries: List<Entry>) {
         const val SPLIT = 4              // words the recognizer may have split one entry into
         const val PREFIXES = "ובלהמכש"  // "and", "in", "to", "the", "from", "as", "that" are glued to the word
         val EMPTY = Vocabulary(emptyList())
+
+        /**
+         * Names that come up in the calls, so that they are spelled the same every time; the owner's list goes
+         * first and wins over these.
+         */
+        val BUILT_IN = listOf(
+            Entry("מכבי דנט", "Маккаби Дент"),
+            Entry("מכבי פארם", "Маккаби Фарм"),
+            Entry("מכבי", "Маккаби"),
+            // Phone-menu words the small model got wrong (Maccabi *3555, Pixel 28.11: «בשפה העברית» → «на английском»).
+            Entry("בשפה העברית", "на иврите"),
+            Entry("זימון תורים", "запись к врачу"),
+            Entry("התפתחות הילד", "развитие ребёнка"),
+            Entry("אישורי מחלה", "больничные"),
+            Entry("חידוש מרשם", "продление рецепта"),
+            Entry("רפואה דחופה", "неотложная помощь"),
+            Entry("כללית", "Клалит"),
+            Entry("מאוחדת", "Меухедет"),
+            Entry("לאומית", "Леумит"),
+            Entry("רמת גן", "Рамат-Ган"),
+            Entry("באר שבע", "Беэр-Шева"),
+            Entry("כרמיאל", "Кармиэль"),
+            Entry("חיפה", "Хайфа"),
+            Entry("תל אביב", "Тель-Авив"),
+            Entry("ירושלים", "Иерусалим"),
+            Entry("פתח תקווה", "Петах-Тиква"),
+            Entry("ראשון לציון", "Ришон-ле-Цион"),
+        )
 
         private fun clean(text: String) = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
         private fun bare(word: String) = word.trim { it in ".,?!…:;\"'()[]-–—" }

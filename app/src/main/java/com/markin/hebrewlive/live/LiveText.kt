@@ -99,6 +99,72 @@ object LiveText {
         return best
     }
 
+    /** Hebrew letters: a translation into Russian has none. */
+    private val HEBREW = Regex("[\\u0590-\\u05FF]")
+    fun hasHebrew(text: String) = HEBREW.containsMatchIn(text)
+
+    /** Two translations that differ only in case, spaces and marks around the words. */
+    fun sameText(a: String, b: String): Boolean {
+        fun norm(t: String) = t.lowercase().split(Regex("\\s+")).map { it.trim { c -> c in EDGE } }.filter { it.isNotEmpty() }
+        return norm(a) == norm(b)
+    }
+
+    /**
+     * «מכבי דנט שלום, …»: a name and then שלום at the start of a phrase is a greeting («"Маккаби Дент",
+     * здравствуйте»), not part of the name («Шломо»). A comma before it says so to the translator (both models,
+     * Maccabi call 28.11). Only within the first [GREETING_AT] words and when the word before has no mark.
+     */
+    /** The recognizer's known slips in names, fixed for the translator (Pixel 28.11: «מכבי פעם» for «מכבי פארם»). */
+    private val HEARD_AS = listOf(Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי פעם(?!\\p{L})") to "מכבי פארם")
+
+    fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }
+
+    private val PEACE = Regex("^([Мм])ир(\\p{P}*)$")
+
+    /**
+     * «מכבי שלום, אני איה» is a greeting, but the small model writes «Maccabi, мир» even after the comma (Pixel
+     * 28.11). When the Hebrew greets within its first words, a lone «мир» becomes «здравствуйте».
+     */
+    fun greetingWords(hebrew: String, words: List<String>): List<String> {
+        val he = hebrew.split(' ')
+        val at = he.indexOfFirst { it.trim { c -> c in EDGE } == "שלום" }
+        if (at < 0 || at > GREETING_AT) return words
+        val i = words.indexOfFirst { PEACE.matches(it) }
+        if (i < 0) return words
+        val m = PEACE.matchEntire(words[i])!!
+        val first = if (m.groupValues[1] == "М") "Здравствуйте" else "здравствуйте"
+        return words.toMutableList().also { it[i] = first + m.groupValues[2] }
+    }
+
+    fun greetingComma(text: String): String {
+        val words = text.split(' ')
+        val at = words.indexOfFirst { it.trimEnd(*EDGE.toCharArray()) == "שלום" }
+        if (at < 1 || at > GREETING_AT) return text
+        val before = words[at - 1]
+        if (before.isEmpty() || before.last() in EDGE) return text
+        return words.mapIndexed { i, w -> if (i == at - 1) "$w," else w }.joinToString(" ")
+    }
+    const val GREETING_AT = 4
+    /** The model talking about the task instead of translating (journal 20261127-195725, E2B on a broken word). */
+    private val META = Regex(
+        "(?iu)(уточните,?\\s+пожалуйста,?\\s+что|что\\s+именно\\s+(вы\\s+)?(хотите|нужно)\\s+перевести|переводится\\s+как|" +
+            "фраза\\s*[\"«„]|\\(\\s*уточнение|не\\s+могу\\s+перевести|пожалуйста,\\s+предоставьте)")
+
+    /**
+     * How many of the `new` words to keep when they stop being a translation: a word with Hebrew letters, or the
+     * model's words about the task («Уточните, пожалуйста, что именно вы хотите перевести», «… переводится как»).
+     * null when all are kept. A meta phrase the `forced` words already hold is not looked at again.
+     */
+    fun meta(forced: List<String>, new: List<String>, hebrewOk: Boolean = false): Int? {
+        val hebrew = if (hebrewOk) null else new.indexOfFirst { HEBREW.containsMatchIn(it) }.takeIf { it >= 0 }
+        val shown = forced.joinToString(" ")
+        val whole = if (shown.isEmpty()) new.joinToString(" ") else (listOf(shown) + new).joinToString(" ")
+        val skip = if (shown.isEmpty()) 0 else shown.length + 1
+        val found = META.findAll(whole).map { it.range.first }.firstOrNull { it >= skip - 1 }
+        val said = found?.let { at -> maxOf(0, whole.substring(skip.coerceAtMost(at), at).split(' ').count { it.isNotEmpty() }) }
+        return listOfNotNull(hebrew, said).minOrNull()
+    }
+
     /**
      * How many of the `new` words to keep when the translation (`forced` + `new`) has run into a loop: three
      * or more copies in a row of a phrase of 3-15 words, more copies than the Hebrew has. null when no loop.
@@ -163,6 +229,28 @@ object LiveText {
             (if (start > 0) "… " else "") + b.subList(start, end).joinToString(" ") + (if (end < b.size) " …" else "")
         }
         return pieces.joinToString(" ").replace("… …", "…")
+    }
+    /** Hebrew digit words, the recognizer's clipped forms too («לוש», «מונה» when the start was lost). */
+    private val DIGIT_WORDS: Map<String, Char> = buildMap {
+        listOf("אפס", "אחד אחת", "שתיים שניים שתים שנים", "שלוש שלושה לוש", "ארבע ארבעה", "חמש חמישה חמיש",
+            "שש שישה", "שבע שבעה", "שמונה מונה", "תשע תשעה").forEachIndexed { v, ws -> for (w in ws.split(" ")) put(w, '0' + v) }
+    }
+
+    /**
+     * A card that is only digit words, three or more («שלוש ארבע, שש, שמונה…»): the same digits, with the Hebrew's
+     * commas, for the screen. Null when any word is not a digit: such text goes to the model.
+     */
+    fun dictatedDigits(text: String): String? {
+        val tokens = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.size < 3) return null
+        val out = mutableListOf<String>()
+        for (t in tokens) {
+            val core = t.trim { !it.isLetter() }
+            val d = DIGIT_WORDS[core] ?: return null
+            val tail = t.substring(t.indexOf(core) + core.length).filter { it == ',' || it == '.' || it == '?' }
+            out += d + tail
+        }
+        return out.joinToString(" ")
     }
 }
 
@@ -235,4 +323,5 @@ object Difflib {
         }
         return ops
     }
+
 }

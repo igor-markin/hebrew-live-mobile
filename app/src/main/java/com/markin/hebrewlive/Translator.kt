@@ -26,39 +26,67 @@ data class MtStats(
 }
 
 /**
+ * A translation model as the live screen and the bench use it: one raw greedy call at a time
+ * (live/ClauseMt), plus the old whole-phrase call for warm-up and the bench.
+ */
+interface MtEngine : AutoCloseable {
+    val modelName: String
+    /** CPU threads, where the engine has them (0: not a CPU engine). */
+    var threads: Int
+    /** AlignAtt: false where the engine cannot report its attention; setting it then keeps false. */
+    var attention: Boolean
+    val lastStats: MtStats
+    val lastBudget: Int
+    fun translate(text: String, pairs: List<Pair<String, String>> = emptyList(), onText: (String) -> Boolean = { true }): String
+    fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String
+    /** The language the next translations are in ("ru", "he", "en"; "" for any): the engine may narrow its output to it. */
+    fun target(lang: String) {}
+    /** Extra fields for the journal's `mt` line. */
+    fun info(): Map<String, Any?> = emptyMap()
+}
+
+/**
  * MiLMMT through llama.cpp. Same prompt contract as the desktop app
  * (src/hebrew_live/translation.py): raw text, no chat template, greedy, stop on <eos>/<end_of_turn>.
  * Not thread safe: one caller at a time (TranslationWorker).
  */
-class Translator(model: File, threads: Int) : AutoCloseable {
-    val modelName: String = model.name
+class Translator(model: File, threads: Int) : MtEngine {
+    override val modelName: String = model.name
     private val handle: Long = NativeTranslator.load(model.absolutePath, threads, 2048)
 
     init {
         require(handle != 0L) { "Не удалось загрузить модель перевода" }
     }
 
-    var threads: Int = threads
+    override var threads: Int = threads
         set(value) {
             field = value
             NativeTranslator.setThreads(handle, value)
         }
 
-    var lastStats: MtStats = MtStats(0, 0.0, 0, 0.0, 0.0)
+    override var lastStats: MtStats = MtStats(0, 0.0, 0, 0.0, 0.0)
         private set
     /** The exact prompt and token budget of the last call, for the journal. */
     var lastPrompt: String = ""
         private set
-    var lastBudget: Int = 0
+    override var lastBudget: Int = 0
         private set
 
     /** AlignAtt: the stop by the model's attention, as on the desktop. Switching builds a new context. */
-    var attention: Boolean = false
+    override var attention: Boolean = false
         set(value) {
             if (value != field) field = NativeTranslator.setAttention(handle, value)
         }
 
     fun cancel() = NativeTranslator.cancel(handle)
+
+    /** Output rows of the shortlist in use; 0: the whole vocabulary. */
+    var outputRows: Int = 0
+        private set
+
+    override fun target(lang: String) {
+        outputRows = NativeTranslator.setTarget(handle, lang)
+    }
 
     private fun stats(): MtStats {
         val s = NativeTranslator.lastStats(handle)
@@ -70,17 +98,9 @@ class Translator(model: File, threads: Int) : AutoCloseable {
      * `pairs`: (Hebrew, Russian) of the sentences right before `text`; they open both sides of the
      * prompt so the model continues its own translation, as the desktop does.
      */
-    fun translate(text: String, pairs: List<Pair<String, String>> = emptyList(), onText: (String) -> Boolean = { true }): String {
-        val prompt: String
-        val done: String
-        if (pairs.isEmpty()) {
-            prompt = "Translate this from Hebrew to Russian:\nHebrew: $text\nRussian:"
-            done = ""
-        } else {
-            val before = pairs.joinToString(" ") { it.first }
-            done = pairs.joinToString(" ") { it.second }
-            prompt = "Translate this from Hebrew to Russian:\nHebrew: $before $text\nRussian: $done"
-        }
+    override fun translate(text: String, pairs: List<Pair<String, String>>, onText: (String) -> Boolean): String {
+        val prompt = plainPrompt(text, pairs)
+        if (outputRows > 0) target("ru")   // this prompt is always Hebrew to Russian; a shortlist left from Hebrew output would garble it
         // Desktop budget: 4 x source tokens + 32, between 96 and 512 (source tokens ~ chars / 3).
         val budget = (4 * (text.length / 3 + 1) + 32).coerceIn(96, 512)
         lastPrompt = prompt
@@ -91,7 +111,7 @@ class Translator(model: File, threads: Int) : AutoCloseable {
     }
 
     /** One raw call for the append-only screen (live/ClauseMt): the prompt as given, the text as generated. */
-    fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
+    override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
         lastPrompt = prompt
         lastBudget = maxTokens
         val raw = NativeTranslator.generate(handle, prompt, maxTokens, ADD_BOS, bounds, upto) { text, frontier -> onText(text, frontier) }
@@ -101,12 +121,30 @@ class Translator(model: File, threads: Int) : AutoCloseable {
 
     override fun close() = NativeTranslator.free(handle)
 
+    override fun info(): Map<String, Any?> = mapOf("threads" to threads, "output_rows" to outputRows)
+
     companion object {
+        /** MiLMMT's prompt; earlier (Hebrew, Russian) pairs open both sides, so the model continues its own translation. */
+        fun plainPrompt(text: String, pairs: List<Pair<String, String>>): String =
+            if (pairs.isEmpty()) "Translate this from Hebrew to Russian:\nHebrew: $text\nRussian:"
+            else "Translate this from Hebrew to Russian:\nHebrew: ${pairs.joinToString(" ") { it.first }} $text\nRussian: " +
+                pairs.joinToString(" ") { it.second }
+
         /** No BOS, as the desktop MLX path (add_special_tokens=False); the host check gave the same text either way. */
         const val ADD_BOS = false
 
         /** After a context sentence the model sometimes starts with the punctuation that joins them (", до свидания"). */
         fun clean(text: String): String = text.trim().trimStart(',', ';', ':', '.', '—', '-', ' ')
+        /**
+         * Whether a translation reads as Russian: most of its letters Cyrillic. The GPU of the Pixel 10 gave
+         * «Ин什么是फ्रा设施…» for Gemma on LiteRT (27.11); a load that gives such text keeps the old translator.
+         */
+        fun looksRussian(text: String): Boolean {
+            val letters = text.filter { it.isLetter() }
+            val cyrillic = letters.count { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
+            return letters.length >= 5 && cyrillic * 10 >= letters.length * 7
+        }
+
         /** Why generation ended, by the native STOP_* code. */
         val STOPS = listOf("eos", "newline", "budget", "cancel", "superseded", "error")
     }

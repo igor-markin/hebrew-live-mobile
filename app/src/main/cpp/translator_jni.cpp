@@ -50,7 +50,56 @@ struct Translator {
     int n_kv = 0;                    // keys in the last record
     std::vector<float> rows;         // N_HEADS x n_kv: the last query's attention in the chosen heads
     int recorded = 0;                // heads recorded in this forward pass
+    // The output shortlist (llama_set_output_rows): the language the translation is in, and its tokens.
+    std::string target;
+    std::vector<llama_token> shortlist;
 };
+
+// One UTF-8 code point at s[i], its length in `len`; 0xFFFFFFFF for a broken sequence.
+uint32_t code_point(const std::string &s, size_t i, int &len) {
+    const auto b = static_cast<unsigned char>(s[i]);
+    uint32_t c;
+    if (b < 0x80) { len = 1; return b; }
+    if ((b >> 5) == 6) { len = 2; c = b & 0x1F; }
+    else if ((b >> 4) == 14) { len = 3; c = b & 0x0F; }
+    else if ((b >> 3) == 30) { len = 4; c = b & 0x07; }
+    else { len = 1; return 0xFFFFFFFF; }
+    if (i + len > s.size()) return 0xFFFFFFFF;
+    for (int k = 1; k < len; ++k) c = (c << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+    return c;
+}
+
+// A character a translation into `lang` may hold: its letters, and digits, punctuation, spaces, «», №, ₪.
+bool fits(uint32_t c, const std::string &lang) {
+    if (c < 0x80) return !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+    if ((c >= 0xA0 && c <= 0xBF) || c == 0xD7 || c == 0xF7) return true;
+    if ((c >= 0x2000 && c <= 0x206F) || (c >= 0x20A0 && c <= 0x20CF) || c == 0x2116 || c == 0x2581) return true;
+    if (lang == "ru") return c >= 0x400 && c <= 0x52F;
+    if (lang == "he") return c >= 0x590 && c <= 0x5FF;
+    return false;
+}
+
+// The tokens a translation into `lang` ("ru", "he") can be written with: those made of its characters, the
+// end-of-generation tokens and the byte tokens. Empty for other languages (English needs most of the vocabulary).
+std::vector<llama_token> shortlist_of(const llama_vocab *vocab, const std::string &lang) {
+    std::vector<llama_token> ids;
+    if (lang != "ru" && lang != "he") return ids;
+    const int n_vocab = llama_vocab_n_tokens(vocab);
+    for (llama_token id = 0; id < n_vocab; ++id) {
+        const auto attr = llama_vocab_get_attr(vocab, id);
+        if (llama_vocab_is_eog(vocab, id) || (attr & LLAMA_TOKEN_ATTR_BYTE)) { ids.push_back(id); continue; }
+        if (attr & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_UNUSED | LLAMA_TOKEN_ATTR_UNKNOWN)) continue;
+        const std::string text = llama_vocab_get_text(vocab, id);
+        bool ok = !text.empty();
+        for (size_t i = 0; ok && i < text.size();) {
+            int len = 1;
+            ok = fits(code_point(text, i, len), lang);
+            i += len;
+        }
+        if (ok) ids.push_back(id);
+    }
+    return ids;
+}
 
 // The eval callback: asked first which tensors it wants, then given each one after it is computed.
 bool attention_callback(ggml_tensor *t, bool ask, void *data) {
@@ -94,6 +143,10 @@ bool make_context(Translator *t, bool attention) {
     }
     t->ctx = llama_init_from_model(t->model, cparams);
     t->attention = attention && t->ctx != nullptr;
+    // the shortlist belongs to the context: a new one takes it again
+    if (t->ctx && !t->shortlist.empty() && !llama_set_output_rows(t->ctx, t->shortlist.data(), static_cast<int32_t>(t->shortlist.size()))) {
+        t->shortlist.clear();
+    }
     return t->ctx != nullptr;
 }
 
@@ -210,6 +263,7 @@ Java_com_markin_hebrewlive_NativeTranslator_load(JNIEnv *env, jobject, jstring j
     std::string path = from_jstring(env, jpath);
 
     llama_model_params mparams = llama_model_default_params();
+    mparams.n_gpu_layers = 0;
     auto *t = new Translator();
     t->model = llama_model_load_from_file(path.c_str(), mparams);
     if (!t->model) {
@@ -247,6 +301,26 @@ Java_com_markin_hebrewlive_NativeTranslator_setAttention(JNIEnv *, jobject, jlon
     if (t->attention != static_cast<bool>(on) && !make_context(t, on) && !make_context(t, false)) return JNI_FALSE;
     LOGI("attention %s", t->attention ? "on" : "off");
     return t->attention ? JNI_TRUE : JNI_FALSE;
+}
+
+// The language of the next translations: "ru" or "he" compute the output layer for that language's tokens only
+// (llama_set_output_rows), anything else the whole vocabulary. Returns the rows in use, 0 for the whole vocabulary.
+JNIEXPORT jint JNICALL
+Java_com_markin_hebrewlive_NativeTranslator_setTarget(JNIEnv *env, jobject, jlong handle, jstring jlang) {
+    auto *t = reinterpret_cast<Translator *>(handle);
+    if (!t) return 0;
+    const std::string lang = from_jstring(env, jlang);
+    if (lang == t->target) return static_cast<jint>(t->shortlist.size());
+    const double t0 = now_ms();
+    t->target = lang;
+    t->shortlist = shortlist_of(t->vocab, lang);
+    const auto *ids = t->shortlist.empty() ? nullptr : t->shortlist.data();
+    if (!llama_set_output_rows(t->ctx, ids, static_cast<int32_t>(t->shortlist.size()))) {
+        t->shortlist.clear();
+        llama_set_output_rows(t->ctx, nullptr, 0);
+    }
+    LOGI("target %s: %zu output rows, %.0f ms", lang.c_str(), t->shortlist.size(), now_ms() - t0);
+    return static_cast<jint>(t->shortlist.size());
 }
 
 JNIEXPORT void JNICALL
@@ -423,25 +497,6 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
     t->stats[5] = stop;
     env->DeleteLocalRef(listener_class);
     return to_jstring(env, text.substr(0, complete_utf8(text)));
-}
-
-// Requantizes a GGUF to Q4_0 for every tensor (--pure): the ARM repack path covers all of them,
-// including the tied output/embedding matrix, which is Q6_K in Q4_K_M. Returns 0 on success.
-JNIEXPORT jint JNICALL
-Java_com_markin_hebrewlive_NativeTranslator_quantizeQ4_10(JNIEnv *env, jobject, jstring jin, jstring jout, jint threads) {
-    llama_log_set(log_callback, nullptr);
-    llama_backend_init();
-    std::string in = from_jstring(env, jin);
-    std::string out = from_jstring(env, jout);
-    llama_model_quantize_params params = llama_model_quantize_default_params();
-    params.nthread = threads;
-    params.ftype = LLAMA_FTYPE_MOSTLY_Q4_0;
-    params.allow_requantize = true;
-    params.pure = true;
-    const double t0 = now_ms();
-    uint32_t rc = llama_model_quantize(in.c_str(), out.c_str(), &params);
-    LOGI("quantize %s -> %s: %u in %.0f ms", in.c_str(), out.c_str(), rc, now_ms() - t0);
-    return static_cast<jint>(rc);
 }
 
 JNIEXPORT void JNICALL

@@ -67,6 +67,46 @@ object Trace {
             "llama_system" to try { NativeTranslator.systemInfo() } catch (e: Throwable) { e.toString() },
             "pid" to Process.myPid(),
         )
+        lastExit()
+    }
+
+    /**
+     * How the previous launch ended, when it crashed or was killed: a native crash (llama.cpp's GGML_ASSERT) leaves
+     * nothing in this journal, so its abort message and frames are taken from the system's record of it.
+     */
+    private fun lastExit() {
+        try {
+            val am = app.getSystemService(android.app.ActivityManager::class.java)
+            val info = am.getHistoricalProcessExitReasons(null, 0, 1).firstOrNull() ?: return
+            val r = info.reason
+            if (r == android.app.ApplicationExitInfo.REASON_EXIT_SELF || r == android.app.ApplicationExitInfo.REASON_USER_REQUESTED) return
+            // a native crash's trace is a tombstone (protobuf): its readable runs hold the abort message and the frames
+            val text = if (r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE)
+                info.traceInputStream?.use { it.readBytes() }?.let { readable(it) } else null
+            event("last_exit",
+                "reason" to r,
+                "description" to info.description,
+                "at" to stamp.format(Date(info.timestamp)),
+                "pss_mb" to info.pss / 1024,
+                "native" to text)
+        } catch (e: Throwable) {
+            Log.w(TAG, "last exit", e)
+        }
+    }
+
+    /** Runs of at least 8 printable characters of `bytes`, joined by « | », at most 6000 characters. */
+    internal fun readable(bytes: ByteArray): String {
+        val runs = mutableListOf<String>()
+        val cur = StringBuilder()
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            if (c in 0x20..0x7E) cur.append(c.toChar()) else {
+                if (cur.length >= 8) runs += cur.toString()
+                cur.setLength(0)
+            }
+        }
+        if (cur.length >= 8) runs += cur.toString()
+        return runs.joinToString(" | ").take(6000)
     }
 
     fun event(ev: String, vararg fields: Pair<String, Any?>) {
@@ -177,4 +217,19 @@ object Trace {
         resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         return uri to size
     }
+
+    /** A file in Downloads with these bytes, as the owner shares a call's text or subtitles. */
+    fun download(name: String, mime: String, bytes: ByteArray): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = app.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("Downloads недоступны")
+        resolver.openOutputStream(uri)!!.use { it.write(bytes) }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        return uri
+    }
 }
+

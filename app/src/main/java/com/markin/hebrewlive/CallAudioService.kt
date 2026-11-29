@@ -25,37 +25,77 @@ class CallAudioService() : ICallAudio.Stub() {
     /** Shizuku 13+ prefers the constructor with a Context. */
     constructor(@Suppress("UNUSED_PARAMETER") context: Context) : this()
 
-    private var record: AudioRecord? = null
-    private var pump: Thread? = null
-    @Volatile private var running = false
+    /** One AudioRecord and the thread that pumps it into a pipe. */
+    private inner class Slot(val record: AudioRecord, val pump: Thread) {
+        @Volatile var running = true
+        fun stop() {
+            running = false
+            pump.join(1000)
+        }
+    }
+
+    private var first: Slot? = null
+    private var second: Slot? = null
     @Volatile private var info = "не запускалась"
 
     override fun start(source: Int): ParcelFileDescriptor? = withShellIdentity {
         synchronized(this) {
             stopLocked()
             ShellEnv.prepare()
-            val opened = open(source) ?: return@withShellIdentity null
-            val (rec, rate) = opened
-            val pipe = ParcelFileDescriptor.createPipe()
-            try {
-                rec.startRecording()
-            } catch (e: Throwable) {
-                info = "startRecording: $e"
-                rec.release()
-                pipe.forEach { it.close() }
-                return@withShellIdentity null
-            }
-            record = rec
-            running = true
-            info = "uid ${Process.myUid()}, источник $source, $rate Гц"
-            val out = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
-            pump = Thread({ pumpLoop(rec, rate, out) }, "call-audio").apply { start() }
-            pipe[0]
+            val (slot, fd) = begin(source) ?: return@withShellIdentity null
+            first = slot
+            fd
         }
     }
 
+    override fun startSecond(source: Int): ParcelFileDescriptor? = withShellIdentity {
+        synchronized(this) {
+            second?.stop()
+            second = null
+            ShellEnv.prepare()
+            val (slot, fd) = begin(source, "второй ") ?: return@withShellIdentity null
+            second = slot
+            fd
+        }
+    }
+
+    override fun stopSecond() = withShellIdentity {
+        synchronized(this) {
+            second?.stop()
+            second = null
+        }
+    }
+
+    /** Opens `source`, starts it and its pump; null with [info] saying why. */
+    private fun begin(source: Int, what: String = ""): Pair<Slot, ParcelFileDescriptor>? {
+        val opened = open(source) ?: return null
+        val (rec, rate) = opened
+        val pipe = ParcelFileDescriptor.createPipe()
+        try {
+            rec.startRecording()
+        } catch (e: Throwable) {
+            info = "${what}startRecording: $e"
+            rec.release()
+            pipe.forEach { it.close() }
+            return null
+        }
+        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            info = "${what}источник $source не пишет (занят)"
+            rec.release()
+            pipe.forEach { it.close() }
+            return null
+        }
+        info = "${what}uid ${Process.myUid()}, источник $source, $rate Гц"
+        val out = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+        lateinit var slot: Slot
+        val pump = Thread({ pumpLoop(slot, rate, out) }, "call-audio-$source")
+        slot = Slot(rec, pump)
+        pump.start()
+        return slot to pipe[0]
+    }
+
     override fun silenced(): Int = withShellIdentity {
-        val rec = record ?: return@withShellIdentity -1
+        val rec = first?.record ?: return@withShellIdentity -1
         when (rec.activeRecordingConfiguration?.isClientSilenced) {
             true -> 1
             false -> 0
@@ -67,16 +107,42 @@ class CallAudioService() : ICallAudio.Stub() {
 
     override fun stop() = withShellIdentity { synchronized(this) { stopLocked() } }
 
+    override fun key(keyCode: Int): Int = withShellIdentity {
+        try {
+            val p = Runtime.getRuntime().exec(arrayOf("/system/bin/input", "keyevent", keyCode.toString()))
+            p.waitFor()
+        } catch (e: Throwable) {
+            info = "input keyevent: $e"
+            -1
+        }
+    }
+
+    override fun allowCallControl(pkg: String): String = withShellIdentity {
+        val out = StringBuilder()
+        for (op in listOf("MANAGE_ONGOING_CALLS", "android:manage_ongoing_calls")) {
+            try {
+                val p = Runtime.getRuntime().exec(arrayOf("/system/bin/appops", "set", pkg, op, "allow"))
+                val text = (p.inputStream.bufferedReader().readText() + p.errorStream.bufferedReader().readText()).trim()
+                val code = p.waitFor()
+                out.append("$op: $code $text; ")
+                if (code == 0 && text.isEmpty()) break
+            } catch (e: Throwable) {
+                out.append("$op: error: $e; ")
+            }
+        }
+        out.toString().trim()
+    }
+
     override fun destroy() {
         stop()
         System.exit(0)
     }
 
     private fun stopLocked() {
-        running = false
-        pump?.join(1000)
-        pump = null
-        record = null
+        first?.stop()
+        first = null
+        second?.stop()
+        second = null
     }
 
     @SuppressLint("MissingPermission")
@@ -107,12 +173,13 @@ class CallAudioService() : ICallAudio.Stub() {
     }
 
     /** Reads 100 ms blocks, brings 48 kHz down to 16 kHz by averaging threes, writes PCM to the pipe. */
-    private fun pumpLoop(rec: AudioRecord, rate: Int, out: OutputStream) {
+    private fun pumpLoop(slot: Slot, rate: Int, out: OutputStream) {
+        val rec = slot.record
         val factor = rate / LiveEngine.RATE
         val input = ShortArray(rate / 10)
         val bytes = ByteArray(input.size / factor * 2)
         try {
-            while (running) {
+            while (slot.running) {
                 val n = rec.read(input, 0, input.size)
                 if (n <= 0) {
                     if (n < 0) {
@@ -134,7 +201,7 @@ class CallAudioService() : ICallAudio.Stub() {
         } catch (_: IOException) {
             // The app closed its end: it stopped listening.
         } finally {
-            running = false
+            slot.running = false
             try {
                 rec.stop()
             } catch (_: Throwable) {

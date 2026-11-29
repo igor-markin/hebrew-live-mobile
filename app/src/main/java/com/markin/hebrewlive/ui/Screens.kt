@@ -1,0 +1,516 @@
+package com.markin.hebrewlive.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.markin.hebrewlive.History
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Hebrew Live's screens as in the mockups of 28.11: Главная, live translation (with the menu of the answering
+ * machine), История and one call, Настройки, the first run, and the old control panel as «Для отладки».
+ */
+@Composable
+fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") {
+    HebrewLiveTheme(state.textSize) {
+        var stack by rememberSaveable { mutableStateOf(listOf(start)) }
+        val top = stack.last()
+        fun go(route: String) {
+            stack = when (route) {
+                "home", "history", "settings" -> listOf(route)
+                else -> if (stack.last() == route) stack else stack + route
+            }
+        }
+        fun back() {
+            if (stack.size > 1) stack = stack.dropLast(1)
+        }
+        BackHandler(stack.size > 1) { back() }
+        LaunchedEffect(state.route) {
+            state.route?.let { go(it); state.route = null }
+        }
+        // a session that begins while the app is open shows its live screen
+        LaunchedEffect(state.session?.startMs) {
+            if (state.session != null && top != "live" && top != "menu") go("live")
+        }
+        val p = LocalPalette.current
+        Box(Modifier.fillMaxSize().background(p.bg)) {
+            when {
+                top == "home" -> HomeScreen(state, actions, ::go)
+                top == "live" -> LiveScreen(state, actions, ::go, ::back)
+                top == "menu" -> MenuScreen(state, actions, ::back)
+                top == "history" -> HistoryScreen(state, actions, ::go)
+                top.startsWith("call:") -> CallScreen(state, actions, top.removePrefix("call:"), ::back)
+                top == "settings" -> SettingsScreen(state, actions, ::go)
+                top == "setup" -> SetupScreen(state, actions, ::back)
+                top == "debug" -> DebugScreen(state, actions, ::back)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Главная
+
+@Composable
+fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header("Hebrew Live")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Spacer(Modifier.height(4.dp))
+            val s = state.session
+            if (s != null) {
+                BoxCard(color = p.primaryBox, shape = RoundedCornerShape(24.dp), padding = PaddingValues(18.dp), gap = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(p.primary), contentAlignment = Alignment.Center) {
+                            Ico(if (s.kind == "call") Icons.Ears else Icons.Mic, p.onPrimary, 22.dp)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            T(if (s.kind == "call") "Идёт перевод звонка" else "Идёт перевод с микрофона", 18.sp, p.onPrimaryBox, FontWeight.Medium, 24.sp)
+                            T(duration(state.elapsed), 14.sp, p.onPrimaryBox, line = 20.sp)
+                        }
+                    }
+                    Btn("Открыть перевод", Modifier.fillMaxWidth(), minHeight = 48.dp) { go("live") }
+                }
+            } else if (state.ready) {
+                // One line (Igor 28.11: the old card took half the screen): ready or not, and the autostart switch.
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.primaryBox)
+                    .clickable { actions.setPref("autostart", (!state.autostart).toString()) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(28.dp).clip(CircleShape).background(if (state.autostart) p.primary else p.outline),
+                        contentAlignment = Alignment.Center) {
+                        Ico(if (state.autostart) Icons.Check else Icons.Minimize, p.onPrimary, 16.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        T(if (state.autostart) "Готов к звонку" else "Автозапуск выключен", 16.sp, p.onPrimaryBox, FontWeight.Medium, 22.sp)
+                        if (!state.record) T("Запись звонков выключена", 13.sp, p.onPrimaryBox, line = 18.sp)
+                    }
+                    OnOff(state.autostart, "Автозапуск на звонке: ${if (state.autostart) "включено" else "выключено"}") {
+                        actions.setPref("autostart", it.toString())
+                    }
+                }
+            } else {
+                Notice("Не всё готово к звонку") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (line in missing(state)) T("• $line", 14.sp, p.onWarn, line = 20.sp)
+                    }
+                    Pill("Проверить и настроить", filled = true, onWarn = true) { go("setup") }
+                }
+            }
+            if (s != null || !state.ready) {
+                Row(Modifier.fillMaxWidth().clickable { actions.setPref("autostart", (!state.autostart).toString()) }.padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    T("Автозапуск на звонке", 16.sp, line = 24.sp, modifier = Modifier.weight(1f))
+                    OnOff(state.autostart, "Автозапуск: ${if (state.autostart) "включено" else "выключено"}") {
+                        actions.setPref("autostart", it.toString())
+                    }
+                }
+            }
+            if (s == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("Переводить с микрофона", Modifier.fillMaxWidth(), icon = Icons.Mic,
+                        enabled = state.asrReady) { if (state.micAllowed) actions.startMic() else actions.requestMic() }
+                    T("Для разговора рядом: врач, магазин, собрание", 13.sp, p.muted, line = 18.sp, align = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth())
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T("Последние звонки", 16.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    if (state.history.isNotEmpty()) Box(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable { go("history") }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        T("Все", 14.sp, p.primary, FontWeight.Medium)
+                    }
+                }
+                if (state.history.isEmpty()) T("Пока пусто. Здесь будут звонки с переводом.", 14.sp, p.muted, line = 20.sp)
+                for (h in state.history.take(3)) HistoryRow(h, actions, short = true) { go("call:${h.id}") }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        BottomNav("home", go)
+    }
+}
+
+/** What stands between the app and a call, in words. */
+fun missing(state: AppState): List<String> = buildList {
+    if (!state.micAllowed) add("Нет доступа к микрофону")
+    when (state.shizuku) {
+        ShizukuUi.OFF -> add("Shizuku выключен: звука звонка нет")
+        ShizukuUi.NO_PERMISSION -> add("Shizuku не дал разрешения")
+        ShizukuUi.READY -> {}
+    }
+    if (!state.overlayAllowed) add("Нет разрешения «Поверх других приложений»")
+    if (!state.asrReady) add("Распознавание загружается")
+    if (!state.translatorReady) add(state.model.line)
+}
+
+fun duration(seconds: Long): String = "%02d:%02d".format(seconds / 60, seconds % 60)
+
+fun minutes(seconds: Long): String = when {
+    seconds < 60 -> "$seconds с"
+    else -> "${(seconds + 30) / 60} мин"
+}
+
+// ---------------------------------------------------------------- История
+
+@Composable
+fun HistoryRow(h: History.Session, actions: AppActions, short: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val name = actions.nameOf(h) ?: if (h.kind == "call") "Звонок" else "Микрофон"
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+        .padding(horizontal = 4.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (h.kind == "mic") Avatar(null, Icons.Mic) else Avatar(name.firstOrNull { it.isLetter() }?.uppercase())
+        Column(Modifier.weight(1f)) {
+            if (short) {
+                T(name, 16.sp, line = 22.sp, maxLines = 1)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T(name, 16.sp, line = 22.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    T("${time(h.startMs)} · ${minutes(h.seconds)}", 12.sp, p.muted)
+                }
+            }
+            T(h.summary.ifEmpty { "Без перевода" }, 14.sp, p.muted, line = 20.sp, maxLines = 1)
+            if (!short && h.recording == null) T(if (h.kind == "mic") "Без записи, только текст" else "Запись удалена, текст остался",
+                12.sp, p.muted, line = 16.sp)
+        }
+        if (short) T("${day(h.startMs, true)}\n${minutes(h.seconds)}", 12.sp, p.muted, align = TextAlign.Right)
+    }
+}
+
+private val ru = Locale("ru")
+fun time(ms: Long): String = SimpleDateFormat("HH:mm", ru).format(Date(ms))
+
+/** «Сегодня», «Вчера», «Пятница, 27 ноября»; `short`: «Пт». */
+fun day(ms: Long, short: Boolean = false): String {
+    val c = Calendar.getInstance().apply { timeInMillis = ms }
+    val today = Calendar.getInstance()
+    val days = ((today.apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis -
+        Calendar.getInstance().apply { timeInMillis = ms; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis) / 86_400_000L)
+    return when {
+        days <= 0L -> "Сегодня"
+        days == 1L -> "Вчера"
+        short && days < 7 -> SimpleDateFormat("EE", ru).format(c.time).replaceFirstChar { it.uppercase() }
+        short -> SimpleDateFormat("d MMM", ru).format(c.time)
+        else -> SimpleDateFormat("EEEE, d MMMM", ru).format(c.time).replaceFirstChar { it.uppercase() }
+    }
+}
+
+@Composable
+fun HistoryScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
+    val p = LocalPalette.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    @Suppress("UNUSED_VARIABLE") val version = state.historyVersion   // a call's lines changed: its summary too
+    val shown = state.history.filter { h ->
+        (filter == "all" || h.kind == filter) && (query.isBlank() || h.lines.any { it.ru.contains(query, true) || it.he.contains(query) } ||
+            (actions.nameOf(h) ?: "").contains(query, true))
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header("История")
+        Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(p.surfaceHigh)
+            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Ico(Icons.Search, p.muted, 20.dp)
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) T("Поиск по словам из звонков", 16.sp, p.muted)
+                BasicTextField(query, { query = it }, Modifier.fillMaxWidth().semantics { contentDescription = "Поиск по словам из звонков" },
+                    singleLine = true, textStyle = TextStyle(color = p.text, fontSize = 16.sp), cursorBrush = SolidColor(p.primary))
+            }
+            if (query.isNotEmpty()) IconBtn(Icons.Close, "Очистить поиск") { query = "" }
+        }
+        FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((key, label) in listOf("all" to "Все", "call" to "Звонки", "mic" to "Микрофон")) {
+                val on = filter == key
+                Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (on) p.secondaryBox else androidx.compose.ui.graphics.Color.Transparent)
+                    .then(if (on) Modifier else Modifier.border(1.dp, p.outline, RoundedCornerShape(8.dp)))
+                    .clickable(role = Role.RadioButton) { filter = key }.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (on) Ico(Icons.Check, p.onSecondaryBox, 16.dp)
+                    T(label, 14.sp, if (on) p.onSecondaryBox else p.muted, FontWeight.Medium)
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            var lastDay = ""
+            for (h in shown) {
+                val d = day(h.startMs)
+                if (d != lastDay) {
+                    lastDay = d
+                    item(key = "day-$d-${h.id}") { T(d, 14.sp, p.muted, FontWeight.Medium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
+                }
+                item(key = h.id) { HistoryRow(h, actions, short = false) { go("call:${h.id}") } }
+            }
+            item {
+                T(if (state.keepDays > 0) "Записи хранятся ${state.keepDays} дней, потом удаляются. Текст перевода остаётся."
+                else "Записи хранятся, пока ты их не удалишь.", 13.sp, p.muted, line = 18.sp, align = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp))
+            }
+        }
+        BottomNav("history", go)
+    }
+}
+
+// ---------------------------------------------------------------- Настройки
+
+@Composable
+fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header("Настройки")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            SectionTitle("Звонки")
+            SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
+            SwitchRow("Панель поверх звонилки", if (state.overlayAllowed) "Последние строки и меню над звонилкой"
+            else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
+                if (it && !state.overlayAllowed) actions.requestOverlay()
+                actions.setPref("overlay", it.toString())
+            }
+            SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
+            ChoiceRow("Хранить записи", "Текст перевода остаётся навсегда", state.keepDays,
+                listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
+            SectionTitle("Перевод")
+            SwitchRow("Чистовик", "Перевести карточку целиком, когда процессор свободен", state.finalPass) { actions.setPref("final_pass", it.toString()) }
+            SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
+            ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
+                listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
+            SettingRow("Словарь имён и слов", state.vocabularyLine.ifEmpty { "Загружается" })
+            SectionTitle("Языки в трубке")
+            PackBlock(state, actions)
+            SectionTitle("Память")
+            SettingRow("Модели", state.modelsLine, onClick = { go("debug") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.outlineSoft)
+            SettingRow("Для отладки", "Журнал, замеры, тонкие настройки", onClick = { go("debug") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go("setup") }.padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart) {
+                T("Проверить разрешения и звук звонка", 16.sp, p.primary, FontWeight.Medium)
+            }
+            T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
+        }
+        BottomNav("settings", go)
+    }
+}
+
+// ---------------------------------------------------------------- Первый запуск
+
+@Composable
+fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
+    val p = LocalPalette.current
+    val left = listOf(state.micAllowed, state.shizuku == ShizukuUi.READY, state.overlayAllowed, state.translatorReady).count { !it }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.padding(start = 4.dp)) { IconBtn(Icons.Back, "Назад", p.text, back) }
+        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            T("Настроим перевод звонков", 24.sp, line = 32.sp)
+            T(if (left == 0) "Всё готово. Звук никуда не уходит: всё работает на телефоне."
+            else "Всё работает на телефоне, звук никуда не уходит. ${steps(left)}.", 15.sp, p.muted, line = 22.sp)
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
+            Step(if (state.micAllowed) StepState.DONE else StepState.TODO, "Микрофон", if (state.micAllowed) "Разрешено" else "Нужно для перевода разговора рядом") {
+                if (!state.micAllowed) LinkBtn("Разрешить") { actions.requestMic() }
+            }
+            when (state.shizuku) {
+                ShizukuUi.READY -> Step(StepState.DONE, "Shizuku: звук звонка", "Работает")
+                ShizukuUi.NO_PERMISSION -> Step(StepState.WARN, "Shizuku: звук звонка", "Нужно разрешение") {
+                    Notice("Shizuku запущен, но не разрешил Hebrew Live брать звук звонка.") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill("Разрешить", true, onWarn = true) { actions.checkShizuku() }
+                        }
+                    }
+                }
+                ShizukuUi.OFF -> Step(StepState.WARN, "Shizuku: звук звонка", "Нужно запустить") {
+                    Notice("После перезагрузки телефона Shizuku выключен. Открой его и запусти через беспроводную отладку.") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill("Открыть Shizuku", true, onWarn = true) { actions.openShizuku() }
+                            Pill("Проверить", false, onWarn = true) { actions.checkShizuku() }
+                        }
+                    }
+                }
+            }
+            Step(if (state.callLogAllowed) StepState.DONE else StepState.TODO, "Журнал звонков",
+                if (state.callLogAllowed) "Разрешено: в истории видно, кто звонил" else "Чтобы в истории было имя, а не «Звонок». Номера приложение не сохраняет") {
+                if (!state.callLogAllowed) LinkBtn("Разрешить") { actions.requestCallLog() }
+            }
+            Step(if (state.overlayAllowed) StepState.DONE else StepState.TODO, "Поверх других приложений", "Для панели над звонилкой") {
+                if (!state.overlayAllowed) LinkBtn("Разрешить") { actions.requestOverlay() }
+            }
+            Step(if (state.notificationsAllowed) StepState.DONE else StepState.TODO, "Уведомления",
+                if (state.notificationsAllowed) "Разрешено" else "Чтобы было видно, что перевод ждёт звонка") {
+                if (!state.notificationsAllowed) LinkBtn("Разрешить") { actions.requestNotifications() }
+            }
+            val m = state.model
+            Step(if (m.ready) StepState.DONE else StepState.LOADING, "Модели", if (m.ready && state.asrReady) "Загружены" else m.line) {
+                m.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), color = p.primary, trackColor = p.secondaryBox) }
+                m.action?.let { LinkBtn(it) { actions.modelAction() } }
+            }
+        }
+        Column(Modifier.navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val ready = left == 0
+            Btn(if (state.testArmed) "Жду пробный звонок…" else "Пробный звонок: проверить звук", Modifier.fillMaxWidth(),
+                icon = if (ready) Icons.Ears else Icons.Lock, enabled = ready && !state.testArmed) { actions.armTest(); actions.setupDone() }
+            val result = state.testHeard
+            T(when {
+                !ready -> "Станет доступно, когда всё выше будет готово. Позвони на любой автоответчик: приложение покажет, слышен ли собеседник."
+                state.testArmed -> "Позвони на любой автоответчик. После звонка здесь будет ответ."
+                result == true -> "✓ Пробный звонок: собеседник слышен, перевод работает."
+                result == false -> "⚠ В пробном звонке собеседника не было слышно. Проверь Shizuku и пришли журнал из «Для отладки»."
+                else -> "Позвони на любой автоответчик: приложение покажет, слышен ли собеседник."
+            }, 13.sp, if (result == true) p.primary else p.muted, line = 18.sp, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private fun steps(n: Int) = when (n) {
+    1 -> "Остался один шаг"
+    2, 3, 4 -> "Осталось $n шага"
+    else -> "Осталось $n шагов"
+}
+
+enum class StepState { DONE, WARN, TODO, LOADING }
+
+@Composable
+private fun Step(s: StepState, title: String, hint: String, extra: @Composable () -> Unit = {}) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        val mark = Modifier.size(32.dp).clip(CircleShape)
+        when (s) {
+            StepState.DONE -> Box(mark.background(p.primary).semantics { contentDescription = "Готово" }, contentAlignment = Alignment.Center) { Ico(Icons.Check, p.onPrimary, 18.dp) }
+            StepState.WARN -> Box(mark.background(p.warn).semantics { contentDescription = "Внимание" }, contentAlignment = Alignment.Center) { T("!", 18.sp, p.onWarn, FontWeight.Bold) }
+            StepState.LOADING -> Box(mark.background(p.secondaryBox).semantics { contentDescription = "Идёт" }, contentAlignment = Alignment.Center) { Ico(Icons.Download, p.primary, 18.dp) }
+            StepState.TODO -> Box(mark.border(2.dp, p.outline, CircleShape).semantics { contentDescription = "Не сделано" })
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            T(title, 16.sp, line = 22.sp)
+            T(hint, 14.sp, p.muted, line = 20.sp)
+            extra()
+        }
+    }
+}
+
+@Composable
+private fun LinkBtn(text: String, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).padding(end = 12.dp),
+        contentAlignment = Alignment.CenterStart) {
+        T(text, 14.sp, LocalPalette.current.primary, FontWeight.Medium)
+    }
+}
+
+/** The language pack: its state, a progress bar while it downloads, and its button. */
+@Composable
+private fun PackBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Модель английского и русского", 16.sp, p.text, FontWeight.Medium)
+        T(state.speechPack.line, 14.sp, p.muted, line = 20.sp)
+        state.speechPack.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
+        state.speechPack.action?.let { label ->
+            if (label == "Удалить") Btn(label, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.speechAction(delete = true) }
+            else Btn(label, minHeight = 48.dp) { actions.speechAction() }
+        }
+        if (state.speechPack.ready) T("Если язык карточки определился неверно, нажми на карточку и выбери язык.", 13.sp, p.muted, line = 18.sp)
+    }
+}
+
+// ---------------------------------------------------------------- Для отладки
+
+@Composable
+fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header("Для отладки", back = back)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            SectionTitle("Английский и русский")
+            PackBlock(state, actions)
+            SectionTitle("Модель перевода")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                T(state.model.line, 15.sp, line = 22.sp)
+                state.model.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
+                state.model.action?.let { Btn(it, minHeight = 48.dp) { actions.modelAction() } }
+                if (state.status.isNotEmpty()) T(state.status, 14.sp, p.muted, line = 20.sp)
+            }
+            SectionTitle("Сейчас")
+            Text(state.metrics + if (state.lagLine.isNotEmpty()) "\n" + state.lagLine else "", Modifier.padding(horizontal = 16.dp),
+                color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
+            SectionTitle("Время")
+            ChoiceRow("Ждать слово", "Сколько непереведённое слово ждёт перевода", actions.knob("deadline"),
+                listOf("1.5", "2.0", "3.0", "4.5").map { it to it.removeSuffix(".0").replace('.', ',') + " с" }) { actions.setKnob("deadline", it) }
+            ChoiceRow("Контекст", "Сколько прошлых предложений видит переводчик", actions.knob("context"),
+                listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("context", it) }
+            ChoiceRow("Пауза в речи", "Тишина, которая закрывает фразу (с нового перевода)", actions.knob("pause"),
+                listOf("0.5", "0.8", "1.0", "1.2", "1.5").map { it to it.replace('.', ',') + " с" }) { actions.setKnob("pause", it) }
+            SectionTitle("Проверки")
+            for ((name, title, hint) in listOf(
+                Triple("weekdays", "Дни недели", "День, которого нет в иврите, исправляется"),
+                Triple("numbers", "Числа", "Число, до которого иврит ещё не дошёл, убирается"),
+                Triple("menu", "Меню «нажмите»", "Исправляет «нажмите 2» в голосовых меню"),
+                Triple("vocabulary", "Словарь", "Имена и термины"),
+                Triple("debug_wav", "WAV для журнала", "Звук каждой сессии, хранится неделю"),
+            )) {
+                val on = actions.knob(name) == "true"
+                key(state.tick) { SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) } }
+            }
+            SectionTitle("Журнал")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn(if (state.sharing) "Собираю…" else "Отправить журнал", icon = Icons.Share, minHeight = 48.dp, enabled = !state.sharing) { actions.share() }
+                T(state.oldLine, 14.sp, p.muted)
+                if (state.oldBytes > 0) Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp,
+                    container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
+                T("Версия ${state.version}", 12.sp, p.muted)
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }

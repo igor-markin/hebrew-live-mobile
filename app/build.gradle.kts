@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // llama.cpp checkout used for the native translator (scripts/fetch-deps.sh pins the commit).
@@ -21,14 +22,15 @@ android {
     buildFeatures {
         aidl = true
         buildConfig = true
+        compose = true
     }
 
     defaultConfig {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.6.0-pixel" + if (kleidiai) "-kleidiai" else ""
+        versionCode = 36
+        versionName = "0.15.1-pixel" + if (kleidiai) "-kleidiai" else ""
         ndk { abiFilters += listOf("arm64-v8a") }
         buildConfigField("boolean", "KLEIDIAI", kleidiai.toString())
         externalNativeBuild {
@@ -81,9 +83,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric draws the Compose screens on the JVM (ScreensTest: -Pscreens.out=<dir> saves them as PNG).
+        unitTests.isIncludeAndroidResources = true
         // Host replay of a recorded call (ReplayTest): -Preplay.events=… -Preplay.model=… -Preplay.lib=<dir of a host build>.
         unitTests.all { test ->
-            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings").forEach { key ->
+            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings", "screens.out",
+                "robolectric.dependency.repo.url").forEach { key ->
                 project.findProperty(key)?.let { test.systemProperty(key, it) }
             }
             project.findProperty("replay.lib")?.let { test.systemProperty("java.library.path", it) }
@@ -101,7 +106,7 @@ android {
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        jniLibs { useLegacyPackaging = true }
     }
 }
 
@@ -118,11 +123,21 @@ val copyVocabulary = tasks.register<Copy>("copyVocabulary") {
 tasks.named("preBuild") { dependsOn(copyVocabulary) }
 
 dependencies {
-    implementation(files("libs/sherpa-onnx-1.12.21.aar"))
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     // Call audio through Shizuku (already running on the phone for the call recorder).
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // The screen: Jetpack Compose with Material 3.
+    implementation(platform("androidx.compose:compose-bom:2025.12.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.12.4")
     testImplementation("junit:junit:4.13.2")
     // The real org.json for JVM tests (Android's is a stub there).
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation(platform("androidx.compose:compose-bom:2025.12.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 
 LLAMA_COMMIT=2a8bf0f593472159d8805e9c2a6efb482634db05
 KLEIDIAI_COMMIT=c80157210987eedaab2509638ef5e15950c53a8c  # tag v1.32.0, the version llama.cpp pins
-SHERPA_AAR=sherpa-onnx-1.12.21.aar
-SHERPA_AAR_SHA=4ce353cda9ab9e4c2e398dfd45aeb43cca1b5f97279051d354ebcdbd043e74ef
+SHERPA_AAR=sherpa-onnx-2.0.3.aar
+SHERPA_AAR_SHA=4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
 ASR_REPO=ivrit-ai/zipformer2-66m-streaming-he
 ASR_REV=ee769a2a13b887f91572eec349458bfb0fe79e7a
 
@@ -24,6 +24,12 @@ if [ "$(git -C third_party/llama.cpp rev-parse HEAD 2>/dev/null || true)" != "$L
     git -C third_party/llama.cpp fetch -q --depth 1 origin "$LLAMA_COMMIT"
     git -C third_party/llama.cpp checkout -q FETCH_HEAD
 fi
+# Our llama.cpp changes: the output layer limited to the target language's tokens (llama_set_output_rows).
+for p in "$PWD"/patches/llama-*.patch; do
+    if ! git -C third_party/llama.cpp apply --reverse --check "$p" 2>/dev/null; then
+        git -C third_party/llama.cpp apply "$p"
+    fi
+done
 
 if [ "${1:-}" = "--kleidiai" ]; then
     if [ "$(git -C third_party/kleidiai rev-parse HEAD 2>/dev/null || true)" != "$KLEIDIAI_COMMIT" ]; then
@@ -37,7 +43,7 @@ fi
 
 mkdir -p app/libs
 if [ ! -f "app/libs/$SHERPA_AAR" ]; then
-    curl -fsSLo "app/libs/$SHERPA_AAR" "https://huggingface.co/csukuangfj/sherpa-onnx-libs/resolve/main/android/aar/$SHERPA_AAR"
+    curl -fsSLo "app/libs/$SHERPA_AAR" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$SHERPA_AAR"
 fi
 check "app/libs/$SHERPA_AAR" "$SHERPA_AAR_SHA"
 
