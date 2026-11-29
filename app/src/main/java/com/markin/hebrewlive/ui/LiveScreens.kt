@@ -270,11 +270,13 @@ private fun MenuStrip(state: AppState, actions: AppActions, open: () -> Unit) {
         LaunchedEffect(now, state.menu.size) { if (now >= 0) row.animateScrollToItem(now) }
         LazyRow(state = row, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.menu, key = { it.digit }) { m ->
-                Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (m.now) p.primary else p.bg)
+                // at most two lines and about two thirds of the screen: the next button peeks out, the label ends with «…»
+                Row(Modifier.widthIn(max = 260.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (m.now) p.primary else p.bg)
                     .clickable(role = Role.Button, onClickLabel = "Нажать ${m.digit}") { actions.press(m.digit, fromApp = true) }
                     .padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DigitBadge(m.digit, 30.dp, 15f, if (m.now) p.onPrimary else p.primary, if (m.now) p.primary else p.onPrimary)
-                    T(m.label.ifEmpty { "Пункт ${m.digit}" } + if (m.now) " · сейчас" else "", 14.sp, if (m.now) p.onPrimary else p.text, maxLines = 1)
+                    T(m.label.ifEmpty { "Пункт ${m.digit}" } + if (m.now) " · сейчас" else "", 14.sp, if (m.now) p.onPrimary else p.text,
+                        line = 18.sp, maxLines = 2)
                 }
             }
         }
@@ -321,7 +323,7 @@ fun MenuScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                     }
                 }
             }
-            Notice("«Нажать» отправит цифру в звонок. Это ещё не проверено на Pixel: если меню не ответило, нажми цифру на звонилке.")
+            Notice("«Нажать» отправит цифру в звонок. Если меню не ответило, нажми цифру на звонилке.")
         }
     }
 }
