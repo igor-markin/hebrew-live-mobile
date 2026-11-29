@@ -24,6 +24,12 @@ if [ "$(git -C third_party/llama.cpp rev-parse HEAD 2>/dev/null || true)" != "$L
     git -C third_party/llama.cpp fetch -q --depth 1 origin "$LLAMA_COMMIT"
     git -C third_party/llama.cpp checkout -q FETCH_HEAD
 fi
+# Our llama.cpp changes: the output layer limited to the target language's tokens (llama_set_output_rows).
+for p in "$PWD"/patches/llama-*.patch; do
+    if ! git -C third_party/llama.cpp apply --reverse --check "$p" 2>/dev/null; then
+        git -C third_party/llama.cpp apply "$p"
+    fi
+done
 
 if [ "${1:-}" = "--kleidiai" ]; then
     if [ "$(git -C third_party/kleidiai rev-parse HEAD 2>/dev/null || true)" != "$KLEIDIAI_COMMIT" ]; then

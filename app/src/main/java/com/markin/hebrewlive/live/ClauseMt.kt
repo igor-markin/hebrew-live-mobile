@@ -11,6 +11,8 @@ interface RawModel {
     fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String
     /** One line about the last call for the journal: stop reason, tokens, timings. */
     fun lastCallInfo(): Map<String, Any?>
+    /** The language of the next calls' output, "ru", "he" or "en": the model may compute only that language's tokens. */
+    fun target(lang: String) {}
 }
 
 class ClauseResult(val words: List<String>, val stop: String, val endMark: String? = null, val tokens: Int = 0)
@@ -139,6 +141,7 @@ class ClauseMt(private val model: RawModel, private val vocabulary: () -> Vocabu
                     from: String = "Hebrew", to: String = "Russian"): ClauseResult {
         val (head, tail) = parts(text, forced, pairs, terms, from, to)
         val prompt = head + text + tail
+        model.target(NAMES.entries.firstOrNull { it.value == to }?.key ?: "")
         val watch = !close && upto != null
         var limit = 3 * words(text).size + 3 - words(forced).size
         if (maxNew != null) limit = minOf(limit, maxNew)

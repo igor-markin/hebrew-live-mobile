@@ -99,6 +99,12 @@ class LiveEngine(
     private val model = object : RawModel {
         @Volatile private var info: Map<String, Any?> = mapOf("stop" to "error")
 
+        @Volatile private var lang = ""
+
+        override fun target(lang: String) {
+            this.lang = lang
+        }
+
         override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String =
             synchronized(callLock) {
                 val t = translator ?: throw IllegalStateException("no translation model")
@@ -113,6 +119,8 @@ class LiveEngine(
                     Trace.event("alignatt", "on" to t.attention)
                     if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
                 }
+                // the output layer for the target language's tokens only (Igor 28.11); the switch off: all of it
+                t.target(if (LiveSettings.shortlist) lang else "")
                 try {
                     t.generateRaw(prompt, maxTokens, bounds, upto, onText)
                 } finally {

@@ -39,6 +39,8 @@ interface MtEngine : AutoCloseable {
     val lastBudget: Int
     fun translate(text: String, pairs: List<Pair<String, String>> = emptyList(), onText: (String) -> Boolean = { true }): String
     fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String
+    /** The language the next translations are in ("ru", "he", "en"; "" for any): the engine may narrow its output to it. */
+    fun target(lang: String) {}
     /** Extra fields for the journal's `mt` line. */
     fun info(): Map<String, Any?> = emptyMap()
 }
@@ -78,6 +80,14 @@ class Translator(model: File, threads: Int) : MtEngine {
 
     fun cancel() = NativeTranslator.cancel(handle)
 
+    /** Output rows of the shortlist in use; 0: the whole vocabulary. */
+    var outputRows: Int = 0
+        private set
+
+    override fun target(lang: String) {
+        outputRows = NativeTranslator.setTarget(handle, lang)
+    }
+
     private fun stats(): MtStats {
         val s = NativeTranslator.lastStats(handle)
         return MtStats(s[0].toInt(), s[1], s[2].toInt(), s[3], s[4], STOPS.getOrElse(s[5].toInt()) { "?" }, s[6].toInt(),
@@ -90,6 +100,7 @@ class Translator(model: File, threads: Int) : MtEngine {
      */
     override fun translate(text: String, pairs: List<Pair<String, String>>, onText: (String) -> Boolean): String {
         val prompt = plainPrompt(text, pairs)
+        if (outputRows > 0) target("ru")   // this prompt is always Hebrew to Russian; a shortlist left from Hebrew output would garble it
         // Desktop budget: 4 x source tokens + 32, between 96 and 512 (source tokens ~ chars / 3).
         val budget = (4 * (text.length / 3 + 1) + 32).coerceIn(96, 512)
         lastPrompt = prompt
@@ -110,7 +121,7 @@ class Translator(model: File, threads: Int) : MtEngine {
 
     override fun close() = NativeTranslator.free(handle)
 
-    override fun info(): Map<String, Any?> = mapOf("threads" to threads)
+    override fun info(): Map<String, Any?> = mapOf("threads" to threads, "output_rows" to outputRows)
 
     companion object {
         /** MiLMMT's prompt; earlier (Hebrew, Russian) pairs open both sides, so the model continues its own translation. */

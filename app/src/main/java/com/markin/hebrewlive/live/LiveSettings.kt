@@ -31,6 +31,11 @@ object LiveSettings {
     /** The owner's names and terms given to the translator. */
     @Volatile var vocabulary = true
     /**
+     * The translator's output layer only for the tokens of the language it writes (Igor 28.11, «обрезать выходной
+     * слой»): 18.6 thousand rows of 262 thousand for Russian; the same translations on 416 prompts of the journals.
+     */
+    @Volatile var shortlist = true
+    /**
      * The translator: MiLMMT-1B Q8_0 on llama.cpp on the CPU, the only one since 0.9.4 (Igor, 27.11). The GPU (llama.cpp
      * Vulkan on the Pixel 10's PowerVR) was dropped: right only with every step in turn, 3.3 tokens/s against 36 on
      * the CPU; Q4_0 too: worse names, 15 % faster.
@@ -52,7 +57,7 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "vocabulary" to vocabulary, "translator" to translator, "threads" to threads, "pause" to pause)
+        "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlist, "translator" to translator, "threads" to threads, "pause" to pause)
 
     /** Sets one switch by its journal name; false for an unknown name or value. */
     fun set(name: String, value: String): Boolean {
@@ -65,6 +70,7 @@ object LiveSettings {
             "numbers" -> numbers = value.toBooleanStrictOrNull() ?: return false
             "menu" -> menu = value.toBooleanStrictOrNull() ?: return false
             "vocabulary" -> vocabulary = value.toBooleanStrictOrNull() ?: return false
+            "shortlist" -> shortlist = value.toBooleanStrictOrNull() ?: return false
             "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
             "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false
             "pause" -> pause = value.toDoubleOrNull()?.takeIf { it in 0.3..3.0 } ?: return false
