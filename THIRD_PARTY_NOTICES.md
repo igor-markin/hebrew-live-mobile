@@ -1,0 +1,33 @@
+# Third-party models, data and libraries
+
+Checked on 2026-11-29 against the licence published by each project.
+
+## Models
+
+| What | Where it comes from | Licence | In the APK? | What it asks of us |
+| --- | --- | --- | --- | --- |
+| Hebrew streaming recognizer zipformer2-66m | [ivrit-ai/zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) (ivrit.ai, from Zengwei's icefall zipformer) | CC BY 4.0 | yes, `assets/asr` | credit ivrit.ai, link the licence, say if changed (not changed) |
+| Translator MiLMMT-46-1B-v1.0, Q8_0 GGUF | [xiaomi-research/MiLMMT-46-1B-v1.0](https://huggingface.co/xiaomi-research/MiLMMT-46-1B-v1.0), GGUF by [mradermacher](https://huggingface.co/mradermacher/MiLMMT-46-1B-v1.0-GGUF) | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | no, downloaded on first start | keep the `NOTICE` file, pass on the Gemma terms and the [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy) to users, mark modified files. Commercial use is allowed |
+| English/Russian recognizer NeMo Parakeet TDT 0.6B v3 (int8) | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), ONNX by [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8) | CC BY 4.0 | no, downloaded on press | credit NVIDIA, link the licence |
+
+## Data
+
+| What | Where it comes from | Licence | What it asks of us |
+| --- | --- | --- | --- |
+| Word lists `assets/lex/{he,ru,en}.txt` (top 50k / 50k / 30k words) | [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords), OpenSubtitles 2018 | CC BY-SA 4.0 (content) | credit, link the licence; the lists (and any changed version of them) stay CC BY-SA 4.0. The app code is not affected |
+
+## Libraries
+
+| Library | Licence |
+| --- | --- |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (pinned commit, plus `patches/llama-output-rows.patch`) | MIT |
+| [KleidiAI](https://github.com/ARM-software/kleidiai) (kleidiai builds) | Apache 2.0 |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.3 AAR | Apache 2.0 |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) (inside the sherpa-onnx AAR) | MIT |
+| [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5 | MIT |
+| AndroidX, Jetpack Compose, Kotlin coroutines | Apache 2.0 |
+
+## Still to do before a public build
+
+- An "About" screen in the app with these credits and links (CC BY needs the credit where users see the work).
+- A licence for this repository's own code: there is none yet.
