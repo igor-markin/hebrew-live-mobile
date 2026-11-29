@@ -1,0 +1,148 @@
+package com.markin.hebrewlive
+
+import java.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * The call history: one JSON file per call or microphone session, in the app's own files. No phone number is
+ * written anywhere: the other side's name is looked up in the phone's call log when the screen shows it.
+ */
+class History(private val dir: File) {
+    /** One card as the history keeps it. `side`: "other" (the other side of a call), "me", or "mic". */
+    data class Line(val id: Int, val side: String, val at: Double, val he: String, val ru: String, val final: Boolean,
+                    /** "he", or "ru" / "en": Russian or English speech; `orig` is what was heard then. */
+                    val lang: String = "he", val orig: String = "") {
+        /** What was said, in its own language: the transcript's line. */
+        val original: String get() = if (lang == "he") he.ifBlank { orig } else orig.ifBlank { if (lang == "ru") ru else "" }
+    }
+    /** A button pressed in a call («Ты нажал 5: …»), at seconds from the start. */
+    data class Press(val digit: Char, val label: String, val at: Double)
+
+    class Session(
+        val id: String,
+        val kind: String,          // "call" or "mic"
+        val startMs: Long,
+        var endMs: Long = startMs,
+        val lines: MutableList<Line> = mutableListOf(),
+        val presses: MutableList<Press> = mutableListOf(),
+        /** content:// or file:// of the recording; null when there is none (any more). */
+        var recording: String? = null,
+        /** "both": left the other side, right me; "other": only the other side. */
+        var sides: String = "other",
+        /** Loudness of every quarter second, 0..100, per side, for the lanes on the call's screen. */
+        var peaksOther: ByteArray = ByteArray(0),
+        var peaksMe: ByteArray = ByteArray(0),
+        /** My side was recognized and translated after the call. */
+        var meDone: Boolean = false,
+        /** The other side heard at all (loudest quarter second, dBFS), for the test call. */
+        var loudestDb: Double = -90.0,
+        /** The language of the talk: "auto" (Hebrew, with Russian and English found), or "he", "ru", "en" as the owner set it. */
+        var lang: String = "auto",
+        /** Where the transcript came from: "live" (during the call), "recording" (the whole recording, after it). */
+        var transcript: String = "live",
+        /** The language of the lines' translation (`Line.ru`): "ru", "en", "he"; "" when not translated. */
+        var target: String = "ru",
+    ) {
+        val seconds: Long get() = maxOf(0L, (endMs - startMs) / 1000)
+        /** The first translated sentence of the other side: the list's second line. */
+        val summary: String get() = lines.firstOrNull { it.side != "me" && it.ru.isNotBlank() }?.ru
+            ?: lines.firstOrNull { it.side != "me" && it.original.isNotBlank() }?.original ?: ""
+
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("id", id)
+            put("kind", kind)
+            put("start_ms", startMs)
+            put("end_ms", endMs)
+            put("recording", recording ?: JSONObject.NULL)
+            put("sides", sides)
+            put("me_done", meDone)
+            put("loudest_db", loudestDb)
+            put("lang", lang)
+            put("transcript", transcript)
+            put("target", target)
+            put("peaks_other", Base64.getEncoder().encodeToString(peaksOther))
+            put("peaks_me", Base64.getEncoder().encodeToString(peaksMe))
+            put("lines", JSONArray().apply {
+                for (l in lines) put(JSONObject().apply {
+                    put("id", l.id); put("side", l.side); put("at", l.at); put("he", l.he); put("ru", l.ru); put("final", l.final)
+                    if (l.lang != "he") put("lang", l.lang)
+                    if (l.orig.isNotEmpty()) put("orig", l.orig)
+                })
+            })
+            put("presses", JSONArray().apply {
+                for (p in presses) put(JSONObject().apply { put("digit", p.digit.toString()); put("label", p.label); put("at", p.at) })
+            })
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject): Session {
+                val s = Session(o.getString("id"), o.optString("kind", "call"), o.getLong("start_ms"), o.optLong("end_ms"))
+                s.recording = if (o.isNull("recording")) null else o.optString("recording")
+                s.sides = o.optString("sides", "other")
+                s.meDone = o.optBoolean("me_done")
+                s.loudestDb = o.optDouble("loudest_db", -90.0)
+                s.lang = o.optString("lang", "auto")
+                s.transcript = o.optString("transcript", "live")
+                s.target = o.optString("target", "ru")
+                s.peaksOther = decode(o.optString("peaks_other"))
+                s.peaksMe = decode(o.optString("peaks_me"))
+                o.optJSONArray("lines")?.let { a ->
+                    for (i in 0 until a.length()) a.getJSONObject(i).let {
+                        s.lines += Line(it.getInt("id"), it.getString("side"), it.getDouble("at"), it.getString("he"), it.getString("ru"),
+                            it.optBoolean("final"), it.optString("lang", "he"), it.optString("orig"))
+                    }
+                }
+                o.optJSONArray("presses")?.let { a ->
+                    for (i in 0 until a.length()) a.getJSONObject(i).let {
+                        s.presses += Press(it.getString("digit").first(), it.optString("label"), it.getDouble("at"))
+                    }
+                }
+                return s
+            }
+
+            private fun decode(text: String): ByteArray = try {
+                if (text.isEmpty()) ByteArray(0) else Base64.getDecoder().decode(text)
+            } catch (_: Throwable) {
+                ByteArray(0)
+            }
+        }
+    }
+
+    private val sessions = mutableListOf<Session>()
+
+    init {
+        dir.mkdirs()
+        dir.listFiles { f -> f.name.endsWith(".json") }?.forEach { f ->
+            runCatching { sessions += Session.fromJson(JSONObject(f.readText())) }
+        }
+        sessions.sortByDescending { it.startMs }
+    }
+
+    @Synchronized fun all(): List<Session> = sessions.toList()
+    @Synchronized fun get(id: String): Session? = sessions.firstOrNull { it.id == id }
+
+    @Synchronized
+    fun save(s: Session) {
+        if (sessions.none { it === s }) {
+            sessions.removeAll { it.id == s.id }
+            sessions += s
+            sessions.sortByDescending { it.startMs }
+        }
+        val tmp = File(dir, "${s.id}.json.tmp")
+        tmp.writeText(s.toJson().toString())
+        tmp.renameTo(File(dir, "${s.id}.json"))
+    }
+
+    @Synchronized
+    fun delete(id: String) {
+        sessions.removeAll { it.id == id }
+        File(dir, "$id.json").delete()
+    }
+
+    /** Sessions whose recording is older than `days`: the recording goes, the text stays. */
+    @Synchronized
+    fun expired(days: Int, now: Long = System.currentTimeMillis()): List<Session> =
+        if (days <= 0) emptyList() else sessions.filter { it.recording != null && now - it.startMs > days * 86_400_000L }
+}

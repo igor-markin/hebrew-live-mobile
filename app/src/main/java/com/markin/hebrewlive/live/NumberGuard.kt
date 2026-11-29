@@ -237,6 +237,10 @@ object NumberGuard {
         }
         val used = HashMap<Long, Int>()
         for ((value, digits, offset) in Side(text, targetLanguage, thousands = false).mentions) {
+            // Minutes after a colon ("8:00", "20:30") repeat freely in a schedule: "00" is never a said zero, and
+            // other minutes only need the source to have them at all, not once per use.
+            if (digits != null && offset > 0 && text[offset - 1] == ':' &&
+                (digits.all { it == '0' } || origin.explains(value, digits))) continue
             used[value] = (used[value] ?: 0) + 1
             val allowed = said[value]?.takeIf { it > 0 } ?: if (origin.explains(value, digits ?: value.toString())) 1 else 0
             if (offset >= start && used.getValue(value) > allowed) return starts.indices.filter { starts[it] <= offset }.max()

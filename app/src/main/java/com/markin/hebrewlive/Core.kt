@@ -1,0 +1,1159 @@
+package com.markin.hebrewlive
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.CallLog
+import android.provider.Settings
+import com.markin.hebrewlive.live.Card
+import com.markin.hebrewlive.live.IvrMenu
+import com.markin.hebrewlive.live.LiveSettings
+import com.markin.hebrewlive.live.LiveText
+import com.markin.hebrewlive.live.MenuWords
+import com.markin.hebrewlive.ui.AppActions
+import com.markin.hebrewlive.ui.AppState
+import com.markin.hebrewlive.ui.CardUi
+import com.markin.hebrewlive.ui.SpeechUi
+import com.markin.hebrewlive.ui.langLabel
+import com.markin.hebrewlive.ui.MenuItemUi
+import com.markin.hebrewlive.ui.ModelUi
+import com.markin.hebrewlive.ui.SessionUi
+import com.markin.hebrewlive.ui.ShizukuUi
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+/**
+ * The app without its screens: models, the live engine, call sessions with their recording, the answering
+ * machine's menu and the history. One per process ([HebrewLiveApp]): the call service, the panel over the
+ * dialer and the activity all use it, so the models stay loaded while the service waits for a call.
+ */
+class Core(private val app: Application) : LiveEngine.Listener, AppActions {
+    private val main = Handler(Looper.getMainLooper())
+    val state = AppState()
+    private val prefs = app.getSharedPreferences("app", Context.MODE_PRIVATE)
+    /** The control panel's switches, saved by 0.9.x under the activity's own preferences. */
+    private val knobs = app.getSharedPreferences("MainActivity", Context.MODE_PRIVATE)
+    private val audio = app.getSystemService(AudioManager::class.java)
+    val store = ModelStore(app)
+    val pack = SpeechPack(app)
+    @Volatile private var packBusy = false
+    val calls = CallAudio(app)
+    private val sessionsDir = File(app.getExternalFilesDir(null), "sessions")
+    val engine = LiveEngine(app.assets, audio, calls, sessionsDir, this)
+    val history = History(File(app.filesDir, "history"))
+    private var translator: MtEngine? = null
+    @Volatile private var loadGen = 0
+    private var modelBusy = false
+    private var lastShizuku: CallAudio.State? = null
+
+    // the session
+    private var session: History.Session? = null
+    /** The session whose cards the engine is still writing (it may have stopped already). */
+    @Volatile private var cardsOwner: History.Session? = null
+    private var recorder: Recorder? = null
+    @Volatile private var second: CallStream? = null
+    private var secondThread: Thread? = null
+    private val menu = IvrMenu()
+    private var startedAt = 0L
+
+    /** The activity is in front: the panel over the dialer hides. */
+    @Volatile var activityVisible = false
+        set(value) { field = value; changed() }
+    /** Asks the activity to step back so that the dialer is in front (set by the activity). */
+    var sendToBack: (() -> Unit)? = null
+    /** Called on the main thread whenever the session or its screen state changed (the service listens). */
+    val listeners = mutableListOf<() -> Unit>()
+
+    init {
+        Trace.init(app)
+        restoreKnobs()
+        state.version = BuildConfig.VERSION_NAME
+        readPrefs()
+        state.history.addAll(history.all())
+        engine.keepWav = prefs.getBoolean("debug_wav", true)
+        refreshAll()
+        thread(name = "asr-load") {
+            val ms = engine.warmUpRecognizer()
+            Trace.event("asr_loaded", "ms" to ms, "model" to "ivrit-ai zipformer2-66m int8")
+            main.post {
+                state.asrReady = true
+                state.vocabularyLine = vocabularyLine()
+                state.status = "Распознавание загружено за $ms мс"
+            }
+        }
+        refreshOld()
+        if (store.isReady()) loadTranslator()
+        refreshPack()
+        if (pack.isReady()) loadPack()
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                everySecond()
+                main.postDelayed(this, 1000)
+            }
+        }, 1000)
+        thread(name = "retention") { expire() }
+        com.markin.hebrewlive.ui.pressFromOverlay = { digit -> press(digit, fromApp = false) }
+    }
+
+    private fun changed() = main.post { listeners.toList().forEach { it() } }
+
+    // ---------- readiness ----------
+
+    fun refreshAll() {
+        state.micAllowed = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        state.callLogAllowed = app.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+        state.notificationsAllowed = app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        state.overlayAllowed = Settings.canDrawOverlays(app)
+        refreshShizuku()
+        refreshModel()
+    }
+
+    private fun refreshShizuku() {
+        val s = calls.state()
+        state.shizuku = when (s) {
+            CallAudio.State.READY -> ShizukuUi.READY
+            CallAudio.State.NO_PERMISSION -> ShizukuUi.NO_PERMISSION
+            CallAudio.State.NO_SHIZUKU -> ShizukuUi.OFF
+        }
+        if (s != lastShizuku) {
+            lastShizuku = s
+            Trace.event("shizuku", "state" to s.name, "error" to calls.lastError.ifEmpty { null })
+            if (s == CallAudio.State.READY) calls.bind()
+        }
+    }
+
+    private fun everySecond() {
+        refreshShizuku()
+        state.overlayAllowed = Settings.canDrawOverlays(app)
+        session?.let {
+            state.elapsed = (System.currentTimeMillis() - it.startMs) / 1000
+            state.levelDb = engine.levelDb
+        }
+        metrics()
+        state.tick++
+    }
+
+    private fun metrics() {
+        val am = app.getSystemService(ActivityManager::class.java)
+        val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val pss = android.os.Debug.getPss() / 1024
+        val rtf = if (engine.asrAudioSeconds > 0) engine.asrComputeSeconds / engine.asrAudioSeconds else 0.0
+        val lags = engine.lags.sorted()
+        state.lagLine = if (lags.isEmpty()) "" else String.format(Locale.US,
+            "Задержка %.1f с, у 9 из 10 слов до %.1f с", lags[lags.size / 2], lags[minOf(lags.size - 1, (lags.size * 9) / 10)]) +
+            (engine.lastStats?.let { String.format(Locale.US, " · %.0f ток/с", it.tokensPerSecond) } ?: "")
+        val input = when {
+            !engine.isRecording -> "ввод выключен"
+            engine.silenced -> "⚠ ${engine.source}: Android глушит звук"
+            else -> String.format(Locale.US, "%s, уровень %.0f дБ", engine.source, engine.levelDb)
+        }
+        state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
+            input, rtf, pss, mem.availMem / 1e9, lags.size)
+    }
+
+    // ---------- settings ----------
+
+    private fun readPrefs() {
+        state.autostart = prefs.getBoolean("autostart", true)
+        state.overlayOn = prefs.getBoolean("overlay", true)
+        state.record = prefs.getBoolean("record", true)
+        state.keepDays = prefs.getInt("keep_days", 30)
+        state.showHebrew = prefs.getBoolean("show_hebrew", true)
+        state.textSize = prefs.getString("text_size", "large") ?: "large"
+        state.finalPass = LiveSettings.finalPass
+        state.modelsLine = modelsLine()
+    }
+
+    val autostart: Boolean get() = state.autostart
+    val setupWasDone: Boolean get() = prefs.getBoolean("setup_done", false)
+
+    override fun setupDone() {
+        prefs.edit().putBoolean("setup_done", true).apply()
+    }
+
+    override fun setPref(name: String, value: String) {
+        Trace.event("prefs", "changed" to name, "to" to value)
+        when (name) {
+            "autostart" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.autostart = value.toBoolean(); CallService.update(app) }
+            "overlay" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.overlayOn = value.toBoolean(); changed() }
+            "record" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.record = value.toBoolean() }
+            "keep_days" -> { prefs.edit().putInt(name, value.toInt()).apply(); state.keepDays = value.toInt(); thread { expire() } }
+            "show_hebrew" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.showHebrew = value.toBoolean() }
+            "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
+            "final_pass" -> { setKnob("final_pass", value); state.finalPass = LiveSettings.finalPass }
+            "debug_wav" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); engine.keepWav = value.toBoolean() }
+        }
+        state.tick++
+    }
+
+    fun pref(name: String): String = when (name) {
+        "debug_wav" -> prefs.getBoolean(name, true).toString()
+        else -> ""
+    }
+
+    override fun knob(name: String): String = if (name == "debug_wav") pref(name) else LiveSettings.snapshot()[name].toString()
+
+    /** Writes one switch: LiveSettings, the saved value, the journal. False if LiveSettings refused it. */
+    override fun setKnob(name: String, value: String): Boolean {
+        if (name == "debug_wav") { setPref(name, value); return true }
+        val from = LiveSettings.snapshot()[name]
+        if (!LiveSettings.set(name, value)) return false
+        knobs.edit().putString("knob_$name", value).apply()
+        Trace.event("settings", "changed" to name, "from" to from, "to" to value, "settings" to LiveSettings.snapshot())
+        state.finalPass = LiveSettings.finalPass
+        state.tick++
+        return true
+    }
+
+    private fun restoreKnobs() {
+        for (name in LiveSettings.snapshot().keys - FIXED) knobs.getString("knob_$name", null)?.let { LiveSettings.set(name, it) }
+        Trace.event("settings", "changed" to null, "settings" to LiveSettings.snapshot())
+    }
+
+    private fun vocabularyLine(): String {
+        val v = engine.vocabulary.entries
+        if (v.isEmpty()) return "Пусто"
+        val names = v.take(3).joinToString(", ") { it.ru.ifEmpty { it.he } }
+        return if (v.size > 3) "$names и ещё ${v.size - 3}" else names
+    }
+
+    private fun modelsLine(): String {
+        val asr = runCatching { app.assets.list("asr")?.sumOf { name -> app.assets.openFd("asr/$name").use { it.length } } ?: 0L }.getOrDefault(0L)
+        val mt = if (store.file.isFile) store.file.length() else 0L
+        val langs = if (pack.isReady()) ", английский и русский ${mb(SpeechPack.SIZE)}" else ""
+        return "Распознавание ${mb(asr)}, перевод ${if (mt > 0) gb(mt) else "не скачан"}$langs"
+    }
+
+    // ---------- the translation model ----------
+
+    private fun refreshModel() {
+        state.translatorReady = translator != null
+        state.model = when {
+            translator != null -> ModelUi("$MODEL_LABEL загружена", null, null, true)
+            modelBusy -> state.model
+            store.isReady() -> ModelUi("Модель перевода загружается…", null, null, false)
+            store.needsCheck() -> ModelUi("Модель перевода скопирована, нужна проверка", "Проверить", null, false)
+            else -> {
+                val part = store.partialBytes()
+                if (part > 0) ModelUi("Скачано ${gb(part)} из ${gb(ModelSize)}", "Докачать", part.toFloat() / ModelSize, false)
+                else ModelUi("Модели перевода нет (${gb(ModelSize)}). Без неё будет только иврит.", "Скачать", null, false)
+            }
+        }
+    }
+
+    // ---------- the language pack: English and Russian ----------
+
+    private fun refreshPack() {
+        state.speechPack = when {
+            packBusy -> state.speechPack
+            engine.foreignAsr != null -> ModelUi("Загружены (${mb(SpeechPack.SIZE)}): русский показываю как есть, английский перевожу", "Удалить", null, true)
+            pack.isReady() -> ModelUi("Загружаются…", null, null, false)
+            else -> {
+                val part = pack.downloadedBytes()
+                if (part > 0) ModelUi("Скачано ${mb(part)} из ${mb(SpeechPack.SIZE)}", "Докачать", part.toFloat() / SpeechPack.SIZE, false)
+                else ModelUi("Не скачаны. Без них русская и английская речь в трубке переводится как иврит (бессмыслица). Модель ${mb(SpeechPack.SIZE)}.", "Скачать", null, false)
+            }
+        }
+    }
+
+    override fun speechAction(delete: Boolean) {
+        try {
+            packAction(delete)
+        } catch (e: Throwable) {
+            Trace.error("pack_action", e)
+            packBusy = false
+            state.speechPack = state.speechPack.copy(line = "Не получилось: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun packAction(delete: Boolean) {
+        Trace.event("pack_action", "delete" to delete, "busy" to packBusy, "loaded" to (engine.foreignAsr != null),
+            "ready" to pack.isReady(), "have_bytes" to pack.downloadedBytes())
+        if (packBusy) {
+            pack.cancelled = true
+            return
+        }
+        if (delete || engine.foreignAsr != null) {
+            if (engine.isRecording) {
+                state.speechPack = state.speechPack.copy(line = "Удалю, когда закончится перевод")
+                return
+            }
+            val asr = engine.foreignAsr
+            engine.foreignAsr = null
+            thread(name = "pack-delete") {
+                runCatching { asr?.close() }
+                val freed = pack.delete()
+                Trace.event("pack_deleted", "bytes" to freed)
+                main.post { refreshPack(); state.modelsLine = modelsLine() }
+            }
+            return
+        }
+        packBusy = true
+        state.speechPack = ModelUi("Подключаюсь к huggingface.co…", "Стоп", state.speechPack.progress ?: 0f, false)
+        thread(name = "pack") {
+            try {
+                Trace.event("pack_download", "files" to SpeechPack.PARTS.size, "bytes" to SpeechPack.SIZE)
+                pack.download { done, total ->
+                    main.post { state.speechPack = ModelUi("Скачано ${mb(done)} из ${mb(total)} (${percent(done, total)})", "Стоп", done.toFloat() / maxOf(total, 1), false) }
+                }
+                Trace.event("pack_downloaded", "bytes" to SpeechPack.SIZE)
+                main.post {
+                    packBusy = false
+                    refreshPack()
+                    state.modelsLine = modelsLine()
+                    loadPack()
+                }
+            } catch (e: Throwable) {
+                Trace.error("pack_download", e)
+                main.post {
+                    packBusy = false
+                    refreshPack()
+                    state.speechPack = state.speechPack.copy(line = "Не скачалось: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Loads the English/Russian recognizer; a session that starts after this checks the language of its phrases. */
+    private fun loadPack() {
+        refreshPack()
+        thread(name = "pack-load") {
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                val asr = ForeignAsr(pack.folder, threads = 2)
+                val loadMs = SystemClock.elapsedRealtime() - t0
+                // a second of quiet: the first call is the slow one
+                val warm = SystemClock.elapsedRealtime()
+                asr.recognize(FloatArray(16000))
+                Trace.event("pack_loaded", "load_ms" to loadMs, "warmup_ms" to SystemClock.elapsedRealtime() - warm)
+                engine.foreignAsr = asr
+                main.post { refreshPack() }
+            } catch (e: Throwable) {
+                Trace.error("pack_load", e)
+                main.post { state.speechPack = ModelUi("Не загрузились: ${e.message}", "Удалить", null, false) }
+            }
+        }
+    }
+
+    override fun setLanguage(id: Int, lang: String) {
+        Trace.event("language_chosen", "card" to id, "lang" to lang)
+        engine.setLanguage(id, lang)
+    }
+
+    override fun modelAction() {
+        if (modelBusy) {
+            store.cancelled = true
+            return
+        }
+        modelBusy = true
+        val checking = store.needsCheck()
+        state.model = state.model.copy(action = "Стоп")
+        thread(name = "model") {
+            try {
+                if (checking) {
+                    val ok = store.verify { done, total ->
+                        main.post { state.model = ModelUi("Проверяю ${percent(done, total)}", "Стоп", done.toFloat() / maxOf(total, 1), false) }
+                    }
+                    if (!ok) throw IllegalStateException("Файл модели не совпал с контрольной суммой")
+                } else {
+                    store.download { done, total ->
+                        main.post { state.model = ModelUi("Скачано ${gb(done)} из ${gb(total)} (${percent(done, total)})", "Стоп", done.toFloat() / maxOf(total, 1), false) }
+                    }
+                }
+                main.post {
+                    modelBusy = false
+                    refreshModel()
+                    state.modelsLine = modelsLine()
+                    loadTranslator()
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    modelBusy = false
+                    refreshModel()
+                    state.status = "Модель: ${e.message}"
+                    state.model = state.model.copy(line = "Модель: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Loads the translator and puts it in place of the one in use between two calls; on failure the old one stays. */
+    private fun loadTranslator() {
+        val gen = ++loadGen
+        if (!store.isReady()) return
+        state.status = "Загружаю $MODEL_LABEL…"
+        refreshModel()
+        thread(name = "mt-load") {
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                val f = store.file
+                val t = Translator(f, THREADS)
+                if (gen != loadGen) { t.close(); return@thread }
+                val loadMs = SystemClock.elapsedRealtime() - t0
+                val check = t.translate(CHECK_PHRASE)
+                val ms = SystemClock.elapsedRealtime() - t0
+                val sane = Translator.looksRussian(check)
+                Trace.event("mt_loaded", "model" to f.name, "bytes" to f.length(), "threads" to THREADS,
+                    "n_ctx" to 2048, "load_ms" to loadMs, "warmup_ms" to ms - loadMs,
+                    "check_he" to CHECK_PHRASE, "check_ru" to check, "check_ok" to sane, "warmup_stats" to t.lastStats.toString())
+                Trace.system("mt_loaded")
+                if (!sane) {
+                    runCatching { t.close() }
+                    main.post {
+                        state.status = "$MODEL_LABEL выдаёт не перевод: «${check.take(80)}». Перевод выключен, пришли журнал"
+                        state.model = ModelUi("Модель выдаёт не перевод", null, null, false)
+                    }
+                    return@thread
+                }
+                val old = engine.attachTranslator(t)
+                if (old !== t) old?.close()
+                main.post {
+                    translator = t
+                    val speed = String.format(Locale.US, "%.0f ток/с", t.lastStats.tokensPerSecond)
+                    state.status = "$MODEL_LABEL загружена за ${"%.1f".format(Locale.US, ms / 1000.0)} с, $speed: «$check»"
+                    refreshModel()
+                    pendingPasses()
+                }
+            } catch (e: Throwable) {
+                Trace.error("mt_load_error", e, "model" to ModelStore.FILE_NAME)
+                main.post {
+                    state.status = "$MODEL_LABEL не загрузилась: ${e.message}"
+                    state.model = ModelUi("Модель не загрузилась: ${e.message}", null, null, false)
+                }
+            }
+        }
+    }
+
+    private fun refreshOld() {
+        val old = store.oldFiles()
+        state.oldBytes = old.sumOf { it.length() }
+        state.oldLine = if (old.isEmpty()) "Других файлов моделей нет" else "Файлы прошлых моделей: ${old.size}, ${gb(state.oldBytes)}"
+    }
+
+    override fun cleanup() {
+        if (modelBusy) {
+            state.status = "Подожди: файл модели ещё готовится"
+            return
+        }
+        val names = store.oldFiles().map { it.name }
+        thread(name = "cleanup") {
+            val freed = runCatching { store.deleteOld() }
+            Trace.event("models_cleanup", "files" to names, "freed" to freed.getOrNull(), "error" to freed.exceptionOrNull()?.message)
+            main.post {
+                state.status = freed.fold({ "Удалил старые модели: освободилось ${gb(it)}" }, { "Не удалось удалить: ${it.message}" })
+                refreshOld()
+            }
+        }
+    }
+
+    // ---------- sessions ----------
+
+    val sessionKind: String? get() = session?.kind
+
+    /** A phone call started (the call service saw the audio mode change). */
+    fun callStarted() {
+        if (session?.kind == "call") return
+        if (session != null) stopSession()
+        begin("call")
+    }
+
+    /** The phone call ended. */
+    fun callEnded() {
+        if (session?.kind == "call") stopSession()
+    }
+
+    override fun startMic() {
+        if (!state.micAllowed) {
+            state.note = "Нужен доступ к микрофону"
+            return
+        }
+        if (audio.mode == AudioManager.MODE_IN_CALL) {
+            callStarted()
+            return
+        }
+        if (session != null) return
+        begin("mic")
+    }
+
+    private fun begin(kind: String) {
+        val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val s = History.Session(id, kind, System.currentTimeMillis())
+        session = s
+        cardsOwner = s
+        startedAt = SystemClock.elapsedRealtime()
+        menu.reset()
+        state.cards.clear()
+        state.menu.clear()
+        state.partial = null
+        state.elapsed = 0
+        val record = kind == "call" && state.record
+        state.session = SessionUi(kind, if (kind == "call") "Звонок" else "Микрофон", s.startMs, recording = record)
+        if (state.testArmed && kind == "call") Trace.event("test_call", "armed" to true)
+        CallService.update(app, mic = kind == "mic")
+        engine.tap = null
+        if (record) {
+            val r = Recorder(app, "HebrewLive-$id")
+            if (r.start()) {
+                recorder = r
+                engine.tap = { block, n -> r.left(block, n) }
+                secondThread = thread(name = "uplink") {
+                    try { uplinkLoop(r) } catch (e: Throwable) { Trace.error("uplink", e) }
+                }
+            } else {
+                state.session = state.session?.copy(recording = false)
+                state.note = "Запись не началась: ${r.error}"
+            }
+        }
+        engine.start(if (kind == "call") LiveEngine.Mode.CALL else LiveEngine.Mode.MIC, id)
+        Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record)
+        changed()
+    }
+
+    /** My own voice for the recording, while the call session runs; tries again if it was not given at once. */
+    private fun uplinkLoop(r: Recorder) {
+        var tries = 0
+        while (recorder === r && tries < 10) {
+            if (calls.state() == CallAudio.State.READY && calls.isConnected) {
+                val s = calls.openSecond()
+                if (s != null) {
+                    second = s
+                    Trace.event("uplink", "opened" to true)
+                    main.post { state.session = state.session?.copy(bothSides = true) }
+                    val block = ShortArray(LiveEngine.RATE / 10)
+                    // stopSession() closes the stream under a blocking read: that ends the loop, it is not an error.
+                    while (recorder === r) {
+                        val n = try { s.read(block) } catch (e: java.io.IOException) { if (recorder === r) Trace.event("uplink", "error" to e.toString()); -1 }
+                        if (n < 0) break
+                        r.right(block, n)
+                    }
+                    runCatching { s.close() }
+                    second = null
+                    if (recorder !== r) return
+                    main.post { state.session = state.session?.copy(bothSides = false) }
+                } else {
+                    Trace.event("uplink", "opened" to false, "error" to calls.lastError)
+                }
+            }
+            tries++
+            Thread.sleep(2000)
+        }
+    }
+
+    override fun stopSession() {
+        val s = session ?: return
+        session = null
+        val r = recorder
+        recorder = null
+        val sec = second
+        state.session = null
+        state.partial = null
+        changed()
+        thread(name = "session-stop") {
+            runCatching { engine.stop() }.onFailure { Trace.error("engine_stop", it) }
+            engine.tap = null
+            runCatching { sec?.close() }
+            secondThread?.join(2000)
+            if (r != null) {
+                // A failure here must not cost the call's history: the texts are kept whatever the recording does.
+                runCatching {
+                    val uri = r.finish()
+                    s.recording = uri?.toString()
+                    s.sides = if (r.hasRight) "both" else "other"
+                    s.peaksOther = r.peaksLeft()
+                    s.peaksMe = if (r.hasRight) r.peaksRight() else ByteArray(0)
+                    s.loudestDb = r.loudestDb
+                }.onFailure { Trace.error("recorder_finish", it) }
+            } else {
+                s.loudestDb = maxOf(s.loudestDb, engine.levelDb)
+            }
+            s.endMs = System.currentTimeMillis()
+            Trace.event("session_end", "id" to s.id, "kind" to s.kind, "seconds" to s.seconds, "recording" to (s.recording != null),
+                "sides" to s.sides, "lines" to s.lines.size)
+            main.post {
+                if (state.testArmed && s.kind == "call") {
+                    state.testArmed = false
+                    state.testHeard = s.lines.isNotEmpty() || s.loudestDb > -45
+                    Trace.event("test_call", "heard" to state.testHeard, "loudest_db" to s.loudestDb, "lines" to s.lines.size)
+                }
+                keep(s)
+                CallService.update(app)
+            }
+        }
+    }
+
+    /** The engine closed every card of `name`: the history gets the final texts; my side is translated next. */
+    override fun onSessionDone(name: String) {
+        main.post {
+            val s = history.get(name) ?: cardsOwner?.takeIf { it.id == name } ?: return@post
+            keep(s)
+            pendingPasses()
+        }
+    }
+
+    private fun keep(s: History.Session) {
+        if (s.lines.isEmpty() && s.recording == null && s.seconds < 3) return   // nothing was heard: no history line
+        thread(name = "history-save") { runCatching { history.save(s) }.onFailure { Trace.error("history_save", it) } }
+        val at = state.history.indexOfFirst { it.id == s.id }
+        if (at >= 0) state.history[at] = s else state.history.add(0, s)
+        // the same object set again is no change to the list: the call's screen would keep the old lines
+        state.historyVersion++
+    }
+
+    override fun togglePause() {
+        engine.translating = !engine.translating
+        state.session = state.session?.copy(paused = !engine.translating)
+    }
+
+    override fun toDialer() {
+        sendToBack?.invoke()
+    }
+
+    override fun press(digit: Char, fromApp: Boolean) {
+        val s = session ?: return
+        val item = state.menu.firstOrNull { it.digit == digit }
+        // A tone straight into the call when Telecom gave us the call (CallWatch); otherwise a key to the dialer in
+        // front, which the dialer may ignore (Pixel 28.11: «ok», but the answering machine said «לא הוקש מספר»).
+        val direct = CallWatch.active != null
+        if (fromApp && !direct) sendToBack?.invoke()
+        thread(name = "dtmf") {
+            val tone = direct && runCatching { CallWatch.dtmf(digit) }.onFailure { Trace.error("dtmf_tone", it) }.getOrDefault(false)
+            if (!tone && fromApp && !direct) Thread.sleep(700)   // the dialer comes to the front first: the key goes to the window in front
+            val ok = tone || (calls.isConnected && calls.key(digit))
+            Trace.event("dtmf", "digit" to digit.toString(), "ok" to ok, "how" to (if (tone) "tone" else "key"),
+                "watch_bound" to CallWatch.bound, "error" to calls.lastError.ifEmpty { null })
+            main.post {
+                val at = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
+                s.presses += History.Press(digit, item?.label ?: "", at)
+                state.note = if (ok) "Нажал $digit. Если меню не ответило, нажми $digit на звонилке"
+                else "Не получилось нажать $digit. Нажми $digit на звонилке"
+                menu.reset()
+                state.menu.clear()
+                main.postDelayed({ if (state.note?.contains(digit) == true) state.note = null }, 6000)
+            }
+        }
+    }
+
+    // ---------- engine callbacks (any thread) ----------
+
+    override fun onCard(card: Card) {
+        // A snapshot on the engine's thread: the card keeps changing there.
+        val side = if (card.source.startsWith("звонок")) "other" else "mic"
+        val snap = CardUi(card.id, card.words.map { it.text }, card.covered, card.russianText(), !card.closing && !card.closed,
+            card.start, side, card.settled, card.lang,
+            card.speech.map { SpeechUi(it.speech.lang, it.speech.text, it.ru ?: if (it.speech.lang == "ru") it.speech.text else null) }, card.langSet)
+        val owner = cardsOwner
+        main.post {
+            if (owner === session || owner === cardsOwner) {
+                if (owner === session) {
+                    val at = state.cards.indexOfFirst { it.id == snap.id }
+                    if (at >= 0) state.cards[at] = snap else state.cards.add(snap)
+                    while (state.cards.size > 200) state.cards.removeAt(0)
+                    if (menu.update(snap.id, snap.hebrew, snap.russian, snap.at)) {
+                        state.menu.clear()
+                        state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
+                    }
+                }
+                val heard = snap.speech.joinToString(" ") { it.text }
+                if (owner != null && !snap.open && (LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) {
+                    // a Hebrew card with Russian or English in it: those phrases after its translation
+                    val ru = if (snap.lang == "he" && snap.speech.isNotEmpty())
+                        (listOf(snap.russian) + snap.speech.map { "(${langLabel(it.lang)}) ${it.ru ?: it.text}" }).filter { it.isNotBlank() }.joinToString("\n")
+                    else snap.russian
+                    val line = History.Line(snap.id, snap.side, snap.at, snap.hebrew.joinToString(" "), ru, snap.final, snap.lang, heard)
+                    val i = owner.lines.indexOfFirst { it.id == snap.id && it.side == snap.side }
+                    if (i >= 0) owner.lines[i] = line else owner.lines += line
+                }
+            }
+        }
+    }
+
+    override fun onPartial(text: String?) {
+        main.post { state.partial = text }
+    }
+
+    override fun onStatus(text: String) {
+        main.post { state.status = text }
+    }
+
+    override fun onInput(label: String?) {
+        main.post {
+            state.session = state.session?.copy(input = label)
+            changed()
+        }
+    }
+
+    // ---------- after the call: my side, and «Перевести заново» ----------
+
+    @Volatile private var passRunning = false
+
+    /** Calls with my side recorded but not yet translated, when nothing else runs. */
+    private fun pendingPasses() {
+        if (passRunning || session != null || translator == null || !state.asrReady) return
+        val next = state.history.firstOrNull { it.kind == "call" && it.sides == "both" && !it.meDone && it.recording != null } ?: return
+        runPass(next, mine = true)
+    }
+
+    override fun redo(id: String) {
+        val s = history.get(id) ?: return
+        if (s.recording == null) { state.note = "Записи нет: переводить нечего"; return }
+        if (passRunning || session != null) { state.note = "Сейчас занято, попробуй после звонка"; return }
+        if (translator == null) { state.note = "Модель перевода ещё не загружена"; return }
+        runPass(s, mine = false)
+    }
+
+    // ---------- a recorded call: its language, transcript and translation, each on the owner's press ----------
+
+    private fun busyWith(id: String, what: String): Boolean {
+        if (passRunning || session != null || engine.isRecording) { state.note = "Сейчас занято, попробуй после звонка"; return true }
+        passRunning = true
+        state.redoing = id
+        state.redoWhat = what
+        return false
+    }
+
+    private fun doneWith(ok: Boolean, failed: String, stop: () -> Boolean) {
+        main.post {
+            passRunning = false
+            state.redoing = null
+            state.redoWhat = ""
+            if (!ok) state.note = if (stop()) "Остановил: начался звонок" else failed
+            if (ok || !stop()) pendingPasses()
+        }
+    }
+
+    override fun transcribeCall(id: String, lang: String) {
+        val s = history.get(id) ?: return
+        Trace.event("call_transcribe", "id" to id, "lang" to lang, "was" to s.lang)
+        if (s.recording == null) { state.note = "Записи нет: расшифровывать нечего"; return }
+        if (!state.asrReady && lang in listOf("he", "auto")) { state.note = "Распознавание иврита ещё загружается"; return }
+        if (lang in listOf("ru", "en") && engine.foreignAsr == null) {
+            state.note = "Сначала скачай модель английского и русского: Настройки → «Языки в трубке»"
+            return
+        }
+        if (busyWith(id, "Расшифровываю${if (lang == "auto") "" else " (" + CallText.langName(lang) + ")"}…")) return
+        val stop = { session != null || engine.isRecording }
+        thread(name = "transcribe") {
+            val t0 = SystemClock.elapsedRealtime()
+            var ok = false
+            try {
+                val pcm = Recorder.decode(app, s.recording!!, stop) ?: return@thread
+                val other = transcribeSide(pcm.first, "other", 1, lang, stop) ?: return@thread
+                // my channel also catches the other side from the loudspeaker: a line that repeats it is not mine
+                val me = if (s.sides == "both") (transcribeSide(pcm.second, "me", 100_000, lang, stop) ?: return@thread)
+                    .filter { line -> other.none { sameWords(line.original, it.original) } && !CallText.echo(line, other) } else emptyList()
+                main.post {
+                    s.lines.clear()
+                    s.lines += other
+                    s.lines += me
+                    s.lines.sortBy { it.at }
+                    s.lang = lang
+                    s.transcript = "recording"
+                    s.target = ""
+                    s.meDone = true
+                    keep(s)
+                    val n = s.lines.count { it.original.isNotBlank() }
+                    state.note = if (n == 0) "Речи в записи не нашёл" else "Расшифровал: $n ${phrases(n)}" +
+                        if (lang == "auto") "" else " (${langLabel(lang)})"
+                }
+                ok = true
+            } catch (e: Throwable) {
+                Trace.error("call_transcribe", e, "id" to id)
+            } finally {
+                Trace.event("call_transcribed", "id" to id, "lang" to lang, "ok" to ok, "seconds" to (SystemClock.elapsedRealtime() - t0) / 1000.0)
+                doneWith(ok, "Расшифровать не получилось", stop)
+            }
+        }
+    }
+
+    /** One side of a recording as lines of its own language, not translated. null: stopped. */
+    private val RATE = LiveEngine.RATE
+    private val HEBREW_LETTER = Regex("[\\u0590-\\u05FF]")
+
+    private fun transcribeSide(samples: ShortArray, side: String, idBase: Int, lang: String, stop: () -> Boolean): List<History.Line>? {
+        if (samples.isEmpty()) return emptyList()
+        val out = mutableListOf<History.Line>()
+        fun line(at: Double, t: String, l: String) {
+            if (LiveText.hasWords(t)) out += History.Line(idBase + out.size, side, at, if (l == "he") t else "", "", true, l, if (l == "he") "" else t)
+        }
+        fun add(at: Double, text: String, l: String) {
+            for (t in sentencesOf(text)) line(at, t, l)
+        }
+        if (lang == "ru" || lang == "en") {
+            val asr = engine.foreignAsr ?: return null
+            val seg = com.markin.hebrewlive.live.Segmenter(RATE)
+            val floats = FloatArray(samples.size) { samples[it] / 32768f }
+            var at = 0
+            val pieces = mutableListOf<com.markin.hebrewlive.live.Segmenter.Piece>()
+            while (at < floats.size) {
+                val n = minOf(RATE / 10, floats.size - at)
+                pieces += seg.feed(floats.copyOfRange(at, at + n))
+                at += n
+            }
+            pieces += seg.feed(FloatArray(RATE))   // a second of quiet closes the last phrase
+            for (p in pieces) {
+                if (stop()) return null
+                for ((at, t) in CallText.sentences(asr.recognize(p.samples), p.start, lang)) line(at, t, lang)
+            }
+            return out
+        }
+        val phrases = engine.transcribe(samples, stop)
+        if (stop()) return null
+        val asr = if (lang == "auto") engine.foreignAsr else null
+        val lexicon = engine.lexicon
+        for (p in phrases) {
+            if (stop()) return null
+            val words = p.text.split(Regex("\\s+")).count { w -> w.any { it.isLetter() } }
+            val suspect = asr != null && (lexicon.hebrew(p.text) < com.markin.hebrewlive.live.Foreign.HEBREW_BELOW || words < 2)
+            val found = if (suspect) {
+                val from = maxOf(0, ((p.start - .3) * RATE).toInt())
+                val to = minOf(samples.size, ((p.end + .3) * RATE).toInt())
+                if (to - from < RATE / 4) null else {
+                    val heard = asr!!.recognize(FloatArray(to - from) { samples[from + it] / 32768f })
+                    CallText.foreign(p.text, p.start, p.end, com.markin.hebrewlive.live.Foreign.speech(heard, from.toDouble() / RATE, lexicon), lexicon)
+                }
+            } else null
+            if (found != null) {
+                Trace.event("call_foreign", "lang" to found.lang, "at" to p.start)
+                add(p.start, found.text, found.lang)
+            } else add(p.start, p.text, "he")
+        }
+        return out
+    }
+
+    override fun translateCall(id: String, to: String) {
+        val s = history.get(id) ?: return
+        Trace.event("call_translate", "id" to id, "to" to to, "was" to s.target)
+        if (translator == null) { state.note = "Модель перевода ещё не загружена"; return }
+        if (s.lines.none { it.original.isNotBlank() }) { state.note = "Сначала расшифруй запись"; return }
+        if (s.lines.filter { it.original.isNotBlank() }.all { it.lang == to }) {
+            state.note = "Разговор и так ${langLabel(to)}: переводить нечего"
+            Trace.event("call_translated", "id" to id, "to" to to, "ok" to false, "why" to "same_language")
+            return
+        }
+        if (busyWith(id, "Перевожу ${CallText.intoName(to)}…")) return
+        val stop = { session != null || engine.isRecording }
+        thread(name = "translate") {
+            val t0 = SystemClock.elapsedRealtime()
+            var ok = false
+            try {
+                val mt = engine.sentenceMt()
+                val lines = s.lines.toList()
+                val done = mutableMapOf<Pair<String, Int>, String>()
+                var n = 0
+                for (side in lines.map { it.side }.distinct()) {
+                    val context = ArrayDeque<Pair<String, String>>()
+                    for (l in lines.filter { it.side == side }.sortedBy { it.at }) {
+                        if (stop()) return@thread
+                        n++
+                        val count = n
+                        main.post { state.redoWhat = "Перевожу ${CallText.intoName(to)}: $count из ${lines.size}" }
+                        val src = l.original.trim()
+                        val tr = when {
+                            src.isEmpty() -> ""
+                            l.lang == to -> src
+                            else -> {
+                                val text = if (l.lang == "he") LiveText.heardFix(src).let { if (MenuWords.enabled) MenuWords.fix(it) else it } else src
+                                // the context only in the same language: a Russian sentence before a Hebrew one confuses the model
+                                val pairs = context.filter { HEBREW_LETTER.containsMatchIn(it.first) == (l.lang == "he") }
+                                LiveText.balanceQuotes(mt.translateSentence(text, l.lang, to, pairs, why = "call_translate").words).joinToString(" ")
+                            }
+                        }
+                        done[l.side to l.id] = tr
+                        if (l.lang != to && LiveText.saysSomething(tr)) {
+                            context.addLast(LiveText.asEnded(src) to LiveText.asEnded(tr))
+                            while (context.size > LiveSettings.context) context.removeFirst()
+                        }
+                    }
+                }
+                main.post {
+                    for (i in s.lines.indices) done[s.lines[i].side to s.lines[i].id]?.let { s.lines[i] = s.lines[i].copy(ru = it) }
+                    s.target = to
+                    keep(s)
+                    state.note = "Перевёл ${CallText.intoName(to)}"
+                }
+                ok = true
+            } catch (e: Throwable) {
+                Trace.error("call_translate", e, "id" to id)
+            } finally {
+                Trace.event("call_translated", "id" to id, "to" to to, "ok" to ok, "seconds" to (SystemClock.elapsedRealtime() - t0) / 1000.0)
+                doneWith(ok, "Перевести не получилось", stop)
+            }
+        }
+    }
+
+    /**
+     * Recognizes and translates a recorded call whole-sentence: only my side (`mine`), or both sides again. Stops as
+     * soon as a session starts; the history keeps what it had then.
+     */
+    private fun runPass(s: History.Session, mine: Boolean) {
+        passRunning = true
+        state.redoing = if (mine) null else s.id
+        val stop = { session != null || engine.isRecording }
+        thread(name = "second-pass") {
+            val t0 = SystemClock.elapsedRealtime()
+            var ok = false
+            try {
+                val pcm = Recorder.decode(app, s.recording!!, stop) ?: return@thread
+                val mt = engine.sentenceMt()
+                fun lines(samples: ShortArray, side: String, idBase: Int): List<History.Line>? {
+                    val phrases = engine.transcribe(samples, stop)
+                    if (stop()) return null
+                    val out = mutableListOf<History.Line>()
+                    val context = ArrayDeque<Pair<String, String>>()
+                    // A pause may hold several sentences (an answering machine reads on): one line each, as live.
+                    val sentences = phrases.flatMap { p -> sentencesOf(p.text).map { LiveEngine.Phrase(p.start, p.end, it) } }
+                    for ((i, p) in sentences.withIndex()) {
+                        if (stop()) return null
+                        if (!LiveText.hasWords(p.text)) continue
+                        val he = LiveText.heardFix(p.text).let { if (MenuWords.enabled) MenuWords.fix(it) else it }
+                        val r = mt.generate(he, "", context.toList(), close = true, why = "second_pass")
+                        val ru = LiveText.balanceQuotes(r.words).joinToString(" ")
+                        out += History.Line(idBase + i, side, p.start, p.text, ru, true)
+                        if (LiveText.saysSomething(ru)) {
+                            context.addLast(LiveText.asEnded(p.text) to LiveText.asEnded(ru))
+                            while (context.size > LiveSettings.context) context.removeFirst()
+                        }
+                    }
+                    return out
+                }
+                val other = if (mine) null else lines(pcm.first, "other", 1) ?: return@thread
+                val heard = other ?: s.lines.filter { it.side != "me" }
+                // My channel also catches the other side from the loudspeaker (Pixel 28.11: my side «said» the
+                // answering machine's words): a line that repeats the other side is not mine.
+                val me = if (s.sides == "both") (lines(pcm.second, "me", 100_000) ?: return@thread).filter { line ->
+                    val echo = heard.any { sameWords(line.he, it.he) }
+                    if (echo) Trace.event("me_echo", "id" to s.id, "at" to line.at)
+                    !echo
+                } else emptyList()
+                main.post {
+                    if (other != null) s.lines.removeAll { it.side == "other" }
+                    s.lines.removeAll { it.side == "me" }
+                    other?.let { s.lines += it }
+                    s.lines += me
+                    s.lines.sortBy { it.at }
+                    s.meDone = true
+                    keep(s)
+                }
+                ok = true
+            } catch (e: Throwable) {
+                Trace.error("second_pass", e, "id" to s.id)
+            } finally {
+                Trace.event("second_pass", "id" to s.id, "mine" to mine, "ok" to ok, "seconds" to (SystemClock.elapsedRealtime() - t0) / 1000.0)
+                main.post {
+                    passRunning = false
+                    state.redoing = null
+                    if (!ok && !mine) state.note = "Перевести заново не получилось"
+                    if (!ok && mine) s.meDone = !stop()   // a session interrupted it: try again later
+                    if (ok || !stop()) pendingPasses()
+                }
+            }
+        }
+    }
+
+    private fun phrases(n: Int) = when {
+        n % 10 == 1 && n % 100 != 11 -> "фраза"
+        n % 10 in 2..4 && n % 100 !in 12..14 -> "фразы"
+        else -> "фраз"
+    }
+
+    private fun sentencesOf(text: String): List<String> =
+        text.split(Regex("(?<=[.?!…])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun wordSet(text: String) = text.split(Regex("\\s+")).map { w -> w.trim { !it.isLetterOrDigit() } }.filter { it.length > 1 }.toSet()
+
+    /** Half or more of the words shared, three words or more: the same sentence heard twice. */
+    private fun sameWords(a: String, b: String): Boolean {
+        val x = wordSet(a)
+        val y = wordSet(b)
+        if (x.size < 3 || y.isEmpty()) return false
+        return x.count { it in y } >= .5 * x.size
+    }
+
+    // ---------- the history screen ----------
+
+    private val names = mutableMapOf<String, String>()
+
+    /** The other side's name from the phone's call log, looked up for the screen only (no number is stored). */
+    override fun nameOf(s: History.Session): String? {
+        if (s.kind == "mic") return "Микрофон"
+        names[s.id]?.let { return it }
+        if (!state.callLogAllowed) return null
+        val name = runCatching {
+            app.contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER),
+                "${CallLog.Calls.DATE} BETWEEN ? AND ?", arrayOf((s.startMs - 120_000).toString(), (s.startMs + 30_000).toString()),
+                "${CallLog.Calls.DATE} DESC")?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } ?: c.getString(1)?.takeIf { it.isNotBlank() } else null
+            }
+        }.getOrNull() ?: return null
+        names[s.id] = name
+        return name
+    }
+
+    private var player: MediaPlayer? = null
+    private var playerId: String? = null
+
+    override fun play(id: String, at: Double?) {
+        val s = history.get(id) ?: return
+        val address = s.recording ?: return
+        if (playerId == id && at == null) {
+            val p = player ?: return
+            if (p.isPlaying) { p.pause(); state.playing = null } else { p.start(); state.playing = id; tickPlayer() }
+            return
+        }
+        try {
+            if (playerId != id) {
+                player?.release()
+                player = MediaPlayer().apply {
+                    setDataSource(app, Uri.parse(address))
+                    prepare()
+                    setOnCompletionListener { state.playing = null }
+                }
+                playerId = id
+            }
+            val p = player!!
+            if (at != null) p.seekTo((at * 1000).toInt().coerceAtLeast(0))
+            p.start()
+            state.playing = id
+            tickPlayer()
+        } catch (e: Throwable) {
+            Trace.error("play", e)
+            state.note = "Запись не открылась"
+        }
+    }
+
+    override fun seek(id: String, delta: Double) {
+        val p = player ?: return
+        if (playerId != id) return
+        p.seekTo((p.currentPosition + (delta * 1000).toInt()).coerceIn(0, p.duration))
+        state.playPosition = p.currentPosition / 1000.0
+    }
+
+    private fun tickPlayer() {
+        main.postDelayed({
+            val p = player ?: return@postDelayed
+            state.playPosition = runCatching { p.currentPosition / 1000.0 }.getOrDefault(0.0)
+            if (state.playing != null) tickPlayer()
+        }, 250)
+    }
+
+    override fun leaveCall() = stopPlayer()
+
+    /** Stops playing when the call's screen closes. */
+    fun stopPlayer() {
+        player?.release()
+        player = null
+        playerId = null
+        state.playing = null
+        state.playPosition = 0.0
+    }
+
+    /** The call's text, for Android's share sheet: the activity starts it. */
+    fun transcript(id: String): String {
+        val s = history.get(id) ?: return ""
+        val title = nameOf(s) ?: if (s.kind == "call") "Звонок" else "Микрофон"
+        val date = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru")).format(Date(s.startMs))
+        return CallText.txt(title, date, s)
+    }
+
+    var shareText: ((String) -> Unit)? = null
+    /** A file in «Загрузки» to share: its address, type and the chooser's title. */
+    var shareFile: ((Uri, String, String) -> Unit)? = null
+
+    override fun shareCall(id: String) {
+        shareText?.invoke(transcript(id))
+    }
+
+    override fun exportCall(id: String, format: String) {
+        val s = history.get(id) ?: return
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(s.startMs))
+        val (text, mime) = if (format == "srt") CallText.srt(s) to "application/x-subrip" else transcript(id) to "text/plain"
+        try {
+            val uri = Trace.download("hebrew-live-$stamp.$format", mime, text.toByteArray(Charsets.UTF_8))
+            Trace.event("call_export", "id" to id, "format" to format, "bytes" to text.length)
+            state.note = "Файл hebrew-live-$stamp.$format в «Загрузках»"
+            shareFile?.invoke(uri, mime, if (format == "srt") "Субтитры звонка" else "Текст звонка")
+        } catch (e: Throwable) {
+            Trace.error("call_export", e, "id" to id)
+            state.note = "Файл не сохранился: ${e.message}"
+        }
+    }
+
+    override fun deleteCall(id: String) {
+        val s = history.get(id) ?: return
+        if (playerId == id) stopPlayer()
+        s.recording?.let { Recorder.delete(app, it) }
+        history.delete(id)
+        state.history.removeAll { it.id == id }
+        Trace.event("history_delete", "id" to id)
+    }
+
+    /** Recordings older than the kept days go; their text stays. */
+    private fun expire() {
+        for (s in history.expired(state.keepDays)) {
+            s.recording?.let { Recorder.delete(app, it) }
+            s.recording = null
+            history.save(s)
+            Trace.event("recording_expired", "id" to s.id)
+        }
+        // the journal's WAVs of the debug: a week
+        sessionsDir.listFiles { f -> f.name.endsWith(".wav") && System.currentTimeMillis() - f.lastModified() > 7 * 86_400_000L }?.forEach { it.delete() }
+    }
+
+    override fun armTest() {
+        state.testArmed = true
+        state.testHeard = null
+        Trace.event("test_call", "armed" to true)
+    }
+
+    override fun share() {
+        if (engine.isRecording) {
+            state.status = "Сначала останови перевод, чтобы запись сессии закрылась"
+            return
+        }
+        state.sharing = true
+        state.status = "Собираю журнал…"
+        thread(name = "share") {
+            try {
+                val (uri, bytes) = Trace.pack(sessionsDir)
+                main.post {
+                    state.sharing = false
+                    state.status = "Журнал в «Загрузках», ${"%.1f".format(Locale.US, bytes / 1e6)} МБ до сжатия"
+                    shareFile?.invoke(uri, "application/zip", "Журнал Hebrew Live")
+                }
+            } catch (e: Throwable) {
+                Trace.error("share_error", e)
+                main.post {
+                    state.sharing = false
+                    state.status = "Журнал не собрался: ${e.message}"
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val MODEL_LABEL = "MiLMMT-1B 8 бит"
+        private const val THREADS = 4
+        private val FIXED = setOf("translator", "threads", "alignatt", "recheck", "recheck_split")
+        private const val CHECK_PHRASE = "שלום, אני רוצה לקבוע תור לרופא שיניים ביום שלישי בשעה עשר בבוקר"
+        private const val ModelSize = ModelStore.SIZE
+
+        fun gb(bytes: Long) = String.format(Locale("ru"), "%.1f ГБ", bytes / 1e9)
+        fun mb(bytes: Long) = String.format(Locale("ru"), "%.0f МБ", bytes / 1e6)
+        private fun percent(done: Long, total: Long) = "${done * 100 / maxOf(total, 1)} %"
+        fun clock(seconds: Double): String {
+            val s = seconds.toLong().coerceAtLeast(0)
+            return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+        }
+    }
+}

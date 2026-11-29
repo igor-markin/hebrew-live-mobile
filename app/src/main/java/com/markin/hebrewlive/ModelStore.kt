@@ -30,81 +30,50 @@ class ModelStore(context: Context) {
 
     /** Checks the SHA-256 of a present file. `progress(done, total)`. */
     fun verify(progress: (Long, Long) -> Unit): Boolean {
-        val ok = sha256(file, progress) == SHA256
+        val ok = Downloads.sha256(file, progress) == SHA256
         if (ok) verified.writeText(SHA256) else verified.delete()
         return ok
     }
 
-    /** Downloads Q4_K_M with resume, then checks SHA-256. Throws on failure. */
+    /** Downloads Q8_0 with resume, then checks SHA-256. Throws on failure. */
     fun download(progress: (Long, Long) -> Unit) {
-        fetch(URL_STRING, SIZE, SHA256, file, progress)
+        cancelled = false
+        Downloads.fetch(URL_STRING, SIZE, SHA256, file, { cancelled }, progress)
         verified.writeText(SHA256)
     }
 
-    // ---- Fast variant: every tensor Q4_0, made on the phone from the Q8_0 file ----
+    // ---- Files of earlier versions (MiLMMT-4B, Gemma, the NPU build, MiLMMT-1B Q4_0) ----
 
-    val fastFile = File(folder, FAST_FILE_NAME)
-    private val fastMarker = File(folder, "$FAST_FILE_NAME.done")
-    private val q8File = File(folder, Q8_FILE_NAME)
+    private val kept get() = setOf(file, part, verified).map { it.name }.toSet()
 
-    fun fastReady(): Boolean = fastFile.isFile && fastMarker.isFile
+    /** Files in the models folder that this version does not use. */
+    fun oldFiles(): List<File> = folder.listFiles()?.filter { it.isFile && it.name !in kept }.orEmpty()
 
-    /**
-     * Downloads Q8_0 (4.13 GB, SHA-256 checked), requantizes it to Q4_0 for all tensors on the
-     * phone, then deletes the Q8_0 file. `stage` gets a line for the screen.
-     */
-    fun prepareFast(stage: (String) -> Unit) {
-        if (!(q8File.isFile && q8File.length() == Q8_SIZE)) {
-            fetch(Q8_URL, Q8_SIZE, Q8_SHA256, q8File) { done, total ->
-                stage(String.format(java.util.Locale.US, "Скачиваю Q8_0: %.2f из %.2f ГБ (%d %%)", done / 1e9, total / 1e9, done * 100 / total))
-            }
+    /** Deletes [oldFiles]; returns the bytes freed. Only on the owner's press of the button. */
+    fun deleteOld(): Long {
+        var freed = 0L
+        for (f in oldFiles()) {
+            val bytes = f.length()
+            if (f.delete()) freed += bytes
         }
-        stage("Делаю Q4_0 на телефоне…")
-        val tmp = File(folder, "$FAST_FILE_NAME.tmp")
-        tmp.delete()
-        val t0 = System.currentTimeMillis()
-        val rc = NativeTranslator.quantizeQ4_0(q8File.absolutePath, tmp.absolutePath, 6)
-        if (rc != 0 || !tmp.isFile) throw IllegalStateException("Не удалось сделать Q4_0 (код $rc)")
-        fastFile.delete()
-        if (!tmp.renameTo(fastFile)) throw IllegalStateException("Не удалось переименовать Q4_0")
-        fastMarker.writeText("from $Q8_SHA256 in ${System.currentTimeMillis() - t0} ms")
-        q8File.delete()
-        stage("Q4_0 готова за ${(System.currentTimeMillis() - t0) / 1000} с")
+        return freed
     }
 
-    // ---- Gemma 4 for LiteRT-LM (Google's files on Hugging Face) ----
-
-    /** One translator choice of the control panel that runs on LiteRT-LM. */
-    class Gemma(val key: String, val label: String, val repo: String, val revision: String, val fileName: String,
-                val size: Long, val sha256: String, val backend: String) {
-        val url get() = "https://huggingface.co/litert-community/$repo/resolve/$revision/$fileName"
+    companion object {
+        // Pinned revision of mradermacher/MiLMMT-46-1B-v1.0-GGUF (static quants of xiaomi-research/MiLMMT-46-1B-v1.0).
+        const val REVISION = "34df5efbe6592773ec168cc7b307728c08623472"
+        const val FILE_NAME = "MiLMMT-46-1B-v1.0.Q8_0.gguf"
+        const val SIZE = 1_069_305_536L
+        const val SHA256 = "e813418992ee1eae0d2859ca1a610b31ad19577078803aed4124dc9518f84b22"
+        const val URL_STRING =
+            "https://huggingface.co/mradermacher/MiLMMT-46-1B-v1.0-GGUF/resolve/$REVISION/$FILE_NAME"
     }
+}
 
-    fun gemmaFile(g: Gemma) = File(folder, g.fileName)
-    private fun gemmaMarker(g: Gemma) = File(folder, g.fileName + ".verified")
-    fun gemmaReady(g: Gemma): Boolean = gemmaFile(g).let { it.isFile && it.length() == g.size } && gemmaMarker(g).isFile
-
-    /** Downloads a Gemma file with resume and checks its SHA-256; a copied file of the right size is only checked. */
-    fun prepareGemma(g: Gemma, progress: (String) -> Unit) {
-        if (gemmaReady(g)) return
-        val f = gemmaFile(g)
-        if (f.isFile && f.length() == g.size) {
-            val ok = sha256(f) { done, total -> progress("Проверяю ${g.label}: ${done * 100 / total} %") } == g.sha256
-            if (!ok) {
-                f.delete()
-                throw IllegalStateException("Файл ${g.fileName} не совпал с контрольной суммой, удалён")
-            }
-        } else {
-            fetch(g.url, g.size, g.sha256, f) { done, total ->
-                progress(String.format(java.util.Locale.US, "Скачиваю %s: %.2f из %.2f ГБ (%d %%)", g.label, done / 1e9, total / 1e9, done * 100 / total))
-            }
-        }
-        gemmaMarker(g).writeText(g.sha256)
-    }
-
+/** Resumable, checked downloads of model files. */
+object Downloads {
     /** Resumable download into `dest` through `dest.part`, checked against `sha`. */
-    private fun fetch(url: String, size: Long, sha: String, dest: File, progress: (Long, Long) -> Unit) {
-        cancelled = false
+    fun fetch(url: String, size: Long, sha: String, dest: File, cancelled: () -> Boolean, progress: (Long, Long) -> Unit) {
         val part = File(dest.parentFile, dest.name + ".part")
         var have = if (part.isFile) part.length() else 0L
         if (have > size) {
@@ -121,12 +90,13 @@ class ModelStore(context: Context) {
             val code = connection.responseCode
             if (code != 200 && code != 206) throw IllegalStateException("Сервер ответил $code")
             if (code == 200) have = 0  // no resume support: start over
+            progress(have, size)
             connection.inputStream.use { input ->
                 FileOutputStream(part, have > 0).use { output ->
                     val buffer = ByteArray(1 shl 20)
                     var last = 0L
                     while (true) {
-                        if (cancelled) throw InterruptedException("Остановлено")
+                        if (cancelled()) throw InterruptedException("Остановлено")
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
@@ -150,7 +120,7 @@ class ModelStore(context: Context) {
         if (!part.renameTo(dest)) throw IllegalStateException("Не удалось переименовать файл")
     }
 
-    private fun sha256(f: File, progress: (Long, Long) -> Unit): String {
+    fun sha256(f: File, progress: (Long, Long) -> Unit): String {
         val md = MessageDigest.getInstance("SHA-256")
         RandomAccessFile(f, "r").use { raf ->
             val buffer = ByteArray(4 shl 20)
@@ -164,37 +134,5 @@ class ModelStore(context: Context) {
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    companion object {
-        const val FILE_NAME = "MiLMMT-46-4B-v1.0.Q4_K_M.gguf"
-        const val SIZE = 2_489_893_152L
-        const val SHA256 = "25424cbb5423afaa22b1b53bfb3d8aa116cfd84b5f8dcfa82363bfb3c4221ddf"
-        // Pinned revision of mradermacher/MiLMMT-46-4B-v1.0-GGUF (static quants of xiaomi-research/MiLMMT-46-4B-v1.0).
-        const val REVISION = "3d05b58ace3d89a89af0574cdc49c84567f33969"
-        const val URL_STRING =
-            "https://huggingface.co/mradermacher/MiLMMT-46-4B-v1.0-GGUF/resolve/$REVISION/$FILE_NAME"
-
-        const val Q8_FILE_NAME = "MiLMMT-46-4B-v1.0.Q8_0.gguf"
-        const val Q8_SIZE = 4_130_401_312L
-        const val Q8_SHA256 = "92796e263e22461c273c9f964ba4c1454d8dc764a482af60bc1ad9c269d9e7d0"
-        const val Q8_URL =
-            "https://huggingface.co/mradermacher/MiLMMT-46-4B-v1.0-GGUF/resolve/$REVISION/$Q8_FILE_NAME"
-        const val FAST_FILE_NAME = "MiLMMT-46-4B-v1.0.Q4_0-pure.gguf"
-
-        // Pinned revisions of litert-community/gemma-4-E2B-it-litert-lm and gemma-4-E4B-it-litert-lm (27.11.2026).
-        private const val E2B_REV = "2e12bfd869b2962984f97a1f2a26807316d534cc"
-        private const val E4B_REV = "f254b5ba6e36f7d89cc7892e268e9877bc20f0a0"
-        val GEMMAS = listOf(
-            Gemma("e2b_npu", "Gemma 4 E2B, нейропроцессор", "gemma-4-E2B-it-litert-lm", E2B_REV,
-                "gemma-4-E2B-it_Google_Tensor_G5.litertlm", 3_206_299_658L,
-                "72d056066f34362adcecf6b76995de67ad899f6f33dfe9079593c1acd2984191", GemmaTranslator.NPU),
-            Gemma("e2b_gpu", "Gemma 4 E2B, видеочип", "gemma-4-E2B-it-litert-lm", E2B_REV,
-                "gemma-4-E2B-it-gpu.litertlm", 2_340_870_772L,
-                "d3cfec6ae2e027a994e51366d44dbf522ec7531a4a35fbbfcd3e9cc9b927afc1", GemmaTranslator.GPU),
-            Gemma("e4b_gpu", "Gemma 4 E4B, видеочип", "gemma-4-E4B-it-litert-lm", E4B_REV,
-                "gemma-4-E4B-it-gpu.litertlm", 3_310_938_740L,
-                "ea168f5a601b543e02712f9381f26b06ddc7d4cbe2406410387c82d69b995a60", GemmaTranslator.GPU),
-        )
     }
 }

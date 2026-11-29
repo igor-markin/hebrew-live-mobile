@@ -1,0 +1,91 @@
+package com.markin.hebrewlive.live
+
+/**
+ * The answering machine's menu as heard in this call: «… הקישו 5» cards become items (digit, what it is for).
+ * Only what was said in this call, nothing guessed (the mockup's «0 Повторить меню» was made up, 28.11).
+ */
+class IvrMenu {
+    /** One button of the menu: the digit, its subject in Russian and in Hebrew, and the card it was heard in. */
+    data class Item(val digit: Char, val label: String, val hebrew: String, val card: Int, val at: Double)
+
+    private val items = linkedMapOf<Char, Item>()
+    /** The card of the item heard last: «звучит сейчас». */
+    var lastCard = -1
+        private set
+
+    val list: List<Item> get() = items.values.sortedBy { it.digit.sortKey() }
+
+    /**
+     * A card changed: if its Hebrew ends with a button, the item is (re)written with its Russian; returns true when
+     * the menu changed.
+     */
+    fun update(cardId: Int, hebrewWords: List<String>, russian: String, at: Double): Boolean {
+        val item = parse(cardId, hebrewWords, russian, at) ?: return false
+        val old = items[item.digit]
+        if (old == item) return false
+        items.remove(item.digit)
+        items[item.digit] = item
+        lastCard = cardId
+        return true
+    }
+
+    /** A button was pressed: the menu after it is a new one. */
+    fun reset() {
+        items.clear()
+        lastCard = -1
+    }
+
+    companion object {
+        private val PRESS_AFTER = Regex("(?iu)^(.*?)[,:—–\\-\\s]*(?:нажмите|наберите|нажми|выберите|нажав)\\s+(?:на\\s+)?(?:кнопку\\s+|цифру\\s+)?[«\"]?([0-9*#])")
+        private val PRESS_FIRST = Regex("(?iu)(?:нажмите|наберите|нажми|выберите)\\s+(?:на\\s+)?(?:кнопку\\s+|цифру\\s+)?[«\"]?([0-9*#])[»\"]?[,:—–\\-\\s]+(.+)$")
+        private val LEAD = Regex("(?iu)^(?:и\\s+)?(?:чтобы|для того,?\\s+чтобы|для|если\\s+(?:вы\\s+)?хотите|если\\s+вам\\s+нужно|по\\s+вопросам)\\s+")
+        private val HEBREW_LEAD = setOf("אנא", "נא", "ו", "או")
+
+        private fun Char.sortKey() = when (this) {
+            in '0'..'9' -> if (this == '0') 10 else this - '0'
+            '*' -> 11
+            else -> 12
+        }
+
+        /** The item of one card, or null when its Hebrew does not end with a button number. */
+        fun parse(cardId: Int, hebrewWords: List<String>, russian: String, at: Double): Item? {
+            if (hebrewWords.isEmpty() || !MenuWords.button(hebrewWords)) return null
+            val fixed = MenuWords.fix(hebrewWords.joinToString(" ")).split(" ")
+            val last = fixed.last().trim { it in ".,?!…:;\"" }
+            val digitText = last.substringAfter("הקישו-")
+            val digit = digitText.firstOrNull { it.isDigit() } ?: when (digitText) {
+                "כוכבית" -> '*'
+                "סולמית" -> '#'
+                else -> return null
+            }
+            // the Hebrew subject: the words before the verb, without «please»
+            val verb = fixed.indexOfLast { it.trim { c -> c in ".,?!…:;\"" }.let { w -> w == "הקישו" || w == "להקיש" || w.startsWith("הקישו-") } }
+            val subject = fixed.subList(0, maxOf(0, verb)).map { it.trim { c -> c in ".,?!…:;\"" } }
+                .dropWhile { it in HEBREW_LEAD }.dropLastWhile { it in HEBREW_LEAD }
+            val sentence = lastSentenceWith(russian, digit)
+            return Item(digit, label(sentence, digit), subject.takeLast(6).joinToString(" "), cardId, at)
+        }
+
+        /** The Russian sentence that names this digit, the whole text if none does. */
+        private fun lastSentenceWith(russian: String, digit: Char): String {
+            val sentences = russian.split(Regex("(?<=[.?!…])\\s+")).filter { it.isNotBlank() }
+            return sentences.lastOrNull { it.contains(digit) } ?: russian
+        }
+
+        /** «Чтобы получить ссылку на приложение, нажмите 5.» → «Получить ссылку на приложение». */
+        fun label(sentence: String, digit: Char): String {
+            val s = sentence.trim().trimEnd('.', '!', '…', ' ')
+            var subject = PRESS_AFTER.find(s)?.takeIf { it.groupValues[2].firstOrNull() == digit }?.groupValues?.get(1)?.trim()
+            if (subject.isNullOrEmpty()) {
+                subject = PRESS_FIRST.find(s)?.takeIf { it.groupValues[1].firstOrNull() == digit }?.groupValues?.get(2)?.trim()
+            }
+            if (subject.isNullOrEmpty()) return ""
+            subject = LEAD.replace(subject, "").trim().trim(',', ':', '—', '–', '-', ' ', '«', '»', '"')
+            if (subject.isEmpty()) return ""
+            if (subject.length > MAX) subject = subject.take(MAX).substringBeforeLast(' ') + "…"
+            return subject.replaceFirstChar { it.uppercaseChar() }
+        }
+
+        const val MAX = 48
+    }
+}

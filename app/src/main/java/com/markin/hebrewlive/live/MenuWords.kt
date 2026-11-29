@@ -18,7 +18,10 @@ object MenuWords {
     }
     private val NUMBERS = DIGITS.keys + setOf("כוכבית", "סולמית")
     private val PRESS = setOf("קישו", "כישו", "קיישו", "כיישו", "הקיישו", "הקייסו", "הכישו", "הכיישו")
-    private val NEAR = setOf("הקישור", "הקיישור", "הקישוש", "קישוש", "הקשוש", "קישור", "כישור")
+    // «הקיש», «הקישום»: Maccabi *3555, Pixel 28.11 («אנה הקיש ארבעה» → «Анна нажала четыре»).
+    private val NEAR = setOf("הקישור", "הקיישור", "הקישוש", "קישוש", "הקשוש", "קישור", "כישור", "הקיש", "הקישום", "קישום")
+    /** «הקישו» and the number heard as one word. */
+    private val GLUED = mapOf("הקישוחת" to "אחת", "קישוחת" to "אחת", "הקישותיים" to "שתיים")
     private val PLEASE = setOf("אנה", "אנאה", "ענה", "הענה", "אמא", "אימא", "אנהג")
     private val SPLIT = mapOf(
         "שו" to setOf("כי", "קי", "הקי"),
@@ -49,6 +52,9 @@ object MenuWords {
                 press = true
             } else if (joined != null && joined.groupValues[1].let { it in PRESS || it in NEAR } && number(joined.groupValues[2])) {
                 out[i] = "הקישו-${joined.groupValues[2]}" + tail(word)
+                press = true
+            } else if (core in GLUED) {
+                out[i] = "הקישו-" + GLUED.getValue(core) + tail(word)
                 press = true
             } else if (SIX.matches(core)) {
                 out[i] = "הקישו-שש" + tail(word)

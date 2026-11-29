@@ -15,10 +15,11 @@ object LiveSettings {
     @Volatile var deadline = 3.0
     /** Previous sentences given to the translator as context: each one is read again with every call. */
     @Volatile var context = 1
-    /** A closed sentence with a number or a day its Hebrew does not have is translated again: «(Уточнение: …)». */
-    @Volatile var recheck = true
-    /** The same for a sentence split off inside a card, while the speaker goes on: one more whole call then. */
-    @Volatile var recheckSplit = false
+    /**
+     * The final pass: a closed card is translated once more as a whole when the translator is free, and that
+     * replaces its draft once (Igor 28.11: the same 1B model, no 4B, no «(Уточнение: …)»).
+     */
+    @Volatile var finalPass = true
     /** Days of the week: a day the Hebrew does not name is replaced or cut. */
     @Volatile var weekdays = true
     /** Numbers: a number the Hebrew has not reached yet is cut. */
@@ -29,19 +30,29 @@ object LiveSettings {
         set(value) { MenuWords.enabled = value }
     /** The owner's names and terms given to the translator. */
     @Volatile var vocabulary = true
-    /** Which translator: MiLMMT-4B on llama.cpp, or Gemma 4 on LiteRT-LM (see ModelStore.GEMMAS). The screen loads it. */
-    @Volatile var translator = "milmmt"
+    /**
+     * The translator: MiLMMT-1B Q8_0 on llama.cpp on the CPU, the only one since 0.9.4 (Igor, 27.11). The GPU (llama.cpp
+     * Vulkan on the Pixel 10's PowerVR) was dropped: right only with every step in turn, 3.3 tokens/s against 36 on
+     * the CPU; Q4_0 too: worse names, 15 % faster.
+     */
+    @Volatile var translator = "q8_cpu"
+    /** CPU threads of MiLMMT; 0: the count the last speed test (Замер перевода) chose. */
+    @Volatile var threads = 0
+    /** The count the last speed test chose for the MiLMMT file in use (the app's saved value). */
+    @Volatile var benchThreads = 4
+    /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
+    @Volatile var pause = 0.8
     /** Whether the translator attached now reports its attention; without it AlignAtt falls back to the word count. */
     @Volatile var attentionAvailable = true
 
     /** AlignAtt as the live screen uses it: switched on, and possible with this translator. */
     val alignAttNow: Boolean get() = alignAtt && attentionAvailable
 
-    val TRANSLATORS = listOf("milmmt", "e2b_npu", "e2b_gpu", "e4b_gpu")
+    val TRANSLATORS = listOf("q8_cpu")
 
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
-        "recheck" to recheck, "recheck_split" to recheckSplit, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "vocabulary" to vocabulary, "translator" to translator)
+        "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
+        "menu" to menu, "vocabulary" to vocabulary, "translator" to translator, "threads" to threads, "pause" to pause)
 
     /** Sets one switch by its journal name; false for an unknown name or value. */
     fun set(name: String, value: String): Boolean {
@@ -49,13 +60,14 @@ object LiveSettings {
             "alignatt" -> alignAtt = value.toBooleanStrictOrNull() ?: return false
             "deadline" -> deadline = value.toDoubleOrNull()?.takeIf { it > 0 } ?: return false
             "context" -> context = value.toIntOrNull()?.takeIf { it >= 0 } ?: return false
-            "recheck" -> recheck = value.toBooleanStrictOrNull() ?: return false
-            "recheck_split" -> recheckSplit = value.toBooleanStrictOrNull() ?: return false
+            "final_pass" -> finalPass = value.toBooleanStrictOrNull() ?: return false
             "weekdays" -> weekdays = value.toBooleanStrictOrNull() ?: return false
             "numbers" -> numbers = value.toBooleanStrictOrNull() ?: return false
             "menu" -> menu = value.toBooleanStrictOrNull() ?: return false
             "vocabulary" -> vocabulary = value.toBooleanStrictOrNull() ?: return false
             "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
+            "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false
+            "pause" -> pause = value.toDoubleOrNull()?.takeIf { it in 0.3..3.0 } ?: return false
             else -> return false
         }
         return true

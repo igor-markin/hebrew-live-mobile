@@ -1,0 +1,159 @@
+package com.markin.hebrewlive.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.markin.hebrewlive.History
+
+/** One card of the live screen as the screen shows it: a snapshot, the engine's card keeps changing. */
+data class CardUi(
+    val id: Int,
+    val hebrew: List<String>,
+    val covered: Int,
+    val russian: String,
+    val open: Boolean = false,
+    /** Seconds from the session's start. */
+    val at: Double = 0.0,
+    /** "other", "me" or "mic". */
+    val side: String = "other",
+    /** The final pass is done (replaced, or the draft kept): «чистовик». */
+    val final: Boolean = false,
+    /** "he"; "ru" or "en": the card is Russian or English speech, `russian` is it (or its translation). */
+    val lang: String = "he",
+    /** English and Russian phrases heard in the card's time: all of it, or a part of a Hebrew card. */
+    val speech: List<SpeechUi> = emptyList(),
+    /** The owner chose the language. */
+    val langSet: Boolean = false,
+)
+
+/** One English or Russian phrase of a card: as heard, and in Russian (null while it is being translated). */
+data class SpeechUi(val lang: String, val text: String, val ru: String?)
+
+/** One button of the answering machine's menu. */
+data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
+
+/** A session going on now. */
+data class SessionUi(
+    val kind: String,              // "call" or "mic"
+    val title: String,
+    val startMs: Long,
+    /** What is heard now («звонок, голос собеседника», «микрофон»), null while nothing is open. */
+    val input: String? = null,
+    val recording: Boolean = false,
+    /** The recording has my side too. */
+    val bothSides: Boolean = false,
+    val paused: Boolean = false,
+)
+
+enum class ShizukuUi { OFF, NO_PERMISSION, READY }
+
+/** The model download / check line on the debug and setup screens. */
+data class ModelUi(val line: String, val action: String?, val progress: Float?, val ready: Boolean)
+
+/** Everything the screens show; written on the main thread only. */
+class AppState {
+    var tick by mutableIntStateOf(0)
+    /** A screen the app was asked to open (from the notification or the panel over the dialer). */
+    var route by mutableStateOf<String?>(null)
+
+    // readiness
+    var micAllowed by mutableStateOf(false)
+    var shizuku by mutableStateOf(ShizukuUi.OFF)
+    var callLogAllowed by mutableStateOf(false)
+    var overlayAllowed by mutableStateOf(false)
+    var notificationsAllowed by mutableStateOf(false)
+    var asrReady by mutableStateOf(false)
+    var translatorReady by mutableStateOf(false)
+    var model by mutableStateOf(ModelUi("Модель перевода не найдена", "Скачать", null, false))
+    /** The language pack: English and Russian in calls. */
+    var speechPack by mutableStateOf(ModelUi("Не скачаны", "Скачать", null, false))
+    /** Result of the test call: null before one, else whether the other side was heard. */
+    var testHeard by mutableStateOf<Boolean?>(null)
+    var testArmed by mutableStateOf(false)
+
+    // the session
+    var session by mutableStateOf<SessionUi?>(null)
+    val cards = mutableStateListOf<CardUi>()
+    var partial by mutableStateOf<String?>(null)
+    val menu = mutableStateListOf<MenuItemUi>()
+    /** A short line after «Нажать» or another action: shown for a few seconds. */
+    var note by mutableStateOf<String?>(null)
+    var elapsed by mutableStateOf(0L)
+    var levelDb by mutableStateOf(-90.0)
+
+    // the history
+    val history = mutableStateListOf<History.Session>()
+    /** The call shown on the call's screen is being translated again. */
+    var redoing by mutableStateOf<String?>(null)
+    /** Goes up when a call of the history changed inside (its lines): the screens read it to show the change. */
+    var historyVersion by mutableIntStateOf(0)
+    /** What is being done to it: «Расшифровываю…», «Перевожу: 3 из 20». */
+    var redoWhat by mutableStateOf("")
+    var playing by mutableStateOf<String?>(null)
+    var playPosition by mutableStateOf(0.0)
+
+    // settings mirrored from AppPrefs / LiveSettings
+    var autostart by mutableStateOf(true)
+    var overlayOn by mutableStateOf(true)
+    var record by mutableStateOf(true)
+    var keepDays by mutableIntStateOf(30)
+    var finalPass by mutableStateOf(true)
+    var showHebrew by mutableStateOf(true)
+    var textSize by mutableStateOf("large")
+    var vocabularyLine by mutableStateOf("")
+    var modelsLine by mutableStateOf("")
+
+    // debug
+    var status by mutableStateOf("")
+    var metrics by mutableStateOf("")
+    var lagLine by mutableStateOf("")
+    var oldLine by mutableStateOf("")
+    var oldBytes by mutableStateOf(0L)
+    var sharing by mutableStateOf(false)
+    var version by mutableStateOf("")
+
+    val ready: Boolean
+        get() = micAllowed && shizuku == ShizukuUi.READY && overlayAllowed && asrReady && translatorReady
+}
+
+/** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
+interface AppActions {
+    fun startMic() {}
+    fun stopSession() {}
+    fun togglePause() {}
+    fun toDialer() {}
+    fun press(digit: Char, fromApp: Boolean) {}
+    fun requestMic() {}
+    fun openShizuku() {}
+    fun checkShizuku() {}
+    fun requestCallLog() {}
+    fun requestOverlay() {}
+    fun requestNotifications() {}
+    fun armTest() {}
+    fun modelAction() {}
+    /** Download, stop or delete the language pack. */
+    fun speechAction(delete: Boolean = false) {}
+    /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */
+    fun setLanguage(id: Int, lang: String) {}
+    fun setPref(name: String, value: String) {}
+    fun setKnob(name: String, value: String): Boolean = true
+    fun knob(name: String): String = ""
+    fun share() {}
+    fun cleanup() {}
+    fun nameOf(s: History.Session): String? = null
+    fun play(id: String, at: Double?) {}
+    fun seek(id: String, delta: Double) {}
+    fun redo(id: String) {}
+    fun shareCall(id: String) {}
+    /** The call's recording recognized again, in `lang`: "auto", "he", "ru" or "en". The translation goes. */
+    fun transcribeCall(id: String, lang: String) {}
+    /** The call's transcript translated to `to`: "ru", "en" or "he". */
+    fun translateCall(id: String, to: String) {}
+    /** The call as a file to share: "txt" or "srt". */
+    fun exportCall(id: String, format: String) {}
+    fun deleteCall(id: String) {}
+    fun setupDone() {}
+    fun leaveCall() {}
+}

@@ -89,16 +89,7 @@ class Translator(model: File, threads: Int) : MtEngine {
      * prompt so the model continues its own translation, as the desktop does.
      */
     override fun translate(text: String, pairs: List<Pair<String, String>>, onText: (String) -> Boolean): String {
-        val prompt: String
-        val done: String
-        if (pairs.isEmpty()) {
-            prompt = "Translate this from Hebrew to Russian:\nHebrew: $text\nRussian:"
-            done = ""
-        } else {
-            val before = pairs.joinToString(" ") { it.first }
-            done = pairs.joinToString(" ") { it.second }
-            prompt = "Translate this from Hebrew to Russian:\nHebrew: $before $text\nRussian: $done"
-        }
+        val prompt = plainPrompt(text, pairs)
         // Desktop budget: 4 x source tokens + 32, between 96 and 512 (source tokens ~ chars / 3).
         val budget = (4 * (text.length / 3 + 1) + 32).coerceIn(96, 512)
         lastPrompt = prompt
@@ -122,11 +113,27 @@ class Translator(model: File, threads: Int) : MtEngine {
     override fun info(): Map<String, Any?> = mapOf("threads" to threads)
 
     companion object {
+        /** MiLMMT's prompt; earlier (Hebrew, Russian) pairs open both sides, so the model continues its own translation. */
+        fun plainPrompt(text: String, pairs: List<Pair<String, String>>): String =
+            if (pairs.isEmpty()) "Translate this from Hebrew to Russian:\nHebrew: $text\nRussian:"
+            else "Translate this from Hebrew to Russian:\nHebrew: ${pairs.joinToString(" ") { it.first }} $text\nRussian: " +
+                pairs.joinToString(" ") { it.second }
+
         /** No BOS, as the desktop MLX path (add_special_tokens=False); the host check gave the same text either way. */
         const val ADD_BOS = false
 
         /** After a context sentence the model sometimes starts with the punctuation that joins them (", до свидания"). */
         fun clean(text: String): String = text.trim().trimStart(',', ';', ':', '.', '—', '-', ' ')
+        /**
+         * Whether a translation reads as Russian: most of its letters Cyrillic. The GPU of the Pixel 10 gave
+         * «Ин什么是फ्रा设施…» for Gemma on LiteRT (27.11); a load that gives such text keeps the old translator.
+         */
+        fun looksRussian(text: String): Boolean {
+            val letters = text.filter { it.isLetter() }
+            val cyrillic = letters.count { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
+            return letters.length >= 5 && cyrillic * 10 >= letters.length * 7
+        }
+
         /** Why generation ended, by the native STOP_* code. */
         val STOPS = listOf("eos", "newline", "budget", "cancel", "superseded", "error")
     }

@@ -34,6 +34,7 @@ class CallAudio(private val context: Context) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = if (binder != null && binder.pingBinder()) ICallAudio.Stub.asInterface(binder) else null
             connected.countDown()
+            service?.let { s -> Thread { allowCallControl(s) }.start() }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -110,6 +111,49 @@ class CallAudio(private val context: Context) {
         }
     }
 
+    /**
+     * My own voice in the current call (VOICE_UPLINK) beside the other side's, for the call recording; null when
+     * Android does not give a second call recording. Any thread except main.
+     */
+    fun openSecond(): CallStream? {
+        val s = service ?: return null
+        return try {
+            val fd = s.startSecond(MediaRecorder.AudioSource.VOICE_UPLINK)
+            if (fd == null) {
+                lastError = s.info()
+                null
+            } else CallStream(s, fd, MediaRecorder.AudioSource.VOICE_UPLINK, second = true)
+        } catch (e: Throwable) {
+            lastError = e.toString()
+            null
+        }
+    }
+
+    /** Presses one digit in the call through the dialer in front: true when the key went out (not that it was heard). */
+    fun key(digit: Char): Boolean {
+        val code = when (digit) {
+            in '0'..'9' -> android.view.KeyEvent.KEYCODE_0 + (digit - '0')
+            '*' -> android.view.KeyEvent.KEYCODE_STAR
+            '#' -> android.view.KeyEvent.KEYCODE_POUND
+            else -> return false
+        }
+        val s = service ?: return false
+        return try {
+            s.key(code) == 0
+        } catch (e: Throwable) {
+            lastError = e.toString()
+            false
+        }
+    }
+
+    val isConnected: Boolean get() = service != null
+
+    /** Asks the shell to let [CallWatch] follow calls: Telecom binds it from the next call on. */
+    private fun allowCallControl(s: ICallAudio) {
+        val out = try { s.allowCallControl(context.packageName) } catch (e: Throwable) { "error: $e" }
+        Trace.event("call_control", "result" to out)
+    }
+
     companion object {
         private const val TAG = "HebrewLiveCall"
         private const val REQUEST = 17
@@ -117,14 +161,18 @@ class CallAudio(private val context: Context) {
 }
 
 /** PCM from the shell process; read() fills whole 100 ms blocks. */
-class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int) : AudioInput {
+class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int, private val second: Boolean = false) : AudioInput {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(fd)
     private val bytes = ByteArray(LiveEngine.RATE / 10 * 2)
     private var checked = 0L
     @Volatile private var silent = false
 
     override val label: String
-        get() = if (source == MediaRecorder.AudioSource.VOICE_DOWNLINK) "звонок, голос собеседника" else "звонок, обе стороны"
+        get() = when (source) {
+            MediaRecorder.AudioSource.VOICE_DOWNLINK -> "звонок, голос собеседника"
+            MediaRecorder.AudioSource.VOICE_UPLINK -> "звонок, мой голос"
+            else -> "звонок, обе стороны"
+        }
 
     override fun read(out: ShortArray): Int {
         var got = 0
@@ -156,7 +204,7 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
 
     override fun close() {
         try {
-            service.stop()
+            if (second) service.stopSecond() else service.stop()
         } catch (_: Throwable) {
         }
         try {

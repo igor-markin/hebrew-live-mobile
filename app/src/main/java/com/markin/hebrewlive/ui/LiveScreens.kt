@@ -1,0 +1,596 @@
+package com.markin.hebrewlive.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.markin.hebrewlive.CallText
+import com.markin.hebrewlive.History
+
+// ---------------------------------------------------------------- one card
+
+private fun clock(seconds: Double): String {
+    val s = seconds.toLong().coerceAtLeast(0)
+    return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+}
+
+private fun sideLabel(side: String) = when (side) {
+    "me" -> "Я"
+    "mic" -> "Рядом"
+    else -> "Собеседник"
+}
+
+/** A dashed outline: the card that is still being heard. */
+private fun Modifier.dashed(color: Color) = drawBehind {
+    drawRoundRect(color, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+        cornerRadius = CornerRadius(16.dp.toPx()))
+}
+
+/** «по-русски», «по-английски»: the language of a card that is not Hebrew. */
+fun langLabel(lang: String) = when (lang) {
+    "ru" -> "по-русски"
+    "en" -> "по-английски"
+    else -> "на иврите"
+}
+
+@Composable
+fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, onLanguage: ((String) -> Unit)? = null) {
+    val p = LocalPalette.current
+    val scale = LocalTextScale.current
+    val open = card.open
+    var choosing by remember(card.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (open) p.bg else p.surface)
+        .then(if (open) Modifier.dashed(p.outline) else Modifier)
+        .then(if (onLanguage != null) Modifier.clickable(onClickLabel = "Выбрать язык карточки") { choosing = !choosing } else Modifier)
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val tag = if (card.lang != "he") " · ${langLabel(card.lang)}" else ""
+            Caps("${sideLabel(card.side)} · ${if (now) "сейчас" else clock(card.at)}$tag", modifier = Modifier.weight(1f))
+            if (card.final) {
+                Ico(Icons.Check, p.primary, 14.dp)
+                Spacer(Modifier.width(4.dp))
+                T("чистовик", 12.sp, p.primary, FontWeight.Medium, spacing = .4.sp)
+            } else {
+                Ico(Icons.Pencil, p.muted, 14.dp)
+                Spacer(Modifier.width(4.dp))
+                T("черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
+            }
+        }
+        val ru = card.russian.ifBlank { if (open) "…" else "" }
+        if (ru.isNotEmpty()) T(ru, (20 * scale).sp, if (open && card.lang == "he") p.muted else p.text, line = (28 * scale).sp)
+        if (card.lang == "en") {
+            // the English as heard, under its translation
+            T(card.speech.joinToString(" ") { it.text }, (15 * scale).sp, p.muted, line = (22 * scale).sp)
+        }
+        if (card.lang == "he" && showHebrew && card.hebrew.isNotEmpty()) {
+            val text = buildAnnotatedString {
+                card.hebrew.forEachIndexed { i, w ->
+                    if (i > 0) append(' ')
+                    if (i < card.covered || !open) append(w)
+                    else withStyle(SpanStyle(color = p.unheard, textDecoration = TextDecoration.Underline)) { append(w) }
+                }
+                if (open && partial != null) {
+                    append(' ')
+                    // the word still being written: italic, in a colour that keeps 4.5:1 (the outline grey has 4.3)
+                    withStyle(SpanStyle(color = p.unheard, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(partial) }
+                }
+            }
+            Text(text, Modifier.fillMaxWidth(), color = p.muted, fontSize = (15 * scale).sp, lineHeight = (22 * scale).sp, style = HebrewStyle)
+        }
+        if (card.lang == "he") for (line in card.speech) {
+            // a Russian or English phrase inside a Hebrew card (a menu in several languages)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(p.secondaryBox).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Caps(langLabel(line.lang), p.onSecondaryBox)
+                if (line.lang == "en") {
+                    T(line.ru ?: "…", (17 * scale).sp, p.onSecondaryBox, line = (24 * scale).sp)
+                    T(line.text, (14 * scale).sp, p.onSecondaryBox, line = (20 * scale).sp)
+                } else T(line.text, (17 * scale).sp, p.onSecondaryBox, line = (24 * scale).sp)
+            }
+        }
+        if (choosing && onLanguage != null) {
+            T("Это сказано:", 13.sp, p.muted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((lang, label) in listOf("he" to "на иврите", "ru" to "по-русски", "en" to "по-английски")) {
+                    val current = card.lang == lang
+                    Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (current) p.primaryBox else p.bg).border(1.dp, p.outlineSoft, RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { choosing = false; if (!current) onLanguage(lang) }
+                        .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (current) Ico(Icons.Check, p.onPrimaryBox, 16.dp)
+                        T(label, 15.sp, if (current) p.onPrimaryBox else p.text, FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- live translation
+
+@Composable
+fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back: () -> Unit) {
+    val p = LocalPalette.current
+    val s = state.session
+    val list = rememberLazyListState()
+    val cards = state.cards
+    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, state.partial) {
+        if (cards.isNotEmpty()) list.animateScrollToItem(cards.size - 1)
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        val title = s?.title ?: "Перевод"
+        val subtitle = when {
+            s == null -> "Перевод закончился. Он сохранён в истории"
+            s.kind == "call" -> "Звонок идёт · ${duration(state.elapsed)}"
+            else -> "Слушаю микрофон · ${duration(state.elapsed)}"
+        }
+        Header(title, subtitle, back = back) {
+            if (s?.kind == "call") IconBtn(Icons.Layers, "Панель поверх звонилки") { actions.toDialer() }
+            IconBtn(Icons.Gear, "Настройки") { go("settings") }
+        }
+        if (s != null) FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.recording) Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).background(p.warn).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(p.onWarn))
+                T("Запись идёт", 14.sp, p.onWarn, FontWeight.Medium)
+            }
+            Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, p.outlineSoft, RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Ico(if (s.kind == "call") Icons.Ears else Icons.Mic, p.muted, 18.dp)
+                T(when {
+                    s.paused -> "Перевод на паузе"
+                    s.input == null -> if (s.kind == "call") "Жду звук звонка…" else "Открываю микрофон…"
+                    s.kind == "mic" -> "Слушаю микрофон"
+                    s.bothSides -> "Слушаю обе стороны"
+                    else -> "Слушаю собеседника"
+                }, 14.sp, p.muted, FontWeight.Medium)
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
+            if (cards.isEmpty()) item {
+                T(if (s == null) "В этот раз ничего не прозвучало." else if (s.kind == "call") "Перевод появится, как только собеседник заговорит."
+                else "Перевод появится, как только кто-то заговорит.", 16.sp, p.muted, line = 24.sp,
+                    modifier = Modifier.padding(vertical = 24.dp))
+            }
+            items(cards, key = { it.id }) { c ->
+                LiveCard(c, if (c === cards.lastOrNull()) state.partial else null, state.showHebrew, now = c.open,
+                    onLanguage = if (s != null) { lang -> actions.setLanguage(c.id, lang) } else null)
+            }
+        }
+        state.note?.let { note ->
+            Row(Modifier.fillMaxWidth().background(p.warn).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Ico(Icons.Warning, p.onWarn, 18.dp)
+                T(note, 14.sp, p.onWarn, line = 20.sp)
+            }
+        }
+        if (state.menu.isNotEmpty() && s?.kind == "call") MenuStrip(state, actions) { go("menu") }
+        val big = bigFont()
+        FlowRow(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (big) 1 else 2) {
+            when {
+                s == null -> Btn("Готово", Modifier.weight(1f), minHeight = 56.dp) { back() }
+                s.kind == "call" -> {
+                    Btn("Звонилка", Modifier.weight(1f), icon = if (big) null else Icons.Dialpad, container = p.secondaryBox, content = p.onSecondaryBox,
+                        shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.toDialer() }
+                    Btn(if (s.paused) "Продолжить перевод" else "Пауза перевода", Modifier.weight(1.4f), icon = if (big) null else if (s.paused) Icons.Play else Icons.Pause,
+                        container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.togglePause() }
+                }
+                else -> {
+                    Btn(if (s.paused) "Продолжить" else "Пауза", Modifier.weight(1f), icon = if (s.paused) Icons.Play else Icons.Pause,
+                        container = p.secondaryBox, content = p.onSecondaryBox, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.togglePause() }
+                    Btn("Закончить", Modifier.weight(1.4f), icon = Icons.Stop, container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.stopSession() }
+                }
+            }
+        }
+    }
+}
+
+private fun points(n: Int) = when {
+    n % 10 == 1 && n % 100 != 11 -> "$n пункт"
+    n % 10 in 2..4 && n % 100 !in 12..14 -> "$n пункта"
+    else -> "$n пунктов"
+}
+
+@Composable
+private fun MenuStrip(state: AppState, actions: AppActions, open: () -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().background(p.secondaryBox).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Caps("Меню автоответчика · ${points(state.menu.size)}", p.onSecondaryBox, Modifier.weight(1f))
+            Box(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = open).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center) { T("Открыть", 14.sp, p.primary, FontWeight.Medium) }
+        }
+        val row = rememberLazyListState()
+        val now = state.menu.indexOfFirst { it.now }
+        LaunchedEffect(now, state.menu.size) { if (now >= 0) row.animateScrollToItem(now) }
+        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(state.menu, key = { it.digit }) { m ->
+                Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (m.now) p.primary else p.bg)
+                    .clickable(role = Role.Button, onClickLabel = "Нажать ${m.digit}") { actions.press(m.digit, fromApp = true) }
+                    .padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DigitBadge(m.digit, 30.dp, 15f, if (m.now) p.onPrimary else p.primary, if (m.now) p.primary else p.onPrimary)
+                    T(m.label.ifEmpty { "Пункт ${m.digit}" } + if (m.now) " · сейчас" else "", 14.sp, if (m.now) p.onPrimary else p.text, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the menu, as a list
+
+@Composable
+fun MenuScreen(state: AppState, actions: AppActions, back: () -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().background(p.scrim)) {
+        Box(Modifier.weight(1f).fillMaxWidth().clickable(onClickLabel = "Закрыть", onClick = back))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(p.surface)
+            .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(p.outline).align(Alignment.CenterHorizontally))
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    T("Меню автоответчика", 22.sp, line = 28.sp)
+                    T("Только то, что прозвучало в этом звонке", 14.sp, p.muted, line = 20.sp)
+                }
+                IconBtn(Icons.Close, "Закрыть", p.muted, back)
+            }
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.menu.isEmpty()) T("Пока в этом звонке меню не звучало.", 16.sp, p.muted, line = 24.sp)
+                for (m in state.menu) {
+                    val big = bigFont()
+                    FlowRow(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (m.now) p.primaryBox else p.bg)
+                        .then(if (m.now) Modifier.border(2.dp, p.primary, RoundedCornerShape(16.dp)) else Modifier)
+                        .padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically,
+                        maxItemsInEachRow = if (big) 2 else 3) {
+                        DigitBadge(m.digit, 48.dp, 22f, p.primary, p.onPrimary)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            T(m.label.ifEmpty { "Пункт ${m.digit}" }, 17.sp, if (m.now) p.onPrimaryBox else p.text, line = 22.sp)
+                            if (m.now) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Ico(Icons.Wave, p.onPrimaryBox, 14.dp)
+                                T("звучит сейчас", 12.sp, p.onPrimaryBox, FontWeight.Medium)
+                            } else if (m.hebrew.isNotEmpty() && state.showHebrew) {
+                                Text(m.hebrew, Modifier.fillMaxWidth(), color = p.muted, fontSize = 13.sp, style = HebrewStyle)
+                            }
+                        }
+                        Btn("Нажать", if (big) Modifier.fillMaxWidth() else Modifier, minHeight = 44.dp, shape = RoundedCornerShape(22.dp), size = 14.sp) { actions.press(m.digit, fromApp = true); back() }
+                    }
+                }
+            }
+            Notice("«Нажать» отправит цифру в звонок через Shizuku. Это ещё не проверено на Pixel: если меню не ответило, нажми цифру на звонилке.")
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the panel over the dialer
+
+@Composable
+fun OverlayPanel(state: AppState, collapsed: Boolean, onCollapse: () -> Unit, onExpand: () -> Unit, onOpenApp: () -> Unit, onDrag: (Int) -> Unit) {
+    HebrewLiveTheme(state.textSize) {
+        val p = LocalPalette.current
+        val scale = LocalTextScale.current
+        if (collapsed) {
+            Box(Modifier.padding(8.dp).size(60.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(p.primary)
+                .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> onDrag(dy.toInt()) } }
+                .clickable(role = Role.Button, onClickLabel = "Развернуть панель", onClick = onExpand)
+                .semantics { contentDescription = "Hebrew Live: развернуть панель" }, contentAlignment = Alignment.Center) {
+                Ico(Icons.Ears, p.onPrimary, 26.dp)
+            }
+            return@HebrewLiveTheme
+        }
+        Column(Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 12.dp).fillMaxWidth()
+            .shadow(8.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(p.bg.copy(alpha = .97f))
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val s = state.session
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (s?.recording == true) Row(Modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(13.dp)).background(p.warn).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(p.onWarn))
+                    T("Запись", 12.sp, p.onWarn, FontWeight.Medium)
+                }
+                T("Hebrew Live · перевод", 13.sp, p.muted, modifier = Modifier.weight(1f), maxLines = 1)
+                IconBtn(Icons.Expand, "Развернуть", p.muted, onOpenApp)
+                IconBtn(Icons.Minimize, "Свернуть в кружок", p.muted, onCollapse)
+            }
+            val done = state.cards.filter { it.russian.isNotBlank() }
+            val last = done.lastOrNull()
+            val before = done.dropLast(1).lastOrNull()
+            when {
+                s?.input == null -> T(if (state.shizuku == ShizukuUi.READY) "Жду звук звонка…" else "Shizuku выключен: звука звонка нет. Открой Hebrew Live.",
+                    16.sp, p.muted, line = 22.sp)
+                last == null -> T("Перевод появится, как только собеседник заговорит.", 16.sp, p.muted, line = 22.sp)
+                else -> {
+                    if (before != null && !bigFont()) T(before.russian, (15 * scale).sp, p.muted, line = (21 * scale).sp, maxLines = 2)
+                    T(last.russian, (19 * scale).sp, if (last.open) p.muted else p.text, FontWeight.Medium, (26 * scale).sp, maxLines = 4)
+                }
+            }
+            if (state.menu.isNotEmpty()) {
+                Caps("Меню · нажми цифру на звонилке")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (m in state.menu) {
+                        Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(if (m.now) p.primary else p.secondaryBox)
+                            .clickable(role = Role.Button, onClickLabel = "Нажать ${m.digit}") { state.note = null; pressFromOverlay?.invoke(m.digit) }
+                            .padding(start = 6.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DigitBadge(m.digit, 24.dp, 13f, if (m.now) p.onPrimary else p.primary, if (m.now) p.primary else p.onPrimary)
+                            T(shortLabel(m.label, m.digit) + if (m.now) " · сейчас" else "", 13.sp, if (m.now) p.onPrimary else p.onSecondaryBox,
+                                if (m.now) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            state.note?.let { T(it, 13.sp, p.muted, line = 18.sp) }
+        }
+    }
+}
+
+/** Set by the service: a chip on the panel presses its digit (the dialer is in front, so the key goes there). */
+var pressFromOverlay: ((Char) -> Unit)? = null
+
+private fun shortLabel(label: String, digit: Char): String {
+    if (label.isEmpty()) return "Пункт $digit"
+    if (label.length <= 22) return label
+    var out = ""
+    for (w in label.split(' ')) {
+        if ((out + " " + w).trim().length > 22) break
+        out = (out + " " + w).trim()
+    }
+    return out.ifEmpty { label.take(21) } + "…"
+}
+
+// ---------------------------------------------------------------- one call from the history
+
+@Composable
+fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Unit) {
+    val p = LocalPalette.current
+    @Suppress("UNUSED_VARIABLE") val version = state.historyVersion   // the lines of this call changed: show them
+    val s = state.history.firstOrNull { it.id == id }
+    DisposableEffect(id) { onDispose { actions.leaveCall() } }
+    if (s == null) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Header("Звонок удалён", back = back)
+        }
+        return
+    }
+    val name = actions.nameOf(s) ?: if (s.kind == "call") "Звонок" else "Микрофон"
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header(name, "${day(s.startMs)}, ${time(s.startMs)} · ${s.seconds / 60} мин ${s.seconds % 60} с", back = back) {
+            IconBtn(Icons.Share, "Поделиться текстом") { actions.shareCall(id) }
+            Box {
+                IconBtn(Icons.More, "Ещё") { menuOpen = true }
+                DropdownMenu(menuOpen, { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Сохранить текст (.txt)", fontSize = 16.sp) }, onClick = { menuOpen = false; actions.exportCall(id, "txt") })
+                    DropdownMenuItem(text = { Text("Сохранить субтитры (.srt)", fontSize = 16.sp) }, onClick = { menuOpen = false; actions.exportCall(id, "srt") })
+                    DropdownMenuItem(text = { Text("Удалить звонок", fontSize = 16.sp) }, onClick = { menuOpen = false; confirm = true })
+                }
+            }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            if (s.recording != null) Player(state, actions, s) else
+                T(if (s.kind == "mic") "Без записи, только текст" else "Записи нет: её не было или срок хранения кончился. Текст остался.",
+                    14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(16.dp))
+            TranscriptPanel(state, actions, s)
+            if (s.sides == "both" && !s.meDone) T("Твой голос переведётся, когда процессор освободится.", 13.sp, p.muted, line = 18.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            state.note?.let { T(it, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any }).sortedBy { it.first }
+                if (events.isEmpty()) T("В этом звонке ничего не перевелось.", 16.sp, p.muted)
+                for ((_, e) in events) when (e) {
+                    is History.Line -> HistoryCard(e, CallText.translation(s, e), state.showHebrew, s.recording != null) { actions.play(id, e.at) }
+                    is History.Press -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.secondaryBox).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DigitBadge(e.digit, 28.dp, 14f, p.primary, p.onPrimary)
+                        T("Ты нажал ${e.digit}${if (e.label.isNotEmpty()) ": ${e.label.replaceFirstChar { it.lowercase() }}" else ""} · ${clock(e.at)}",
+                            14.sp, p.onSecondaryBox, line = 20.sp)
+                    }
+                }
+            }
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("Удалить звонок?") },
+        text = { Text("Удалятся перевод и запись этого звонка. Вернуть их будет нельзя.") },
+        confirmButton = { TextButton({ confirm = false; actions.deleteCall(id); back() }) { Text("Удалить") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Оставить") } })
+}
+
+/** What the call's text is: its language, transcript and translation, and the buttons to do each again. */
+@Composable
+private fun TranscriptPanel(state: AppState, actions: AppActions, s: History.Session) {
+    val p = LocalPalette.current
+    val (lang, transcript, translation) = CallText.labels(s)
+    val has = s.lines.any { it.original.isNotBlank() }
+    val busy = state.redoing == s.id
+    val free = state.redoing == null
+    var open by remember(s.id) { mutableStateOf<String?>(null) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (label in listOf(lang, transcript, translation)) T(label, 15.sp, p.text, line = 20.sp)
+        if (busy) T("⏳ ${state.redoWhat}", 15.sp, p.primary, FontWeight.Medium, line = 20.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn("Расшифровать", Modifier.weight(1f), icon = Icons.Transcribe, container = p.secondaryBox, content = p.onSecondaryBox,
+                minHeight = 48.dp, size = 14.sp, enabled = free && s.recording != null, sidePadding = 8.dp) {
+                open = if (open == "transcribe") null else "transcribe"
+            }
+            Btn("Перевести", Modifier.weight(1f), icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox,
+                minHeight = 48.dp, size = 14.sp, enabled = free && has, sidePadding = 8.dp) {
+                open = if (open == "translate") null else "translate"
+            }
+        }
+        if (open == "transcribe") Choices("На каком языке говорили?", listOf("auto" to "Определить само", "he" to "Иврит", "ru" to "Русский", "en" to "Английский"),
+            if (s.transcript == "recording") s.lang else "") { open = null; actions.transcribeCall(s.id, it) }
+        if (open == "translate") Choices("На какой язык?", listOf("ru" to "На русский", "en" to "На английский", "he" to "На иврит"), s.target) {
+            open = null; actions.translateCall(s.id, it)
+        }
+    }
+}
+
+@Composable
+private fun Choices(title: String, options: List<Pair<String, String>>, current: String, pick: (String) -> Unit) {
+    val p = LocalPalette.current
+    T(title, 13.sp, p.muted)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((key, label) in options) {
+            val on = key == current
+            Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                .background(if (on) p.primaryBox else p.bg).border(1.dp, p.outlineSoft, RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) { pick(key) }
+                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (on) Ico(Icons.Check, p.onPrimaryBox, 16.dp)
+                T(label, 15.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryCard(l: History.Line, translation: String, showHebrew: Boolean, canPlay: Boolean, play: () -> Unit) {
+    val p = LocalPalette.current
+    val scale = LocalTextScale.current
+    val me = l.side == "me"
+    BoxCard(color = if (me) p.secondaryBox else p.surface) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Caps("${sideLabel(l.side)} · ${clock(l.at)}", if (me) p.onSecondaryBox else p.muted, Modifier.weight(1f))
+            if (canPlay) Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = play)
+                .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Ico(Icons.Speaker, p.primary, 16.dp)
+                T("слушать", 12.sp, p.primary, FontWeight.Medium)
+            }
+        }
+        if (l.lang != "he") Caps(langLabel(l.lang), if (me) p.onSecondaryBox else p.muted)
+        val main = if (me) p.onSecondaryBox else p.text
+        val second = if (me) p.onSecondaryBox else p.muted
+        val original = l.original
+        if (translation.isNotBlank()) {
+            T(translation, (18 * scale).sp, main, line = (26 * scale).sp)
+            if (original.isNotBlank() && (l.lang != "he" || showHebrew)) {
+                if (l.lang == "he") Text(original, Modifier.fillMaxWidth(), color = second, fontSize = (15 * scale).sp, lineHeight = (22 * scale).sp, style = HebrewStyle)
+                else T(original, (15 * scale).sp, second, line = (22 * scale).sp)
+            }
+        } else if (original.isNotBlank()) {
+            if (l.lang == "he") Text(original, Modifier.fillMaxWidth(), color = main, fontSize = (18 * scale).sp, lineHeight = (26 * scale).sp, style = HebrewStyle)
+            else T(original, (18 * scale).sp, main, line = (26 * scale).sp)
+        }
+    }
+}
+
+@Composable
+private fun Player(state: AppState, actions: AppActions, s: History.Session) {
+    val p = LocalPalette.current
+    val total = s.seconds.toDouble().coerceAtLeast(1.0)
+    val pos = if (state.playing == s.id || state.playPosition > 0) state.playPosition else 0.0
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Lane("Собеседник", s.peaksOther, pos / total) { actions.play(s.id, it * total) }
+        if (s.sides == "both") Lane("Я", s.peaksMe, pos / total) { actions.play(s.id, it * total) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T(clock(pos), 13.sp, p.muted, modifier = Modifier.width(48.dp))
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Назад на 10 секунд") { actions.seek(s.id, -10.0) }, contentAlignment = Alignment.Center) {
+                    T("−10", 14.sp, p.text, FontWeight.Medium)
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(56.dp).clip(CircleShape).background(p.primary).clickable { actions.play(s.id, null) }
+                    .semantics { contentDescription = if (state.playing == s.id) "Пауза" else "Играть" }, contentAlignment = Alignment.Center) {
+                    Ico(if (state.playing == s.id) Icons.Pause else Icons.Play, p.onPrimary, 26.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Вперёд на 10 секунд") { actions.seek(s.id, 10.0) }, contentAlignment = Alignment.Center) {
+                    T("+10", 14.sp, p.text, FontWeight.Medium)
+                }
+            }
+            T(clock(total), 13.sp, p.muted, modifier = Modifier.width(48.dp), align = androidx.compose.ui.text.style.TextAlign.Right)
+        }
+    }
+}
+
+/** One side's loudness as bars; the played part in the main colour, a line marks where playing is. Tap to listen from there. */
+@Composable
+private fun Lane(label: String, peaks: ByteArray, played: Double, seek: (Double) -> Unit) {
+    val p = LocalPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Caps(label)
+        Canvas(Modifier.fillMaxWidth().height(36.dp).pointerInput(peaks.size) {
+            detectTapGestures { o -> seek((o.x / size.width).toDouble().coerceIn(0.0, 1.0)) }
+        }.semantics { contentDescription = "$label: дорожка записи, нажми, чтобы слушать с этого места" }) {
+            val bars = 60
+            val w = size.width / bars
+            for (i in 0 until bars) {
+                val from = i * peaks.size / bars
+                val to = maxOf(from + 1, (i + 1) * peaks.size / bars)
+                val v = if (peaks.isEmpty()) 4 else (from until minOf(to, peaks.size)).maxOfOrNull { peaks[it].toInt() } ?: 0
+                val h = maxOf(3f, size.height * v / 100f)
+                val color = if (i.toDouble() / bars < played) p.primary else p.outline
+                drawRoundRect(color, Offset(i * w + w * .2f, (size.height - h) / 2), Size(w * .6f, h), CornerRadius(w * .3f))
+            }
+            val x = (played * size.width).toFloat()
+            drawLine(p.text, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+        }
+    }
+}

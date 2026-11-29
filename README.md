@@ -13,7 +13,7 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
                     or before the first untranslated word waits too long; a pause or a sentence end closes the card
                                       │ the whole open sentence, its translation so far as a forced prefix
                                       ▼
-                    MiLMMT-46-4B GGUF ─► llama.cpp (CPU); stops at the next Hebrew word (AlignAtt),
+                    MiLMMT-46-1B GGUF ─► llama.cpp (CPU); stops at the next Hebrew word (AlignAtt),
                                       │ at a sentence end the Hebrew has not reached, or on a loop
                                       ▼
                     screen: Hebrew above (translated words bright), Russian below; it is only ever added to
@@ -21,9 +21,9 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
 
 | Part | Desktop | Android trial |
 | --- | --- | --- |
-| Recognition | zipformer2-66m streaming, sherpa-onnx | same model and hashes, sherpa-onnx 1.12.21 AAR, bundled in the APK (72 MB) |
+| Recognition | zipformer2-66m streaming, sherpa-onnx | same model and hashes, sherpa-onnx 2.0.3 AAR, bundled in the APK (72 MB) |
 | Pauses | Silero VAD | sherpa-onnx endpoint rules |
-| Translation | MiLMMT-46-4B 4-bit MLX | MiLMMT-46-4B v1.0 Q4_K_M or Q4_0 GGUF, llama.cpp, same prompt and stop tokens |
+| Translation | MiLMMT-46-4B 4-bit MLX | MiLMMT-46-1B v1.0 Q8_0 GGUF, llama.cpp on the CPU (4 threads), same prompt and stop tokens |
 | Live screen | `append_live.py`, `clause_mt.py` | `live/AppendLive.kt`, `live/ClauseMt.kt`, same rules |
 | Stop before the Hebrew | AlignAtt on 4 translation heads (mlx attention patched) | AlignAtt on the same heads (llama.cpp eval callback, flash attention off), or a word count |
 | Checks | weekday_guard, number_guard, menu_words, vocabulary | `live/WeekdayGuard.kt`, `NumberGuard.kt`, `MenuWords.kt`, `Vocabulary.kt` |
@@ -33,7 +33,7 @@ The translation model is not in the APK. The app downloads it once from the pinn
 revision (`ModelStore.kt`, SHA-256 checked), or it can be copied over adb:
 
 ```sh
-adb push MiLMMT-46-4B-v1.0.Q4_K_M.gguf /sdcard/Android/data/com.markin.hebrewlive/files/models/
+adb push MiLMMT-46-1B-v1.0.Q8_0.gguf /sdcard/Android/data/com.markin.hebrewlive/files/models/
 ```
 
 Then press **Проверить** in the app (it checks the SHA-256 once).
@@ -47,27 +47,31 @@ carries the settings it was translated with.
 
 | Switch | Values | Default |
 | --- | --- | --- |
-| Остановка (`alignatt`) | by attention (AlignAtt) / by a count of words (1.4 Russian words per Hebrew word + 1) | attention |
 | Ждать слово (`deadline`) | 2 / 3 / 4.5 s that the first untranslated word may wait | 3 s |
 | Контекст (`context`) | 0 / 1 / 2 previous sentences in the prompt | 1 |
 | Уточнения (`recheck`) | a closed sentence whose number or day differs from its Hebrew is translated again: «(Уточнение: …)» | on |
 | Уточнения внутри карточки (`recheck_split`) | the same for a sentence split off inside a card | off |
 | Дни недели, Числа, Меню «нажмите», Словарь | the desktop's checks and the owner's vocabulary | on |
-| Переводчик (`translator`) | MiLMMT-4B on the CPU / Gemma 4 E2B on the Tensor G5 NPU / Gemma 4 E2B on the GPU / Gemma 4 E4B on the GPU | MiLMMT-4B |
 
 The defaults come from a replay of a recorded call (below): with the desktop's 4.5 s and 2 sentences the
 translator was busy almost all the time on a long sentence, and the lag grew.
 
-## Gemma 4 on the NPU and the GPU
+## One translator: MiLMMT-1B Q8_0 on the CPU
 
-**Переводчик** on the control panel switches the translator, also during a recording: the new one is loaded
-next to the old one and takes over between two calls. The Gemma files are Google's LiteRT-LM builds from Hugging Face
-(`litert-community/gemma-4-E2B-it-litert-lm`, `gemma-4-E4B-it-litert-lm`, pinned revisions, SHA-256 checked,
-`ModelStore.GEMMAS`): `gemma-4-E2B-it_Google_Tensor_G5.litertlm` is compiled ahead of time for the G5 NPU, the
-`-gpu` files run on the GPU. `GemmaTranslator` runs them through `com.google.ai.edge.litertlm:litertlm-android` and
-`litert-npu-runtime-google-tensor`. The live screen's prompt goes in as one Gemma turn, and the translation shown so
-far opens the model's answer, so Gemma continues it as MiLMMT does. Gemma gives no attention, so AlignAtt falls back
-to the word count. The journal's `mt` lines carry `backend` and `session_ms`.
+The translator is MiLMMT-46-1B through llama.cpp on the CPU, 4 threads, the stop by attention (AlignAtt): the Q8_0
+GGUF from `mradermacher/MiLMMT-46-1B-v1.0-GGUF` (pinned revision, 1.07 GB, SHA-256 checked). The panel has no
+translator settings since 0.9.4 (Igor, 27.11). Q4_0 made on the phone (0.9.0–0.9.3) was 15 % faster on the phone
+(24.5 against 21 tokens/s on the first phrase) and worse in names, so it went.
+
+The GPU was tried in 0.9.0–0.9.2 through llama.cpp's Vulkan backend and dropped: on the Pixel 10's PowerVR
+(D-Series DXT-48-1536) the output was right only with every step serialized, 3.3 tokens/s against 36 on the CPU;
+otherwise garbage, and test-backend-ops failed in many ops. Google's LiteRT-LM GPU build of Gemma 4 gave garbage too.
+
+Each load translates one check phrase and shows the result. When it is not Russian (most letters not Cyrillic), the
+new translator is dropped and the old one stays. The journal's `mt_loaded` line has the phrase and the output.
+
+Earlier versions' files (MiLMMT-4B, Gemma 4 LiteRT-LM, the NPU build) are left in the models folder until the owner
+presses **Удалить** under «Память телефона» and confirms.
 
 ## Vocabulary
 
@@ -83,12 +87,9 @@ user service: a separate process under the shell user that records `VOICE_DOWNLI
 desktop phone mode; `VOICE_CALL` if that fails) and passes 16 kHz PCM to the app through a pipe. The app
 switches to it when the phone enters a call and back to the microphone when the call ends.
 
-## Faster model and test builds
+## Test builds
 
-**Быстрая Q4_0** downloads the Q8_0 GGUF (4.13 GB, SHA-256 checked) and requantizes it on the phone to Q4_0
-for every tensor (`--pure`), so that the ARM repacked kernels cover all of them; the Q8_0 file is deleted
-afterwards. **Замер перевода** tries 2 to 6 threads and keeps the fastest. `-Pkleidiai=true` builds the same
-app with Arm KleidiAI kernels in llama.cpp (`./scripts/fetch-deps.sh --kleidiai` first).
+`-Pkleidiai=true` builds the app with Arm KleidiAI kernels in llama.cpp (`./scripts/fetch-deps.sh --kleidiai` first).
 
 ## Build
 
