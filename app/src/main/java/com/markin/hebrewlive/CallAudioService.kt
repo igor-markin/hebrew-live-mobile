@@ -71,7 +71,7 @@ class CallAudioService() : ICallAudio.Stub() {
         try {
             rec.startRecording()
         } catch (e: Throwable) {
-            info = "${what}startRecording: $e"
+            info = "${what}startRecording: ${describe(e)}"
             rec.release()
             pipe.forEach { it.close() }
             return null
@@ -163,7 +163,7 @@ class CallAudioService() : ICallAudio.Stub() {
                 info = "источник $source, $rate Гц: не инициализирован"
             } catch (e: Throwable) {
                 Log.w(TAG, "open source $source at $rate Hz", e)
-                info = "источник $source, $rate Гц: $e"
+                info = "источник $source, $rate Гц: ${describe(e)}"
             }
         }
         return null
@@ -222,6 +222,17 @@ class CallAudioService() : ICallAudio.Stub() {
 
     companion object {
         private const val TAG = "HebrewLiveCall"
+
+        /** The error with its causes, so a reflection failure says what actually went wrong. */
+        fun describe(e: Throwable): String {
+            val parts = mutableListOf<String>()
+            var t: Throwable? = e
+            while (t != null && parts.size < 4) {
+                if (t !is java.lang.reflect.InvocationTargetException) parts += t.toString()
+                t = t.cause.takeIf { it !== t }
+            }
+            return parts.ifEmpty { listOf(e.toString()) }.joinToString(" ← ").take(400)
+        }
     }
 }
 
@@ -232,18 +243,28 @@ class CallAudioService() : ICallAudio.Stub() {
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi")
 internal object ShellEnv {
     private val activityThreadClass by lazy { Class.forName("android.app.ActivityThread") }
+    /**
+     * As scrcpy does: a bare ActivityThread made current, which is enough for a system context. Not systemMain(),
+     * which also attaches as the system process. Either one builds a Handler on the calling thread's looper.
+     */
     private val activityThread: Any by lazy {
-        activityThreadClass.getDeclaredMethod("currentActivityThread").invoke(null)
-            ?: activityThreadClass.getDeclaredMethod("systemMain").invoke(null)!!
+        activityThreadClass.getDeclaredMethod("currentActivityThread").invoke(null) ?: run {
+            val thread = activityThreadClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+            activityThreadClass.getDeclaredField("sCurrentActivityThread").apply { isAccessible = true }.set(null, thread)
+            thread
+        }
     }
     val systemContext: Context by lazy {
         activityThreadClass.getDeclaredMethod("getSystemContext").invoke(activityThread) as Context
     }
     @Volatile private var prepared = false
 
+    /** Creates the ActivityThread (on the main thread: see ShellMain) and the workarounds; once. */
     @Synchronized
     fun prepare() {
         if (prepared) return
+        activityThread
+        systemContext
         prepared = true
         attempt("configuration controller") {
             val controllerClass = Class.forName("android.app.ConfigurationController")

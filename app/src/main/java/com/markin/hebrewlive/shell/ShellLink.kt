@@ -76,6 +76,7 @@ object ShellLink {
         val s = ICallAudio.Stub.asInterface(binder)
         service = s
         serviceVersion = version
+        if (version == BuildConfig.VERSION_CODE) lastError = ""
         runCatching {
             binder.linkToDeath({
                 if (service?.asBinder() == binder) service = null
@@ -134,7 +135,7 @@ object ShellLink {
             val cmd = "setsid sh -c 'CLASSPATH=$apk exec app_process /system/bin --nice-name=hebrewlive_shell " +
                 "$main ${token(ctx)} ${BuildConfig.VERSION_CODE} $pkg' </dev/null >/dev/null 2>&1 & sleep 2; echo launched"
             val out = Adb.shell(ctx, cmd, 6_000)
-            val deadline = SystemClock.elapsedRealtime() + 10_000
+            val deadline = SystemClock.elapsedRealtime() + 20_000
             while (SystemClock.elapsedRealtime() < deadline &&
                 !(service?.asBinder()?.pingBinder() == true && serviceVersion == BuildConfig.VERSION_CODE)) {
                 Thread.sleep(150)
