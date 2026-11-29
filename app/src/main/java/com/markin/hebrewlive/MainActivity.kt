@@ -15,6 +15,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import com.markin.hebrewlive.live.Card
+import com.markin.hebrewlive.live.LiveSettings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -53,6 +55,7 @@ class MainActivity : Activity(), LiveEngine.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Trace.init(this)
+        restoreSettings()
         store = ModelStore(this)
         calls = CallAudio(this)
         engine = LiveEngine(assets, getSystemService(AudioManager::class.java), calls, File(getExternalFilesDir(null), "sessions"), this)
@@ -150,7 +153,18 @@ class MainActivity : Activity(), LiveEngine.Listener {
         })
 
         shareButton = button("Поделиться журналом") { onShare() }
-        root.addView(shareButton)
+        val panel = buildPanel().apply { visibility = View.GONE }
+        val panelButton = button("Пульт") {}
+        panelButton.setOnClickListener {
+            panel.visibility = if (panel.visibility == View.GONE) View.VISIBLE else View.GONE
+            panelButton.text = if (panel.visibility == View.GONE) "Пульт" else "Скрыть пульт"
+        }
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(shareButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.6f))
+            addView(panelButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        })
+        root.addView(panel)
 
         metrics = text(12f, MUTED).apply {
             typeface = Typeface.MONOSPACE
@@ -194,6 +208,65 @@ class MainActivity : Activity(), LiveEngine.Listener {
             currentModel() == FAST -> "Перейти на модель Q4_K_M"
             else -> "Перейти на быструю модель Q4_0"
         }
+    }
+
+    // ---------- control panel ----------
+
+    /** One switch of the panel: its journal name, its label, its values in the order a tap goes through them. */
+    private class Knob(val name: String, val label: String, val values: List<String>, val show: (String) -> String)
+
+    private val onOff: (String) -> String = { if (it == "true") "вкл" else "выкл" }
+    private val knobs = listOf(
+        Knob("alignatt", "Остановка", listOf("true", "false")) { if (it == "true") "по вниманию" else "по числу слов" },
+        Knob("deadline", "Ждать слово", listOf("2.0", "3.0", "4.5")) { it.removeSuffix(".0").replace('.', ',') + " с" },
+        Knob("context", "Контекст", listOf("0", "1", "2")) { "$it предл." },
+        Knob("recheck", "Уточнения", listOf("true", "false"), onOff),
+        Knob("recheck_split", "Уточнения внутри карточки", listOf("true", "false"), onOff),
+        Knob("weekdays", "Дни недели", listOf("true", "false"), onOff),
+        Knob("numbers", "Числа", listOf("true", "false"), onOff),
+        Knob("menu", "Меню «нажмите»", listOf("true", "false"), onOff),
+        Knob("vocabulary", "Словарь", listOf("true", "false"), onOff),
+    )
+
+    private fun current(knob: Knob): String {
+        val value = LiveSettings.snapshot()[knob.name].toString()
+        return knob.values.firstOrNull { it == value || it.toDoubleOrNull() != null && it.toDoubleOrNull() == value.toDoubleOrNull() } ?: value
+    }
+
+    /** Switches that take effect at once, also during a recording; each tap is written to the journal. */
+    private fun buildPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        var row: LinearLayout? = null
+        for ((i, knob) in knobs.withIndex()) {
+            if (i % 2 == 0) {
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                panel.addView(row)
+            }
+            val b = button("") {}
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            fun label() { b.text = "${knob.label}: ${knob.show(current(knob))}" }
+            label()
+            b.setOnClickListener {
+                val now = current(knob)
+                val next = knob.values[(knob.values.indexOf(now) + 1) % knob.values.size]
+                if (LiveSettings.set(knob.name, next)) {
+                    prefs().edit().putString("knob_${knob.name}", next).apply()
+                    Trace.event("settings", "changed" to knob.name, "from" to now, "to" to next, "settings" to LiveSettings.snapshot())
+                }
+                label()
+            }
+            row!!.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return panel
+    }
+
+    /** The panel's switches as they were left. */
+    private fun restoreSettings() {
+        for (knob in knobs) prefs().getString("knob_${knob.name}", null)?.let { LiveSettings.set(knob.name, it) }
+        Trace.event("settings", "changed" to null, "settings" to LiveSettings.snapshot())
     }
 
     private fun prefs() = getPreferences(MODE_PRIVATE)
@@ -456,11 +529,11 @@ class MainActivity : Activity(), LiveEngine.Listener {
         val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         val pss = android.os.Debug.getPss() / 1024
         val rtf = if (engine.asrAudioSeconds > 0) engine.asrComputeSeconds / engine.asrAudioSeconds else 0.0
-        val last = synchronized(engine.segments) { engine.segments.lastOrNull { it.translated } }
-        val mt = last?.stats?.let {
-            String.format(Locale.US, "перевод %.1f ток/с, первый токен %.2f с, после конца фразы %.2f с",
-                it.tokensPerSecond, it.firstTokenMs / 1000, (last.translatedMs - last.endedMs) / 1000.0)
-        } ?: "перевод —"
+        val lags = engine.lags.sorted()
+        val mt = if (lags.isEmpty()) "перевод —" else String.format(Locale.US,
+            "задержка перевода: в середине %.1f с, у 9 из 10 слов до %.1f с (слов %d)",
+            lags[lags.size / 2], lags[minOf(lags.size - 1, (lags.size * 9) / 10)], lags.size) +
+            (engine.lastStats?.let { String.format(Locale.US, ", %.1f ток/с", it.tokensPerSecond) } ?: "")
         val mic = when {
             !engine.isRecording -> "микрофон выключен"
             engine.silenced -> "⚠ ${engine.source}: Android глушит звук"
@@ -472,18 +545,22 @@ class MainActivity : Activity(), LiveEngine.Listener {
 
     // ---------- engine callbacks (any thread) ----------
 
-    override fun onSegment(segment: Segment) {
-        main.post { render(segment) }
+    override fun onCard(card: Card) {
+        // A snapshot on the engine's thread: the card keeps changing there.
+        val he = card.words.map { it.text }
+        val covered = card.covered
+        val ru = card.russianText()
+        val id = card.id
+        main.post { render(id, he, covered, ru) }
     }
 
     override fun onStatus(text: String) {
         main.post { status.text = text }
     }
 
-    /** One card per utterance: its clauses' Hebrew above, their Russian below; unfinished parts in grey. */
-    private fun render(seg: Segment) {
-        val key = if (seg.group != 0) seg.group else seg.id
-        val pair = views.getOrPut(key) {
+    /** One card per sentence: Hebrew above (words not translated yet in grey), Russian below; both only grow. */
+    private fun render(id: Int, hebrew: List<String>, covered: Int, russian: String) {
+        val pair = views.getOrPut(id) {
             val he = text(17f, MUTED).apply {
                 textDirection = View.TEXT_DIRECTION_RTL
                 gravity = Gravity.END
@@ -501,16 +578,11 @@ class MainActivity : Activity(), LiveEngine.Listener {
             })
             he to ru
         }
-        val parts = synchronized(engine.segments) { engine.segments.filter { (if (it.group != 0) it.group else it.id) == key } }
         val he = android.text.SpannableStringBuilder()
-        val ru = android.text.SpannableStringBuilder()
-        for (p in parts) {
-            append(he, p.hebrew, if (p.final) FG else MUTED)
-            // Final translation in white; a draft (open clause or unfinished translation) in grey.
-            append(ru, p.russian, if (p.translated) FG else MUTED)
-        }
+        append(he, hebrew.take(covered).joinToString(" "), FG)
+        append(he, hebrew.drop(covered).joinToString(" "), MUTED)
         pair.first.text = he
-        pair.second.text = ru
+        pair.second.text = russian
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 

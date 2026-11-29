@@ -3,8 +3,11 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -17,6 +20,15 @@
 
 namespace {
 
+// AlignAtt as on the desktop (src/hebrew_live/clause_mt.py): the translation heads of MiLMMT-46-4B from
+// AlignAtt4LLM, (layer, query head). llama.cpp has no call that hands out attention, but its eval callback
+// shows every layer's attention weights («kq_soft_max-<layer>») when flash attention is off.
+const int HEADS[][2] = {{11, 2}, {11, 3}, {6, 4}, {4, 2}};
+const int N_HEADS = 4;
+const int MARGIN = 1;          // ClauseGenerator(margin=1)
+const int WIDTH = 7;           // median filter over the Hebrew tokens (width=7)
+const float MIN_MASS = 0.03f;  // attention on the words not to be covered yet (min_mass=.03)
+
 struct Translator {
     llama_model *model = nullptr;
     llama_context *ctx = nullptr;
@@ -28,8 +40,103 @@ struct Translator {
     std::vector<llama_token> cached;
     // Stats of the last call: prompt tokens, prompt ms, generated tokens, generation ms, first token ms,
     // why it stopped (STOP_*), prompt tokens reused from the previous call.
-    double stats[7] = {0, 0, 0, 0, 0, 0, 0};
+    // 7: aligned Hebrew token of the last attention check, 8: its attention mass past the frontier,
+    // 9: Hebrew tokens this call may cover, 10: Hebrew tokens in the prompt, 11: attention checks.
+    double stats[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    int threads = 4;
+    int n_ctx = 2048;
+    bool attention = false;          // context built without flash attention, with the callback
+    bool watching = false;           // record the chosen heads in this forward pass
+    int n_kv = 0;                    // keys in the last record
+    std::vector<float> rows;         // N_HEADS x n_kv: the last query's attention in the chosen heads
+    int recorded = 0;                // heads recorded in this forward pass
 };
+
+// The eval callback: asked first which tensors it wants, then given each one after it is computed.
+bool attention_callback(ggml_tensor *t, bool ask, void *data) {
+    auto *tr = static_cast<Translator *>(data);
+    if (!tr->watching || std::strncmp(t->name, "kq_soft_max-", 12) != 0) return !ask;
+    int layer = std::atoi(t->name + 12);
+    bool wanted = false;
+    for (int i = 0; i < N_HEADS; ++i) wanted |= HEADS[i][0] == layer;
+    if (ask) return wanted && t->type == GGML_TYPE_F32;
+    if (!wanted) return true;
+    // [n_kv, n_tokens, n_head]: the row of the last token of the batch, the query that gives the next logits
+    const int n_kv = static_cast<int>(t->ne[0]);
+    const int64_t last = t->ne[1] - 1;
+    if (tr->n_kv != n_kv) {
+        tr->n_kv = n_kv;
+        tr->rows.assign(static_cast<size_t>(N_HEADS) * n_kv, 0.f);
+    }
+    for (int i = 0; i < N_HEADS; ++i) {
+        if (HEADS[i][0] != layer || HEADS[i][1] >= t->ne[2]) continue;
+        size_t offset = static_cast<size_t>(HEADS[i][1]) * t->nb[2] + static_cast<size_t>(last) * t->nb[1];
+        ggml_backend_tensor_get(t, tr->rows.data() + static_cast<size_t>(i) * n_kv, offset, n_kv * sizeof(float));
+        ++tr->recorded;
+    }
+    return true;
+}
+
+bool make_context(Translator *t, bool attention) {
+    if (t->ctx) llama_free(t->ctx);
+    t->cached.clear();
+    llama_context_params cparams = llama_context_default_params();
+    cparams.n_ctx = static_cast<uint32_t>(t->n_ctx);
+    cparams.n_batch = 512;
+    cparams.n_ubatch = 512;
+    cparams.n_threads = t->threads;
+    cparams.n_threads_batch = t->threads;
+    cparams.no_perf = true;
+    if (attention) {
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        cparams.cb_eval = attention_callback;
+        cparams.cb_eval_user_data = t;
+    }
+    t->ctx = llama_init_from_model(t->model, cparams);
+    t->attention = attention && t->ctx != nullptr;
+    return t->ctx != nullptr;
+}
+
+// The desktop median_filter over one head's row, edge-padded, then its argmax (the first maximum).
+int filtered_argmax(const std::vector<float> &row) {
+    const int n = static_cast<int>(row.size());
+    if (WIDTH <= 1 || n < 2) return static_cast<int>(std::max_element(row.begin(), row.end()) - row.begin());
+    const int pad = WIDTH / 2;
+    int best = 0;
+    float best_value = -1.f;
+    float window[WIDTH];
+    for (int j = 0; j < n; ++j) {
+        for (int k = 0; k < WIDTH; ++k) window[k] = row[std::min(n - 1, std::max(0, j - pad + k))];
+        std::nth_element(window, window + WIDTH / 2, window + WIDTH);
+        if (window[WIDTH / 2] > best_value) {
+            best_value = window[WIDTH / 2];
+            best = j;
+        }
+    }
+    return best;
+}
+
+// Whether the attention of the last forward pass reached a Hebrew token this call may not cover
+// (ClauseGenerator.generate: aligned >= frontier and mass >= min_mass).
+bool at_frontier(Translator *t, const std::vector<int> &positions, int accessible) {
+    if (t->recorded < N_HEADS || positions.empty() || positions.back() >= t->n_kv) return false;
+    std::vector<int> aligned(N_HEADS);
+    double mass = 0;
+    std::vector<float> row(positions.size());
+    for (int h = 0; h < N_HEADS; ++h) {
+        const float *keys = t->rows.data() + static_cast<size_t>(h) * t->n_kv;
+        for (size_t j = 0; j < positions.size(); ++j) row[j] = keys[positions[j]];
+        aligned[h] = filtered_argmax(row);
+        for (size_t j = static_cast<size_t>(accessible); j < positions.size(); ++j) mass += row[j];
+    }
+    mass /= N_HEADS;
+    std::sort(aligned.begin(), aligned.end());
+    const int median = aligned[(N_HEADS - 1) / 2];
+    t->stats[7] = median;
+    t->stats[8] = mass;
+    t->stats[11] += 1;
+    return median >= accessible + MARGIN && mass >= MIN_MASS;
+}
 
 enum Stop { STOP_EOS = 0, STOP_NEWLINE = 1, STOP_BUDGET = 2, STOP_CANCEL = 3, STOP_LISTENER = 4, STOP_ERROR = 5 };
 
@@ -110,15 +217,9 @@ Java_com_markin_hebrewlive_NativeTranslator_load(JNIEnv *env, jobject, jstring j
         delete t;
         return 0;
     }
-    llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = static_cast<uint32_t>(n_ctx);
-    cparams.n_batch = 512;
-    cparams.n_ubatch = 512;
-    cparams.n_threads = threads;
-    cparams.n_threads_batch = threads;
-    cparams.no_perf = true;
-    t->ctx = llama_init_from_model(t->model, cparams);
-    if (!t->ctx) {
+    t->threads = threads;
+    t->n_ctx = n_ctx;
+    if (!make_context(t, false)) {
         LOGE("context init failed");
         llama_model_free(t->model);
         delete t;
@@ -133,7 +234,19 @@ Java_com_markin_hebrewlive_NativeTranslator_load(JNIEnv *env, jobject, jstring j
 JNIEXPORT void JNICALL
 Java_com_markin_hebrewlive_NativeTranslator_setThreads(JNIEnv *, jobject, jlong handle, jint threads) {
     auto *t = reinterpret_cast<Translator *>(handle);
-    if (t) llama_set_n_threads(t->ctx, threads, threads);
+    if (!t) return;
+    t->threads = threads;
+    llama_set_n_threads(t->ctx, threads, threads);
+}
+
+// AlignAtt on or off: a new context (flash attention off and the callback, or the default), the model stays.
+JNIEXPORT jboolean JNICALL
+Java_com_markin_hebrewlive_NativeTranslator_setAttention(JNIEnv *, jobject, jlong handle, jboolean on) {
+    auto *t = reinterpret_cast<Translator *>(handle);
+    if (!t) return JNI_FALSE;
+    if (t->attention != static_cast<bool>(on) && !make_context(t, on) && !make_context(t, false)) return JNI_FALSE;
+    LOGI("attention %s", t->attention ? "on" : "off");
+    return t->attention ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
@@ -145,23 +258,28 @@ Java_com_markin_hebrewlive_NativeTranslator_cancel(JNIEnv *, jobject, jlong hand
 JNIEXPORT jdoubleArray JNICALL
 Java_com_markin_hebrewlive_NativeTranslator_lastStats(JNIEnv *env, jobject, jlong handle) {
     auto *t = reinterpret_cast<Translator *>(handle);
-    jdoubleArray out = env->NewDoubleArray(7);
-    if (t) env->SetDoubleArrayRegion(out, 0, 7, t->stats);
+    jdoubleArray out = env->NewDoubleArray(12);
+    if (t) env->SetDoubleArrayRegion(out, 0, 12, t->stats);
     return out;
 }
 
-// Translates `prompt` (already formatted). `listener.onText(String)` gets the whole text so far
-// after each complete character; returning false stops generation.
+// Translates `prompt` (already formatted). `listener.onText(String, boolean)` gets the whole text so far
+// after each complete character, and whether the attention that chose the last token reached a Hebrew word
+// this call may not cover; returning false stops generation.
+// `jbounds`: null, or the UTF-8 byte offsets in the prompt of the open sentence's Hebrew and of its words
+// (text start, text end, then start and end of each word split on ' '); `upto`: how many of those words
+// this call may cover. With both, and AlignAtt on, the attention is checked after every token.
 JNIEXPORT jstring JNICALL
 Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong handle, jstring jprompt,
-                                                     jint max_tokens, jboolean add_bos, jobject listener) {
+                                                     jint max_tokens, jboolean add_bos, jintArray jbounds, jint upto,
+                                                     jobject listener) {
     auto *t = reinterpret_cast<Translator *>(handle);
     if (!t) return env->NewStringUTF("");
     t->cancel = false;
     std::memset(t->stats, 0, sizeof(t->stats));
 
     jclass listener_class = env->GetObjectClass(listener);
-    jmethodID on_text = env->GetMethodID(listener_class, "onText", "(Ljava/lang/String;)Z");
+    jmethodID on_text = env->GetMethodID(listener_class, "onText", "(Ljava/lang/String;Z)Z");
 
     const double t0 = now_ms();
     std::string prompt = from_jstring(env, jprompt);
@@ -178,6 +296,43 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
         return env->NewStringUTF("");
     }
 
+    // The prompt tokens inside the Hebrew and the word each one belongs to, as ClauseGenerator.prompt does
+    // with the tokenizer's offsets: a token belongs to the word its last byte is in (a word's end included).
+    std::vector<int> positions;
+    int accessible = 0;
+    if (t->attention && jbounds != nullptr && upto >= 0) {
+        std::vector<jint> b(static_cast<size_t>(env->GetArrayLength(jbounds)));
+        env->GetIntArrayRegion(jbounds, 0, static_cast<jsize>(b.size()), b.data());
+        const int words = static_cast<int>(b.size() / 2) - 1;
+        std::string joined;
+        char buf[256];
+        for (int i = 0; i < n && words > 0; ++i) {
+            const int start = static_cast<int>(joined.size());
+            int len = llama_token_to_piece(t->vocab, tokens[i], buf, sizeof(buf), 0, true);
+            if (len > 0) joined.append(buf, static_cast<size_t>(len));
+            const int end = static_cast<int>(joined.size());
+            const int middle = std::max(start, end - 1);
+            if (middle < b[0] || middle >= b[1]) continue;
+            int index = words - 1;
+            for (int w = 0; w < words; ++w) {
+                if (b[2 + 2 * w] <= middle && middle < b[3 + 2 * w] + 1) {
+                    index = w;
+                    break;
+                }
+            }
+            positions.push_back(i);
+            if (index < upto) ++accessible;
+        }
+        if (joined != prompt) {
+            LOGE("token pieces differ from the prompt: no attention stop in this call");
+            positions.clear();
+        }
+        if (accessible >= static_cast<int>(positions.size())) positions.clear();   // all may be covered: no stop
+    }
+    t->stats[9] = accessible;
+    t->stats[10] = static_cast<double>(positions.size());
+    const bool watch = !positions.empty();
+
     // Keep the longest common prefix with what is already in the context; at least the last prompt
     // token is decoded again, because sampling needs its logits.
     llama_memory_t mem = llama_get_memory(t->ctx);
@@ -191,6 +346,8 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
     llama_sampler_reset(t->sampler);
     for (int i = keep; i < n; i += 512) {
         int len = std::min(512, n - i);
+        t->watching = watch && i + len == n;
+        t->recorded = 0;
         if (llama_decode(t->ctx, llama_batch_get_one(tokens.data() + i, len)) != 0) {
             LOGE("prompt decode failed");
             llama_memory_clear(mem, true);
@@ -200,6 +357,8 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
         }
         t->cached.insert(t->cached.end(), tokens.begin() + i, tokens.begin() + i + len);
     }
+    t->watching = false;
+    bool frontier = watch && at_frontier(t, positions, accessible);
     t->stats[6] = keep;
     const double t1 = now_ms();
     t->stats[0] = n;
@@ -233,10 +392,11 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
             break;
         }
         size_t complete = complete_utf8(text);
-        if (complete > emitted) {
+        // While attention is watched, every token is shown to the listener: the stop is decided per token.
+        if (complete > emitted || frontier) {
             emitted = complete;
             jstring partial = to_jstring(env, text.substr(0, complete));
-            jboolean keep = env->CallBooleanMethod(listener, on_text, partial);
+            jboolean keep = env->CallBooleanMethod(listener, on_text, partial, frontier ? JNI_TRUE : JNI_FALSE);
             env->DeleteLocalRef(partial);
             if (!keep) {
                 ++generated;
@@ -244,7 +404,12 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
                 break;
             }
         }
-        if (llama_decode(t->ctx, llama_batch_get_one(&id, 1)) != 0) {
+        t->watching = watch;
+        t->recorded = 0;
+        int failed = llama_decode(t->ctx, llama_batch_get_one(&id, 1));
+        t->watching = false;
+        frontier = watch && !failed && at_frontier(t, positions, accessible);
+        if (failed != 0) {
             LOGE("token decode failed");
             llama_memory_clear(mem, true);
             t->cached.clear();

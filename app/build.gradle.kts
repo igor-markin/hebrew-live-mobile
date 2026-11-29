@@ -5,6 +5,10 @@ plugins {
 
 // llama.cpp checkout used for the native translator (scripts/fetch-deps.sh pins the commit).
 val llamaSrc = rootProject.file("third_party/llama.cpp").absolutePath
+// -Pvocabulary=/path/vocabulary.json: the desktop app's word list, built into the APK. It holds family names,
+// so it is never in the repository; without it the app runs with an empty list.
+val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
+val vocabularyDir = layout.buildDirectory.dir("generated/vocabulary")
 // -Pkleidiai=true: Arm KleidiAI micro-kernels for Q4_0/Q8_0 (sources from scripts/fetch-deps.sh --kleidiai).
 val kleidiai = (project.findProperty("kleidiai") as String?) == "true"
 val kleidiaiSrc = rootProject.file("third_party/kleidiai").absolutePath
@@ -23,8 +27,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.5.0-pixel" + if (kleidiai) "-kleidiai" else ""
+        versionCode = 7
+        versionName = "0.6.0-pixel" + if (kleidiai) "-kleidiai" else ""
         ndk { abiFilters += listOf("arm64-v8a") }
         buildConfigField("boolean", "KLEIDIAI", kleidiai.toString())
         externalNativeBuild {
@@ -73,6 +77,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    sourceSets["main"].assets.srcDir(vocabularyDir)
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // Host replay of a recorded call (ReplayTest): -Preplay.events=… -Preplay.model=… -Preplay.lib=<dir of a host build>.
+        unitTests.all { test ->
+            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings").forEach { key ->
+                project.findProperty(key)?.let { test.systemProperty(key, it) }
+            }
+            project.findProperty("replay.lib")?.let { test.systemProperty("java.library.path", it) }
+            test.outputs.upToDateWhen { false }
+        }
+    }
+
     androidResources {
         // Keep the recognizer files uncompressed so sherpa-onnx can read them from assets quickly.
         noCompress += listOf("onnx", "txt")
@@ -91,9 +109,20 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
+val copyVocabulary = tasks.register<Copy>("copyVocabulary") {
+    into(vocabularyDir)
+    if (vocabularyFile != null) {
+        from(vocabularyFile) { rename { "vocabulary.json" } }
+    }
+}
+tasks.named("preBuild") { dependsOn(copyVocabulary) }
+
 dependencies {
     implementation(files("libs/sherpa-onnx-1.12.21.aar"))
     // Call audio through Shizuku (already running on the phone for the call recorder).
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    testImplementation("junit:junit:4.13.2")
+    // The real org.json for JVM tests (Android's is a stub there).
+    testImplementation("org.json:json:20240303")
 }
