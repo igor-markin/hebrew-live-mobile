@@ -209,6 +209,17 @@ class ScreensTest {
     }
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
     @Test fun settings() = shot("settings", ready(), "settings")
+
+    /** The lower half: models, the journal (one tap to Downloads), checks. */
+    @Test fun settingsJournal() {
+        shot("settings-models", ready().apply { modelsLine = "Модели: 1,4 ГБ"; logLine = "" }, "settings")
+        rule.onNodeWithText("Перевод с иврита").performScrollTo()
+        save("settings-models")
+        rule.onNodeWithText("Сохранить журнал").performScrollTo()
+        rule.onNodeWithText("Отправить").assertExists()
+        rule.onNodeWithText("Для отладки").performScrollTo()
+        save("settings-journal")
+    }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
     @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists() }
     @Test fun setupDark() = shot("setup-dark", firstRun(), "setup", dark = true)

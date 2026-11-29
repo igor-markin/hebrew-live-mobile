@@ -117,6 +117,8 @@ class AppState {
     var oldLine by mutableStateOf("")
     var oldBytes by mutableStateOf(0L)
     var sharing by mutableStateOf(false)
+    /** The last journal save: where it went, or why not. */
+    var logLine by mutableStateOf("")
     var version by mutableStateOf("")
 
     val ready: Boolean
@@ -149,6 +151,8 @@ interface AppActions {
     fun setKnob(name: String, value: String): Boolean = true
     fun knob(name: String): String = ""
     fun share() {}
+    /** Saves the journal to Downloads, no share sheet. */
+    fun saveLog() {}
     fun cleanup() {}
     fun nameOf(s: History.Session): String? = null
     fun play(id: String, at: Double?) {}

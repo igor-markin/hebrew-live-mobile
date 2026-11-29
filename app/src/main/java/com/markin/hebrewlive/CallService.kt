@@ -42,6 +42,11 @@ class CallService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SAVE_LOG) {
+            // from the notification: the journal goes to Downloads, the service goes on as it was
+            core.saveLog()
+            return START_STICKY
+        }
         mic = intent?.getBooleanExtra(EXTRA_MIC, false) == true
         foreground()
         onMode(audio.mode)
@@ -99,11 +104,17 @@ class CallService : Service() {
             s?.kind == "mic" -> "Перевожу с микрофона"
             else -> "Жду звонка: перевод включится сам"
         }
+        val saveLog = PendingIntent.getService(this, 1, Intent(this, CallService::class.java).setAction(ACTION_SAVE_LOG),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Hebrew Live")
             .setContentText(text)
             .setContentIntent(open)
+            .apply {
+                // not during a session: the journal is packed once its recording is closed
+                if (s == null) addAction(Notification.Action.Builder(null, "Сохранить журнал", saveLog).build())
+            }
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()
@@ -122,6 +133,7 @@ class CallService : Service() {
         private const val ID = 7
         private const val CHANNEL = "service"
         private const val EXTRA_MIC = "mic"
+        private const val ACTION_SAVE_LOG = "save_log"
 
         /** Runs the service when autostart is on or a session goes on, else stops it. */
         fun update(context: Context, mic: Boolean = false) {

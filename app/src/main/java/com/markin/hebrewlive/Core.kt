@@ -1126,26 +1126,37 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         Trace.event("test_call", "armed" to true)
     }
 
-    override fun share() {
+    /** Saves the journal to Downloads/Hebrew Live, nothing else (the settings, the notification's «Сохранить журнал»). */
+    override fun saveLog() = packLog(send = false)
+
+    /** The same, then the share sheet. */
+    override fun share() = packLog(send = true)
+
+    private fun packLog(send: Boolean) {
+        if (state.sharing) return
         if (engine.isRecording) {
-            state.status = "Сначала останови перевод, чтобы запись сессии закрылась"
+            state.logLine = "Сначала останови перевод, чтобы запись сессии закрылась"
             return
         }
         state.sharing = true
-        state.status = "Собираю журнал…"
+        state.logLine = "Собираю журнал…"
         thread(name = "share") {
             try {
-                val (uri, bytes) = Trace.pack(sessionsDir)
+                val (saved, bytes) = Trace.pack(sessionsDir)
                 main.post {
                     state.sharing = false
-                    state.status = "Журнал в «Загрузках», ${"%.1f".format(Locale.US, bytes / 1e6)} МБ до сжатия"
-                    shareFile?.invoke(uri, "application/zip", "Журнал Hebrew Live")
+                    state.logLine = "Сохранён: Загрузки/${Trace.LOG_FOLDER}/${saved.name}, ${"%.1f".format(Locale.US, bytes / 1e6)} МБ до сжатия"
+                    state.note = "Журнал сохранён в «Загрузки/${Trace.LOG_FOLDER}»"
+                    // also when pressed in the notification, with no window of the app in front
+                    if (!send) android.widget.Toast.makeText(app, "Журнал Hebrew Live сохранён в «Загрузки/${Trace.LOG_FOLDER}»", android.widget.Toast.LENGTH_SHORT).show()
+                    if (send) shareFile?.invoke(saved.uri, "application/zip", "Журнал Hebrew Live")
                 }
             } catch (e: Throwable) {
                 Trace.error("share_error", e)
                 main.post {
                     state.sharing = false
-                    state.status = "Журнал не собрался: ${e.message}"
+                    state.logLine = "Журнал не собрался: ${e.message}"
+                    if (!send) android.widget.Toast.makeText(app, "Журнал не собрался: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }
