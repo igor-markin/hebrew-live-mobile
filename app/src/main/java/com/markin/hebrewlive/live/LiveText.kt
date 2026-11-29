@@ -114,8 +114,17 @@ object LiveText {
      * здравствуйте»), not part of the name («Шломо»). A comma before it says so to the translator (both models,
      * Maccabi call 28.11). Only within the first [GREETING_AT] words and when the word before has no mark.
      */
-    /** The recognizer's known slips in names, fixed for the translator (Pixel 28.11: «מכבי פעם» for «מכבי פארם»). */
-    private val HEARD_AS = listOf(Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי פעם(?!\\p{L})") to "מכבי פארם")
+    /**
+     * The recognizer's known slips in names, fixed for the translator, word for word (the count of words stays):
+     * «מכבי פעם» for «מכבי פארם» (Pixel 28.11); «מכבי בן» before the greeting and «מכבי דנד» for «מכבי דנט»
+     * (calls 27–28.11, «Маккаби Бен-Шалом»).
+     */
+    private val HEARD_AS = listOf(
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי פעם(?!\\p{L})") to "מכבי פארם",
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי בן(?=,?\\s+שלום(?!\\p{L}))") to "מכבי דנט",
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי בן-(?=שלום(?!\\p{L}))") to "מכבי דנט-",
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי דנד(?!\\p{L})") to "מכבי דנט",
+    )
 
     fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }
 

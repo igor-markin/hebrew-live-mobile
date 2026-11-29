@@ -121,6 +121,7 @@ class LiveEngine(
                 }
                 // the output layer for the target language's tokens only (Igor 28.11); the switch off: all of it
                 t.target(if (LiveSettings.shortlist) lang else "")
+                if (t is Translator) t.guess = if (LiveSettings.guess) Translator.GUESS else 0
                 try {
                     t.generateRaw(prompt, maxTokens, bounds, upto, onText)
                 } finally {
@@ -130,7 +131,8 @@ class LiveEngine(
                         "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
                         "tok_per_s" to s.tokensPerSecond, "model" to t.modelName, "budget" to t.lastBudget,
                         "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
-                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks) + t.info()
+                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks, "passes" to s.passes, "guessed" to s.guessed,
+                        "taken" to s.taken) + t.info()
                 }
             }
 
@@ -145,6 +147,14 @@ class LiveEngine(
     val lags: List<Double> get() = live?.lagSnapshot() ?: emptyList()
 
     @Volatile private var recording = false
+    /**
+     * The session the audio loop belongs to. A loop stuck in a read when its session stopped (the call's audio stops
+     * coming when the call ends, Pixel 29.11) must not go on into the next session: two loops opening the call's audio
+     * in turn closed each other's stream every second, and the second call heard nothing.
+     */
+    @Volatile private var generation = 0
+    /** The call's audio the loop reads now: stop() closes it, so a read waiting for audio that no longer comes returns. */
+    @Volatile private var callInput: CallStream? = null
     private var audioThread: Thread? = null
     @Volatile var mode = Mode.MIC
         private set
@@ -264,6 +274,7 @@ class LiveEngine(
         if (recording) return
         this.mode = mode
         translating = true
+        val gen = ++generation
         recording = true
         sessionsDir.mkdirs()
         synchronized(this) {
@@ -293,13 +304,15 @@ class LiveEngine(
                 "foreign" to (foreignAsr != null), "lexicon" to !lexicon.empty,
             ))
         Trace.system("session_start")
-        audioThread = Thread({ audioLoop() }, "asr").apply { start() }
+        audioThread = Thread({ audioLoop(gen) }, "asr").apply { start() }
     }
 
     fun stop() {
         if (!recording && audioThread == null) return
         recording = false
+        callInput?.close()
         audioThread?.join(3000)
+        if (audioThread?.isAlive == true) Trace.event("audio_thread_stuck", "session" to sessionName)
         audioThread = null
         Trace.event("session_stop", "session" to sessionName, "audio_s" to samplesTotal.toDouble() / RATE,
             "asr_rtf" to if (asrAudioSeconds > 0) asrComputeSeconds / asrAudioSeconds else null)
@@ -365,18 +378,21 @@ class LiveEngine(
     }
 
 
-    private fun audioLoop() {
+    private fun audioLoop(gen: Int) {
         samplesTotal = 0L
         val append = live ?: return
+        /** This loop's session still runs. */
+        fun running() = recording && generation == gen
+        fun opened(): AudioInput? = open()?.also { if (it is CallStream) callInput = it }
         var input: AudioInput? = null
         // a call's audio may take a moment (or the shell process a restart): try again every 2 s while the session runs
-        while (recording) {
-            input = open()
+        while (running()) {
+            input = opened()
             if (input != null || mode == Mode.MIC) break
             Thread.sleep(2000)
         }
         if (input == null) {
-            recording = false
+            if (generation == gen) recording = false
             listener.onInput(null)
             Thread({ append.finish("no input") ; listener.onSessionDone(sessionName) }, "append-finish").start()
             return
@@ -403,7 +419,7 @@ class LiveEngine(
             append.streamReset()
         }
         try {
-            while (recording) {
+            while (running()) {
                 val n = input!!.read(chunk)
                 if (n < 0) {
                     // The stream ended (the shell process stopped): open it again while the session runs.
@@ -412,9 +428,9 @@ class LiveEngine(
                     listener.onStatus("Звук прервался, открываю снова")
                     listener.onInput(null)
                     var again: AudioInput? = null
-                    while (recording && again == null) {
+                    while (running() && again == null) {
                         Thread.sleep(1000)
-                        again = open()
+                        again = opened()
                     }
                     input = again ?: break
                     traceInput(input, "stream reopened")
@@ -506,12 +522,15 @@ class LiveEngine(
             append.collect(r.tokens, r.timestamps, streamStart, true, final = true, reason = "stopped")
         } finally {
             input?.close()
-            listener.onInput(null)
-            silenced = false
-            levelDb = -90.0
-            source = ""
+            if (callInput === input) callInput = null
             stream.release()
-            listener.onStatus("Пауза")
+            if (generation == gen) {   // a loop that outlived its session leaves the next one's screen alone
+                listener.onInput(null)
+                silenced = false
+                levelDb = -90.0
+                source = ""
+                listener.onStatus("Пауза")
+            }
         }
         // The rest of what was heard gets its last translation and final pass; the worker goes on after the stop.
         val name = sessionName

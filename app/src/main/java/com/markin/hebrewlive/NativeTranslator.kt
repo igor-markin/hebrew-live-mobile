@@ -25,9 +25,12 @@ object NativeTranslator {
      * language is written with; anything else (or "") the whole vocabulary. Returns the rows in use, 0 for all.
      */
     external fun setTarget(handle: Long, lang: String): Int
+    /** Tokens guessed from the earlier calls per forward pass (decoded with the next token, kept while greedy agrees); 0: off. */
+    external fun setGuess(handle: Long, tokens: Int)
     /**
      * prompt tokens, prompt ms, generated tokens, generation ms, first token ms, stop, reused tokens, aligned
-     * Hebrew token, attention mass past the frontier, Hebrew tokens the call may cover, Hebrew tokens, checks
+     * Hebrew token, attention mass past the frontier, Hebrew tokens the call may cover, Hebrew tokens, checks,
+     * forward passes of the generation, tokens guessed, guessed tokens taken
      */
     external fun lastStats(handle: Long): DoubleArray
     /**
