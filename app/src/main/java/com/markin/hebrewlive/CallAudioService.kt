@@ -27,6 +27,12 @@ class CallAudioService() : ICallAudio.Stub() {
         @Volatile var running = true
         fun stop() {
             running = false
+            // After a call ends the source gives nothing and the pump waits in read(): stop() wakes it, so the pipe
+            // closes and the app's read ends too (Pixel 29.11: the next call's session found the old loop still reading).
+            try {
+                record.stop()
+            } catch (_: Throwable) {
+            }
             pump.join(1000)
         }
     }

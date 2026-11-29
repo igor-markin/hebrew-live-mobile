@@ -135,10 +135,13 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
             else -> "звонок, обе стороны"
         }
 
+    @Volatile private var closed = false
+
     override fun read(out: ShortArray): Int {
         var got = 0
         while (got < bytes.size) {
-            val n = input.read(bytes, got, bytes.size - got)
+            // closed under the read by LiveEngine.stop(): the end of the stream, not an error
+            val n = try { input.read(bytes, got, bytes.size - got) } catch (e: java.io.IOException) { -1 }
             if (n < 0) return if (got == 0) -1 else got / 2
             got += n
         }
@@ -163,7 +166,12 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
             return silent
         }
 
+    /** Once: a second close (the loop's own after stop() closed it) must not stop a stream the next session opened. */
     override fun close() {
+        synchronized(this) {
+            if (closed) return
+            closed = true
+        }
         try {
             if (second) service.stopSecond() else service.stop()
         } catch (_: Throwable) {
