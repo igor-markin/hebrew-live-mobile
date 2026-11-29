@@ -99,6 +99,8 @@ object ShellLink {
 
     /** The first versionCode whose shell process can start its successor ([ICallAudio.relaunch]). */
     private const val RELAUNCH_SINCE = 42
+    /** How long after the app's start an automatic start waits for a running process's binder. */
+    private const val HANDOVER_MS = 8_000L
     /** The old process's version a relaunch was tried for: one try each, then adb. */
     @Volatile private var relaunchTried = 0
 
@@ -116,6 +118,9 @@ object ShellLink {
         }
         if (!Adb.isPaired(ctx)) return
         val now = SystemClock.elapsedRealtime()
+        // Just started (after an update the old process hands its binder over within a few seconds): wait for it,
+        // so that it can start the new one; adb comes only if it does not (29.11: adb went first, 0.6 s in).
+        if (!force && !alive && now - android.os.Process.getStartElapsedRealtime() < HANDOVER_MS) return
         val pause = minOf(60_000L shl minOf(failures, 4), 15 * 60_000L)
         if (!force && now - lastAttempt < pause) return
         // Wireless debugging off and no way to switch it on: nothing to try until the user does
