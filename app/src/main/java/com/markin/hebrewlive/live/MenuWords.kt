@@ -32,6 +32,14 @@ object MenuWords {
     // Not «הקש»: it also dictates a phone number («הקש אפס חמש ארבע», desktop cases).
     private val VERBS = setOf("הקישו", "להקיש", "הקישי", "לחצו", "לחץ", "לחצי", "בחרו", "בחר", "בחרי")
     private val SIX = Regex("ה?קישוש+י*ש+")
+    /**
+     * A menu's «ל» («for») heard as another prefix, only before the word that follows it in menus: «בשירות בשפה
+     * העברית» for «לשירות בשפה העברית», «כפעולות עצמאיות» for «לפעולות עצמאיות» (Maccabi *3555, Pixel 28–29.11).
+     */
+    private val FOR = mapOf(
+        "בשירות" to ("לשירות" to "בשפה"), "ושירות" to ("לשירות" to "בשפה"),
+        "כפעולות" to ("לפעולות" to "עצמאיות"),
+    )
     private val JOINED = Regex("(\\S+?)-(\\S+)")
     private val TWO_DIGITS = Regex("[0-9]{1,2}")
 
@@ -66,6 +74,9 @@ object MenuWords {
             } else if (beforeNumber && i > 0 && core(words[i - 1]) in (SPLIT[core] ?: emptySet())) {
                 out[i - 1] = "אנא"
                 out[i] = "הקישו"
+            }
+            FOR[core]?.let { (to, next) ->
+                if (i + 1 < words.size && core(words[i + 1]) == next) out[i] = word.replace(core, to)
             }
             if (press && i > 0 && core(words[i - 1]) in PLEASE && out[i - 1] == words[i - 1]) {
                 out[i - 1] = "אנא" + tail(words[i - 1])
