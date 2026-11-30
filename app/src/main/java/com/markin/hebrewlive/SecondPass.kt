@@ -34,12 +34,18 @@ object SecondPass {
      * in the user's turn, and what the Russian line already holds (the owner's words as earlier sentences) as the start
      * of the model's turn, so the model goes on from it as MiLMMT does. No thinking: the template's default.
      */
+    /** The system prompt the Mac measured Gemma 4 E4B with (chrF++ 62.1, 30.11); 0.19.1.4. */
+    const val GEMMA_SYSTEM = "You are a professional translator. Translate the user's Hebrew text into Russian. The Hebrew comes " +
+        "from automatic speech recognition and may lack punctuation. Keep all numbers, dates, times, prices and names. " +
+        "Output only the Russian translation, nothing else."
+
     fun chatPrompt(prompt: String): String {
         val cut = prompt.lastIndexOf("\nRussian:")
         val task = if (cut >= 0) prompt.substring(0, cut) else prompt
         val start = if (cut >= 0) prompt.substring(cut + "\nRussian:".length).trim() else ""
-        return "<bos><|turn>user\n$task\nAnswer with the Russian translation only, in one line.<turn|>\n<|turn>model\n" +
-            start
+        val h = task.lastIndexOf("Hebrew: ")
+        val he = if (h >= 0) task.substring(h + "Hebrew: ".length).trim() else task.trim()
+        return "<bos><|turn>system\n$GEMMA_SYSTEM<turn|>\n<|turn>user\n$he<turn|>\n<|turn>model\n" + start
     }
 
     /** The draft given to the model before a line: the 1B's words as the model would write them. */
