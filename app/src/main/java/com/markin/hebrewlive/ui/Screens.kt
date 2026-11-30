@@ -97,6 +97,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 top == "history" -> HistoryScreen(state, actions, ::go)
                 top.startsWith("call:") -> CallScreen(state, actions, top.removePrefix("call:"), ::back)
                 top == "settings" -> SettingsScreen(state, actions, ::go)
+                top.startsWith("settings/") -> SettingsPage(state, actions, top.removePrefix("settings/"), ::go, ::back)
                 top == "setup" -> SetupScreen(state, actions, ::back)
                 top == "debug" -> DebugScreen(state, actions, ::back)
             }
@@ -312,103 +313,163 @@ fun HistoryScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 
 // ---------------------------------------------------------------- Настройки
 
+/** The sections of the settings (0.19.1.1, Igor 30.11: «всё в кучу»): route, icon, name. */
+private val SECTIONS = listOf(
+    Triple("calls", Icons.Phone, "Звонки"),
+    Triple("translation", Icons.Translate, "Перевод"),
+    Triple("records", Icons.Mic, "Записи"),
+    Triple("models", Icons.Layers, "Модели"),
+    Triple("speed", Icons.Gauge, "Скорость"),
+    Triple("log", Icons.Doc, "Журнал"),
+)
+
+/** The first page: one row per section, with what is in it now. */
 @Composable
 fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Header("Настройки")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            SectionTitle("Звонки")
-            SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
-            SwitchRow("Панель поверх звонилки", if (state.overlayAllowed) "Последние строки и меню над звонилкой"
-            else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
-                if (it && !state.overlayAllowed) actions.requestOverlay()
-                actions.setPref("overlay", it.toString())
-            }
-            SettingRow("Звук звонка", when (state.callAccess) {
-                CallAccessUi.READY -> "Работает"
-                CallAccessUi.STARTING -> "Запускается…"
-                CallAccessUi.NOT_PAIRED -> "Не настроен: нужно один раз связать с отладкой по Wi-Fi"
-                CallAccessUi.OFF -> "Выключен: нужно запустить"
-            }, onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
-
-            SectionTitle("Перевод")
-            SwitchRow("Чистовик", "Перевести карточку целиком, когда процессор свободен", state.finalPass) { actions.setPref("final_pass", it.toString()) }
-            SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
-            ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
-                listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
-            SettingRow("Словарь имён и слов", state.vocabularyLine.ifEmpty { "Загружается" })
-
-            SectionTitle("Записи")
-            SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
-            ChoiceRow("Хранить записи", "Текст перевода остаётся навсегда", state.keepDays,
-                listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
-
-            SectionTitle("Модели")
-            ModelsBlock(state, actions)
-            PackBlock(state, actions)
-            SettingRow("Занято на телефоне", state.modelsLine)
-            if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T(state.oldLine, 14.sp, p.muted)
-                Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
-            }
-
-            SectionTitle("Скорость")
-            SpeedBlock(state, actions)
-
-            SectionTitle("Журнал")
-            LogBlock(state, actions)
-
+            for ((route, icon, title) in SECTIONS) SectionRow(icon, title, sectionHint(state, route)) { go("settings/$route") }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.outlineSoft)
-            SettingRow("Проверить разрешения", "Микрофон, звук звонка, панель, уведомления, пробный звонок", onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
-            SettingRow("Для отладки", "Замеры, время ожидания, проверки перевода", onClick = { go("debug") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+            SectionRow(Icons.Lock, "Проверить разрешения", "Микрофон, звук звонка, панель, уведомления, пробный звонок") { go("setup") }
+            SectionRow(Icons.Gear, "Для отладки", "Замеры, время ожидания, проверки перевода") { go("debug") }
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
         }
         BottomNav("settings", go)
     }
 }
 
+private fun sectionHint(state: AppState, route: String): String = when (route) {
+    "calls" -> (if (state.autostart) "Автозапуск" else "Запуск вручную") + " · звук звонка: " + when (state.callAccess) {
+        CallAccessUi.READY -> "работает"
+        CallAccessUi.STARTING -> "запускается"
+        CallAccessUi.NOT_PAIRED -> "не настроен"
+        CallAccessUi.OFF -> "выключен"
+    }
+    "translation" -> "Чистовик, второй перевод, иврит и размер текста"
+    "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
+        else "Не записываются"
+    "models" -> state.modelsLine.ifEmpty { "Какая модель что делает, скачать и удалить" }
+    "speed" -> "KleidiAI, догадки, замер скорости"
+    else -> "Сохранить или отправить журнал"
+}
+
+/** One section of the settings, on its own page. */
+@Composable
+fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (String) -> Unit, back: () -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header(SECTIONS.firstOrNull { it.first == route }?.third ?: "Настройки", back = back)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            when (route) {
+                "calls" -> CallsBlock(state, actions, go)
+                "translation" -> TranslationBlock(state, actions)
+                "records" -> RecordsBlock(state, actions)
+                "models" -> ModelsBlock(state, actions)
+                "speed" -> SpeedBlock(state, actions)
+                "log" -> LogBlock(state, actions)
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Unit) {
+    val p = LocalPalette.current
+    SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
+    SwitchRow("Панель поверх звонилки", if (state.overlayAllowed) "Последние строки и меню над звонилкой"
+    else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
+        if (it && !state.overlayAllowed) actions.requestOverlay()
+        actions.setPref("overlay", it.toString())
+    }
+    SettingRow("Звук звонка", when (state.callAccess) {
+        CallAccessUi.READY -> "Работает"
+        CallAccessUi.STARTING -> "Запускается…"
+        CallAccessUi.NOT_PAIRED -> "Не настроен: нужно один раз связать с отладкой по Wi-Fi"
+        CallAccessUi.OFF -> "Выключен: нужно запустить"
+    }, onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+}
+
+@Composable
+private fun TranslationBlock(state: AppState, actions: AppActions) {
+    watch(state)
+    SectionTitle("Во время звонка")
+    SwitchRow("Чистовик", "Перевести карточку целиком, когда процессор свободен", state.finalPass) { actions.setPref("final_pass", it.toString()) }
+    SectionTitle("После звонка")
+    SwitchRow("Второй перевод", "Модель второго перевода переводит иврит звонка заново, точнее. " +
+        "Пока она работает, первая модель выгружена; новый звонок её останавливает",
+        actions.knob("second_pass") == "true") { actions.setKnob("second_pass", it.toString()) }
+    SectionTitle("На экране")
+    SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
+    ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
+        listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
+    SettingRow("Словарь имён и слов", state.vocabularyLine.ifEmpty { "Загружается" })
+}
+
+@Composable
+private fun RecordsBlock(state: AppState, actions: AppActions) {
+    SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
+    ChoiceRow("Хранить записи", "Текст перевода остаётся навсегда", state.keepDays,
+        listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
+}
+
 /**
- * The catalog (0.19.0): for each task its model, then every model with its state, button and, for a translator, its
- * shortlist. Models are loaded for a task and closed after it.
+ * Reads the tick inside the caller, so the caller is drawn again each second and after each switch and the values it
+ * reads through actions.knob() are fresh. Before 0.19.1.1 the rows were wrapped in key(tick), which built them anew each
+ * second and closed an open menu within a second (Igor 30.11).
+ */
+@Suppress("NOTHING_TO_INLINE")
+@Composable
+private inline fun watch(state: AppState) { state.tick }
+
+/**
+ * The catalog (0.19.0): for each task its model, then the models with their state and button. A spare model shows
+ * only once it is on the phone (0.19.1.1); the shortlists moved to «Скорость».
  */
 @Composable
 private fun ModelsBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     var deleting by remember { mutableStateOf<ModelSpec?>(null) }
-    key(state.tick) {
-        for (task in Catalog.TASKS) {
-            val have = Catalog.forTask(task).filter { it.id in state.downloaded }
-            val now = actions.knob("model:$task")
-            val later = Catalog.taskLater(task)
-            ChoiceRow(Catalog.taskTitle(task), later.ifEmpty { null }, now,
-                (have + listOfNotNull(Catalog.byId(now)?.takeIf { it !in have })).map { it.id to it.label + if (it.id in state.downloaded) "" else " (не скачана)" }) {
-                actions.chooseModel(task, it)
-            }
+    watch(state)
+    SectionTitle("Какая модель что делает")
+    for (task in Catalog.TASKS) {
+        val have = Catalog.forTask(task).filter { it.id in state.downloaded }
+        val now = actions.knob("model:$task")
+        val later = Catalog.taskLater(task)
+        ChoiceRow(Catalog.taskTitle(task), later.ifEmpty { null }, now,
+            (have + listOfNotNull(Catalog.byId(now)?.takeIf { it !in have })).map { it.id to it.label + if (it.id in state.downloaded) "" else " (не скачана)" }) {
+            actions.chooseModel(task, it)
         }
-        SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
-            actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
-        SwitchRow("Второй перевод после звонка", "После звонка модель второго перевода переводит его иврит заново, точнее. " +
-            "Пока она работает, первая модель выгружена; новый звонок её останавливает",
-            actions.knob("second_pass") == "true") { actions.setKnob("second_pass", it.toString()) }
     }
+    SectionTitle("Память")
+    if (state.memLine.isNotEmpty()) T(state.memLine, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
+        actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
+    if (state.canUnload) Btn("Выгрузить сейчас", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp,
+        container = p.secondaryBox, content = p.onSecondaryBox) { actions.unloadNow() }
+    SectionTitle("Файлы моделей")
     for (m in Catalog.ALL) {
         val ui = state.models[m.id] ?: ModelUi("", null, null, false)
+        if (m.spare && m.id !in state.downloaded && ui.progress == null) continue
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             T(m.label, 16.sp, p.text, FontWeight.Medium)
-            T(listOf(ui.line, m.note).filter { it.isNotBlank() }.joinToString(" · "), 13.sp, p.muted, line = 18.sp)
+            T(listOf(ui.line, if (m.spare) "Не используется, можно удалить" else m.note).filter { it.isNotBlank() }.joinToString(" · "),
+                13.sp, p.muted, line = 18.sp)
             ui.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
             ui.action?.let { label ->
                 if (label == "Удалить") Btn(label, icon = Icons.Trash, minHeight = 44.dp, container = p.secondaryBox, content = p.onSecondaryBox) { deleting = m }
                 else Btn(label, minHeight = 44.dp) { actions.modelAction(m.id) }
             }
         }
-        if (m.isTranslator) key(state.tick) {
-            ChoiceRow("Шортлист", "Выходной слой только для букв перевода: быстрее", actions.knob("shortlist:${m.id}"),
-                LiveSettings.SHORTLISTS.map { it to Speed.shortlistName(it).replaceFirstChar { c -> c.uppercase() } }) {
-                actions.setKnob("shortlist:${m.id}", it)
-            }
-        }
+    }
+    PackBlock(state, actions)
+    SectionTitle("Место")
+    SettingRow("Занято на телефоне", state.modelsLine)
+    if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T(state.oldLine, 14.sp, p.muted)
+        Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
     }
     deleting?.let { m ->
         AlertDialog(onDismissRequest = { deleting = null },
@@ -428,13 +489,18 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
         if (restartNeeded) ". Изменится после перезапуска приложения" else ". Ускоряет 4-битные модели на процессорах Arm",
         state.kleidiaiWanted) { actions.setKleidiai(it) }
     if (restartNeeded) Btn("Перезапустить приложение", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp) { actions.restartApp() }
-    key(state.tick) {
-        SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
-            actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
-        SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку: быстрее, где они совпадают",
-            actions.knob("draft_guess") == "true") { actions.setKnob("draft_guess", it.toString()) }
-    }
+    watch(state)
+    SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
+        actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
+    SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку: быстрее, где они совпадают",
+        actions.knob("draft_guess") == "true") { actions.setKnob("draft_guess", it.toString()) }
     val translators = Catalog.ALL.filter { it.isTranslator && it.id in state.downloaded }
+    if (translators.isNotEmpty()) SectionTitle("Шортлист: выходной слой только для букв перевода")
+    for (m in translators) ChoiceRow(m.label, null, actions.knob("shortlist:${m.id}"),
+        LiveSettings.SHORTLISTS.map { it to Speed.shortlistName(it).replaceFirstChar { c -> c.uppercase() } }) {
+        actions.setKnob("shortlist:${m.id}", it)
+    }
+    SectionTitle("Замер")
     var pick by rememberSaveable { mutableStateOf("") }
     val chosen = translators.firstOrNull { it.id == pick } ?: translators.firstOrNull()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -480,8 +546,9 @@ private fun LogBlock(state: AppState, actions: AppActions) {
         T(state.logLine.ifEmpty { "Файл ляжет в «Загрузки/Hebrew Live». Ещё быстрее: «Сохранить журнал» в уведомлении Hebrew Live." },
             13.sp, p.muted, line = 18.sp)
     }
+    watch(state)
     val wav = actions.knob("debug_wav") == "true"
-    key(state.tick) { SwitchRow("Звук сессий в журнале", "WAV каждой сессии, хранится неделю", wav) { actions.setKnob("debug_wav", it.toString()) } }
+    SwitchRow("Звук сессий в журнале", "WAV каждой сессии, хранится неделю", wav) { actions.setKnob("debug_wav", it.toString()) }
 }
 
 // ---------------------------------------------------------------- Первый запуск
@@ -627,6 +694,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Header("Для отладки", back = back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            watch(state)
             SectionTitle("Сейчас")
             if (state.status.isNotEmpty()) T(state.status, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
             Text(state.metrics + (if (state.lagLine.isNotEmpty()) "\n" + state.lagLine else "") +
@@ -647,7 +715,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Triple("vocabulary", "Словарь", "Имена и термины"),
             )) {
                 val on = actions.knob(name) == "true"
-                key(state.tick) { SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) } }
+                SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) }
             }
             SectionTitle("Журнал")
             LogBlock(state, actions)
@@ -656,6 +724,3 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
         }
     }
 }
-
-@Composable
-private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }

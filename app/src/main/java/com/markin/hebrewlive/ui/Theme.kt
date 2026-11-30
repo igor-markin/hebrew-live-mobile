@@ -142,5 +142,9 @@ object Icons {
     val Wave = icon("wave", "M4 12h2M9 12h2M14 12h2M19 12h1")
     val Stop = icon("stop", "M6 6h12v12H6z", filled = true)
     val Speaker = icon("speaker", "M11 5L6 9H3v6h3l5 4z", "M15.5 8.5a5 5 0 0 1 0 7")
+    val CaretDown = icon("caret", "M6 9l6 6 6-6")
+    val Phone = icon("phone", "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2")
+    val Gauge = icon("gauge", "M3.5 18a10 10 0 1 1 17 0", "M12 14l4-5")
+    val Doc = icon("doc", "M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z", "M14 3v5h5", "M9 13h6M9 17h6")
     val Pencil = icon("pencil", "M4 20h4L19 9l-4-4L4 16z", "M13.5 6.5l4 4")
 }

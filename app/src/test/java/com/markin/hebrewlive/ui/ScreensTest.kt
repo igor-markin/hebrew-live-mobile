@@ -34,6 +34,8 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
 class ScreensTest {
+    private val SETTINGS_MODELS = "settings/models"
+
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val now = System.currentTimeMillis()
@@ -138,14 +140,14 @@ class ScreensTest {
         val acts = object : AppActions {
             override fun speechAction(delete: Boolean) { pressed += delete; st.speechPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
         }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings") } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
         rule.waitForIdle()
         rule.onNodeWithText("Скачать").performScrollTo().performClick()
         rule.waitForIdle()
         org.junit.Assert.assertEquals(listOf(false), pressed)
         rule.onNodeWithText("Подключаюсь…").assertExists()
     }
-    @Test fun settingsLanguages() { shot("settings-languages", languages().apply { session = null }, "settings"); rule.onNodeWithText("Модель английского и русского").assertExists() }
+    @Test fun settingsLanguages() { shot("settings-languages", languages().apply { session = null }, SETTINGS_MODELS); rule.onNodeWithText("Модель английского и русского").performScrollTo().assertExists() }
     @Test fun menu() { shot("menu", inCall(), "menu"); rule.onNodeWithText("звучит сейчас").assertExists() }
     @Test fun menuXl() = shot("menu-xl", inCall(), "menu", font = 2f)
     @Test fun history() = shot("history", ready(), "history")
@@ -243,19 +245,28 @@ class ScreensTest {
         assertEquals(listOf("second ${mic.id}"), got)
     }
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
-    @Test fun settings() = shot("settings", ready(), "settings")
+    /** 0.19.1.1: the first page is a list of sections with icons; a tap opens the section. */
+    @Test fun settings() {
+        shot("settings", ready(), "settings")
+        for (t in listOf("Звонки", "Перевод", "Записи", "Модели", "Скорость", "Журнал")) rule.onNodeWithText(t).assertExists()
+        rule.onNodeWithText("Модели").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Какая модель что делает").assertExists()
+        save("settings-models-page")
+    }
+    @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
+    @Test fun settingsCalls() { shot("settings-calls", ready(), "settings/calls"); rule.onNodeWithText("Автозапуск на звонке").assertExists() }
+    @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Второй перевод").assertExists() }
+    @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
 
-    /** The lower half: models, the journal (one tap to Downloads), checks. */
+    /** The journal: one tap to Downloads. */
     @Test fun settingsJournal() {
-        shot("settings-models", ready().apply { modelsLine = "Модели: 1,4 ГБ"; logLine = "" }, "settings")
-        rule.onNodeWithText("Перевод во время звонка").performScrollTo()
-        save("settings-models")
-        rule.onNodeWithText("Сохранить журнал").performScrollTo()
+        shot("settings-journal", ready().apply { logLine = "" }, "settings/log")
+        rule.onNodeWithText("Сохранить журнал").assertExists()
         rule.onNodeWithText("Отправить").assertExists()
-        rule.onNodeWithText("Для отладки").performScrollTo()
-        save("settings-journal")
     }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
+    @Test fun settingsModelsXl() = shot("settings-models-xl", catalog(), SETTINGS_MODELS, font = 2f)
 
     /** 0.19.0: the catalog with one model downloaded, one downloading; KleidiAI waiting for a restart; a speed test. */
     private fun catalog() = ready().apply {
@@ -270,15 +281,50 @@ class ScreensTest {
         benchHistory += "30.11 18:40 " + benchLine
     }
 
+    /** The models we use; a spare one (Q6_K, Gemma E2B, Qwen) only once it is on the phone. */
     @Test fun settingsCatalog() {
-        shot("settings-catalog", catalog(), "settings")
-        rule.onNodeWithText("Перевод во время звонка").performScrollTo()
-        save("settings-catalog")
-        rule.onNodeWithText("MiLMMT-4B Q6_K").performScrollTo()
+        shot("settings-catalog", catalog(), SETTINGS_MODELS)
+        rule.onNodeWithText("MiLMMT-4B Q4_K_M").performScrollTo()
         save("settings-catalog-2")
-        rule.onNodeWithText("Перезапустить приложение").performScrollTo()
-        save("settings-speed")
+        rule.onNodeWithText("MiLMMT-4B Q6_K").assertDoesNotExist()
+        rule.onNodeWithText("Qwen3.5-4B Q4_K_M").assertDoesNotExist()
+    }
+    /** «Память»: what is in memory now, and «Выгрузить сейчас» reaches the actions. */
+    @Test fun memoryBlock() {
+        val st = catalog().apply { memLine = "Сейчас в памяти: распознавание и MiLMMT-1B 8 бит. Приложение 1,1 ГБ, свободно на телефоне 5,8 ГБ из 16,0 ГБ"; canUnload = true }
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions { override fun unloadNow() { got += "unload" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
+        rule.onNodeWithText("Выгрузить сейчас").performScrollTo().performClick()
+        assertEquals(listOf("unload"), got)
+        save("settings-memory")
+    }
+    @Test fun spareModelOnThePhoneShows() {
+        shot("settings-spare", catalog().apply {
+            downloaded += "milmmt-4b-q6k"; models["milmmt-4b-q6k"] = ModelUi("Скачана, 3,2 ГБ", "Удалить", null, true)
+        }, SETTINGS_MODELS)
+        rule.onNodeWithText("MiLMMT-4B Q6_K").performScrollTo().assertExists()
+    }
+    @Test fun settingsSpeed() {
+        shot("settings-speed", catalog(), "settings/speed")
         rule.onAllNodesWithText("Замер скорости")[0].assertExists()
+        rule.onAllNodesWithText("MiLMMT-1B 8 бит")[0].assertExists()   // its shortlist
+    }
+
+    /** 0.19.1.1 (Igor 30.11): a menu stays open while the screen is redrawn each second, and its choice reaches the actions. */
+    @Test fun dropdownStaysOpen() {
+        val st = catalog()
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions {
+            override fun chooseModel(task: String, id: String) { got += "$task $id" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
+        rule.onNodeWithText("Перевод во время звонка").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("✓ MiLMMT-1B 8 бит").assertExists()
+        repeat(3) { st.tick++; rule.waitForIdle() }
+        rule.onNodeWithText("✓ MiLMMT-1B 8 бит").assertExists().performClick()
+        assertEquals(listOf("live milmmt-1b-q8"), got)
     }
 
     @Test fun speedTestReachesTheActions() {
@@ -288,7 +334,7 @@ class ScreensTest {
             override fun benchSpeed(id: String) { got += "bench $id" }
             override fun restartApp() { got += "restart" }
         }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings") } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/speed") } }
         rule.onNodeWithText("Перезапустить приложение").performScrollTo().performClick()
         rule.onAllNodesWithText("Замер скорости")[1].performScrollTo().performClick()
         rule.waitForIdle()

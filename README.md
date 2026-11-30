@@ -146,6 +146,14 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - The call's screen shows the 4B text, its speed and seconds, and «Сравнить с 1B» puts the live line under each one where it differs.
 - «Замер 1B + 4B одновременно» in Настройки: the 1B runs the speed test while the 4B translates the same phrases beside it; the line shows the 1B's speed, the 4B's seconds per phrase and the memory left with both loaded.
 
+### Settings by section (0.19.1.1)
+
+- Настройки opens on a list of sections, each with an icon and what is in it now: Звонки, Перевод, Записи, Модели, Скорость, Журнал; then Проверить разрешения and Для отладки. A tap opens the section on its own page (`settings/<section>`).
+- A choice (`ChoiceRow`) shows its value in an outlined field with a caret, and its menu stays open while the screen is redrawn each second: the rows read `state.tick` (`watch`) instead of being rebuilt by `key(tick)`, which closed an open menu within a second.
+- Модели has «Память»: which model is in memory now, the app's memory and the phone's free memory, and «Выгрузить сейчас» while a translator is loaded and idle.
+- Модели lists the models we use; a spare one (`ModelSpec.spare`: MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) shows only once it is on the phone, with «Не используется, можно удалить». The shortlists moved to Скорость.
+- Measured 30.11 on the Pixel: MiLMMT-4B as the live translator lags (a word 9.3 s late as a rule, the model busy 90 % of the call, against 2.6 s and 31 % for the 1B), so the 4B stays the second translation.
+
 ## Build
 
 ```sh
