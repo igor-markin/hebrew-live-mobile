@@ -16,6 +16,11 @@ object LiveSettings {
     /** Previous sentences given to the translator as context: each one is read again with every call. */
     @Volatile var context = 1
     /**
+     * Earlier sentences the second translation after a call gets (0.19.1.3, Igor 30.11 «без контекста»: on the Mac one
+     * sentence cost the 4B 5 chrF++; on the Maccabi menu of 30.11 21:06 it helped). 0 by default.
+     */
+    @Volatile var secondContext = 0
+    /**
      * The final pass: a closed card is translated once more as a whole when the translator is free, and that
      * replaces its draft once (Igor 28.11: the same 1B model, no 4B, no «(Уточнение: …)»).
      */
@@ -91,7 +96,8 @@ object LiveSettings {
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess, "translator" to translator,
-        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass) +
+        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass,
+        "second_context" to secondContext) +
         com.markin.hebrewlive.Catalog.ALL.filter { it.isTranslator }.associate { "shortlist:${it.id}" to shortlistOf(it.id) } +
         com.markin.hebrewlive.Catalog.TASKS.associate { "model:$it" to models[it] }
 
@@ -111,6 +117,7 @@ object LiveSettings {
             "draft_guess" -> draftGuess = value.toBooleanStrictOrNull() ?: return false
             "unload" -> unload = value.toBooleanStrictOrNull() ?: return false
             "second_pass" -> secondPass = value.toBooleanStrictOrNull() ?: return false
+            "second_context" -> secondContext = value.toIntOrNull()?.takeIf { it in 0..4 } ?: return false
             "guess" -> guess = value.toBooleanStrictOrNull() ?: return false
             "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
             "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false

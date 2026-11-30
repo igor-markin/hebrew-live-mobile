@@ -29,6 +29,19 @@ object SecondPass {
         s.secondSeconds = 0.0
     }
 
+    /**
+     * The translator's prompt as Gemma 4's chat (0.19.1.3, Igor 30.11 «проверь Gemma вместо 4b»): the task and the Hebrew
+     * in the user's turn, and what the Russian line already holds (the owner's words as earlier sentences) as the start
+     * of the model's turn, so the model goes on from it as MiLMMT does. No thinking: the template's default.
+     */
+    fun chatPrompt(prompt: String): String {
+        val cut = prompt.lastIndexOf("\nRussian:")
+        val task = if (cut >= 0) prompt.substring(0, cut) else prompt
+        val start = if (cut >= 0) prompt.substring(cut + "\nRussian:".length).trim() else ""
+        return "<bos><|turn>user\n$task\nAnswer with the Russian translation only, in one line.<turn|>\n<|turn>model\n" +
+            start
+    }
+
     /** The draft given to the model before a line: the 1B's words as the model would write them. */
     fun hintOf(draft: String): String = "Russian: $draft"
 
@@ -72,6 +85,8 @@ object SecondPass {
  */
 class DirectModel(private val t: Translator, private val modelId: String, private val stop: () -> Boolean,
                   private val calls: (MtStats) -> Unit) : RawModel {
+    /** An instruction model (Gemma): the prompt goes as its chat. */
+    private val chat = com.markin.hebrewlive.Catalog.byId(modelId)?.kind == "llm"
     @Volatile private var info: Map<String, Any?> = mapOf("stop" to "error")
 
     override fun target(lang: String) {
@@ -80,12 +95,13 @@ class DirectModel(private val t: Translator, private val modelId: String, privat
 
     override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
         try {
-            return t.generateRaw(prompt, maxTokens, bounds, upto) { text, frontier -> !stop() && onText(text, frontier) }
+            val p = if (chat) SecondPass.chatPrompt(prompt) else prompt
+            return t.generateRaw(p, maxTokens, if (chat) null else bounds, upto) { text, frontier -> !stop() && onText(text, frontier) }
         } finally {
             val s = t.lastStats
             calls(s)
-            info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "prompt_ms" to s.promptMs, "tokens" to s.tokens,
-                "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs, "passes" to s.passes, "taken" to s.taken, "model" to t.modelName) + t.info()
+            info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens, "prompt_ms" to s.promptMs, "tokens" to s.tokens,
+                "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs, "passes" to s.passes, "taken" to s.taken, "model" to t.modelName, "chat" to chat) + t.info()
         }
     }
 
