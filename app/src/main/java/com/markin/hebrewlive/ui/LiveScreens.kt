@@ -209,6 +209,9 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
         }
+        // the translator's speed in this session (0.19.0): to compare KleidiAI, the shortlist and the guesses on the phone
+        if (s != null && state.speedLine.isNotEmpty())
+            T(state.speedLine, 12.sp, p.muted, line = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
             if (cards.isEmpty()) item {
@@ -440,6 +443,10 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
             if (s.sides == "both" && !s.meDone) T("Твой голос переведётся, когда процессор освободится.", 13.sp, p.muted, line = 18.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             state.note?.let { T(it, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+            s.speed?.takeIf { !it.isEmpty }?.let { sp ->
+                T("Скорость перевода: ${com.markin.hebrewlive.Catalog.byId(sp.model)?.label ?: sp.model}, ${sp.switches()}. ${sp.line()}",
+                    12.sp, p.muted, line = 17.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any }).sortedBy { it.first }
                 if (events.isEmpty()) T("В этом звонке ничего не перевелось.", 16.sp, p.muted)

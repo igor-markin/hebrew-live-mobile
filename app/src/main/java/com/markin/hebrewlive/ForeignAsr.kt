@@ -7,7 +7,7 @@ import java.io.File
 /** JNI bridge to the sherpa-onnx C API for the English/Russian recognizer (app/src/main/cpp/foreign_jni.cpp). */
 object NativeForeign {
     init {
-        System.loadLibrary("hebrewlive")
+        System.loadLibrary("hebrewforeign")
     }
 
     external fun loadError(): String

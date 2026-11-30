@@ -9,44 +9,136 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * The translation model lives outside the APK, in the app's own external folder, so it can be
- * downloaded by the app or copied with `adb push` (android/README.md).
+ * One model of the catalog (0.19.0): a GGUF file at a pinned Hugging Face revision, its size and SHA-256, and the
+ * task it is for. A new model is a new line in [Catalog.ALL], no other code.
+ */
+data class ModelSpec(
+    val id: String,
+    /** As the settings show it. */
+    val label: String,
+    /** "mt": MiLMMT, the translator's prompt (Translator.plainPrompt); "llm": an instruction model (the call's summary). */
+    val kind: String,
+    /** The tasks it may be chosen for: "live", "second", "summary". */
+    val tasks: Set<String>,
+    val repo: String,
+    val revision: String,
+    val file: String,
+    val size: Long,
+    val sha256: String,
+    /** One line for the settings: why this one. */
+    val note: String = "",
+) {
+    val url: String get() = "https://huggingface.co/$repo/resolve/$revision/$file"
+    val isTranslator: Boolean get() = kind == "mt"
+}
+
+object Catalog {
+    /** The tasks, in the order the settings show them, and since which version each one runs. */
+    val TASKS = listOf("live", "second", "summary")
+
+    fun taskTitle(task: String) = when (task) {
+        "live" -> "Перевод во время звонка"
+        "second" -> "Второй перевод после звонка"
+        else -> "Разбор звонка"
+    }
+
+    /** What the task does now; empty when it already runs. */
+    fun taskLater(task: String) = when (task) {
+        "second" -> "Заработает в 0.19.1. Сейчас можно скачать модель и замерить её скорость."
+        "summary" -> "Заработает в 0.19.2. Сейчас можно только скачать модель."
+        else -> ""
+    }
+
+    // Revisions pinned 30.11.2026; sizes and SHA-256 from the Hugging Face API (LFS oid) of that revision.
+    val ALL = listOf(
+        ModelSpec("milmmt-1b-q8", "MiLMMT-1B 8 бит", "mt", setOf("live", "second"),
+            "mradermacher/MiLMMT-46-1B-v1.0-GGUF", "34df5efbe6592773ec168cc7b307728c08623472",
+            "MiLMMT-46-1B-v1.0.Q8_0.gguf", 1_069_305_536L, "e813418992ee1eae0d2859ca1a610b31ad19577078803aed4124dc9518f84b22",
+            "55,1 chrF++, 0,35 с на фразу (Mac, 30.11)"),
+        ModelSpec("milmmt-4b-q4km", "MiLMMT-4B Q4_K_M", "mt", setOf("live", "second"),
+            "mradermacher/MiLMMT-46-4B-v1.0-GGUF", "3d05b58ace3d89a89af0574cdc49c84567f33969",
+            "MiLMMT-46-4B-v1.0.Q4_K_M.gguf", 2_489_893_152L, "25424cbb5423afaa22b1b53bfb3d8aa116cfd84b5f8dcfa82363bfb3c4221ddf",
+            "62,0 chrF++ (+6,9 к 1B), 0,70 с на фразу (Mac, 30.11)"),
+        ModelSpec("milmmt-4b-q6k", "MiLMMT-4B Q6_K", "mt", setOf("live", "second"),
+            "mradermacher/MiLMMT-46-4B-v1.0-GGUF", "3d05b58ace3d89a89af0574cdc49c84567f33969",
+            "MiLMMT-46-4B-v1.0.Q6_K.gguf", 3_190_739_232L, "056d0c29d132a8f77a791720e8032b252c1d4af3c5696a132aaf85416c4fc00b",
+            "61,8 chrF++: не лучше Q4_K_M, файл больше (Mac, 30.11)"),
+        ModelSpec("gemma4-e4b-q4km", "Gemma 4 E4B Q4_K_M", "llm", setOf("summary"),
+            "unsloth/gemma-4-E4B-it-GGUF", "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
+            "gemma-4-E4B-it-Q4_K_M.gguf", 4_977_171_584L, "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+            "полнота фактов 85 %, 13 с на звонок (Mac, 30.11)"),
+        ModelSpec("gemma4-e2b-q4km", "Gemma 4 E2B Q4_K_M", "llm", setOf("summary"),
+            "unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f620751375812bb9faf2",
+            "gemma-4-E2B-it-Q4_K_M.gguf", 3_106_738_272L, "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+            "для слабого телефона: 72 %, 7,6 с (Mac, 30.11)"),
+        ModelSpec("qwen35-4b-q4km", "Qwen3.5-4B Q4_K_M", "llm", setOf("summary"),
+            "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523",
+            "Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888L, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+            "запасная: 80 %, иногда выдумывает адреса (Mac, 30.11)"),
+    )
+
+    /** The model each task starts with (the plan of 30.11). */
+    val DEFAULTS = mapOf("live" to "milmmt-1b-q8", "second" to "milmmt-4b-q4km", "summary" to "gemma4-e4b-q4km")
+
+    fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
+    fun byFile(name: String): ModelSpec? = ALL.firstOrNull { it.file == name }
+    fun forTask(task: String): List<ModelSpec> = ALL.filter { task in it.tasks }
+    val LIVE_DEFAULT: ModelSpec get() = byId(DEFAULTS.getValue("live"))!!
+}
+
+/**
+ * The models live outside the APK, in the app's own external folder, so they can be downloaded by the app or copied
+ * with `adb push` (README). Each file of [Catalog.ALL] is checked once (SHA-256) and marked `<file>.verified`.
  */
 class ModelStore(context: Context) {
     val folder: File = File(context.getExternalFilesDir(null), "models").apply { mkdirs() }
-    val file = File(folder, FILE_NAME)
-    private val part = File(folder, "$FILE_NAME.part")
-    private val verified = File(folder, "$FILE_NAME.verified")
 
-    @Volatile
-    var cancelled = false
+    /** Download or check in progress, by model id; set `true` in [cancelled] to stop it. */
+    val cancelled = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-    fun isReady(): Boolean = file.isFile && file.length() == SIZE && verified.isFile
+    fun file(m: ModelSpec) = File(folder, m.file)
+    private fun part(m: ModelSpec) = File(folder, m.file + ".part")
+    private fun verified(m: ModelSpec) = File(folder, m.file + ".verified")
+
+    fun isReady(m: ModelSpec): Boolean = file(m).let { it.isFile && it.length() == m.size } && verified(m).isFile
 
     /** A copied file of the right size that has not been checked yet. */
-    fun needsCheck(): Boolean = file.isFile && file.length() == SIZE && !verified.isFile
+    fun needsCheck(m: ModelSpec): Boolean = file(m).let { it.isFile && it.length() == m.size } && !verified(m).isFile
 
-    fun partialBytes(): Long = if (part.isFile) part.length() else 0L
+    fun partialBytes(m: ModelSpec): Long = part(m).let { if (it.isFile) it.length() else 0L }
 
     /** Checks the SHA-256 of a present file. `progress(done, total)`. */
-    fun verify(progress: (Long, Long) -> Unit): Boolean {
-        val ok = Downloads.sha256(file, progress) == SHA256
-        if (ok) verified.writeText(SHA256) else verified.delete()
+    fun verify(m: ModelSpec, progress: (Long, Long) -> Unit): Boolean {
+        val ok = Downloads.sha256(file(m), progress) == m.sha256
+        if (ok) verified(m).writeText(m.sha256) else verified(m).delete()
         return ok
     }
 
-    /** Downloads Q8_0 with resume, then checks SHA-256. Throws on failure. */
-    fun download(progress: (Long, Long) -> Unit) {
-        cancelled = false
-        Downloads.fetch(URL_STRING, SIZE, SHA256, file, { cancelled }, progress)
-        verified.writeText(SHA256)
+    /** Downloads with resume, then checks SHA-256. Throws on failure. */
+    fun download(m: ModelSpec, progress: (Long, Long) -> Unit) {
+        cancelled[m.id] = false
+        Downloads.fetch(m.url, m.size, m.sha256, file(m), { cancelled[m.id] == true }, progress)
+        verified(m).writeText(m.sha256)
     }
 
-    // ---- Files of earlier versions (MiLMMT-4B, Gemma, the NPU build, MiLMMT-1B Q4_0) ----
+    /** Deletes the model's files (and an unfinished download); returns the bytes freed. Only on the owner's press. */
+    fun delete(m: ModelSpec): Long {
+        var freed = 0L
+        for (f in listOf(file(m), part(m), verified(m))) {
+            val bytes = f.length()
+            if (f.isFile && f.delete()) freed += bytes
+        }
+        return freed
+    }
 
-    private val kept get() = setOf(file, part, verified).map { it.name }.toSet()
+    /** Bytes the catalog's models take now (downloaded and partial). */
+    fun usedBytes(): Long = Catalog.ALL.sumOf { m -> (if (file(m).isFile) file(m).length() else 0L) + partialBytes(m) }
 
-    /** Files in the models folder that this version does not use. */
+    // ---- Files of earlier versions (Gemma LiteRT-LM, the NPU build, MiLMMT-1B Q4_0) ----
+
+    private val kept: Set<String> get() = Catalog.ALL.flatMap { listOf(it.file, it.file + ".part", it.file + ".verified") }.toSet()
+
+    /** Files in the models folder that no model of the catalog uses. */
     fun oldFiles(): List<File> = folder.listFiles()?.filter { it.isFile && it.name !in kept }.orEmpty()
 
     /** Deletes [oldFiles]; returns the bytes freed. Only on the owner's press of the button. */
@@ -57,16 +149,6 @@ class ModelStore(context: Context) {
             if (f.delete()) freed += bytes
         }
         return freed
-    }
-
-    companion object {
-        // Pinned revision of mradermacher/MiLMMT-46-1B-v1.0-GGUF (static quants of xiaomi-research/MiLMMT-46-1B-v1.0).
-        const val REVISION = "34df5efbe6592773ec168cc7b307728c08623472"
-        const val FILE_NAME = "MiLMMT-46-1B-v1.0.Q8_0.gguf"
-        const val SIZE = 1_069_305_536L
-        const val SHA256 = "e813418992ee1eae0d2859ca1a610b31ad19577078803aed4124dc9518f84b22"
-        const val URL_STRING =
-            "https://huggingface.co/mradermacher/MiLMMT-46-1B-v1.0-GGUF/resolve/$REVISION/$FILE_NAME"
     }
 }
 
