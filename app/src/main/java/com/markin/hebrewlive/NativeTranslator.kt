@@ -1,10 +1,30 @@
 package com.markin.hebrewlive
 
-/** JNI bridge to llama.cpp (app/src/main/cpp/translator_jni.cpp). */
+/**
+ * JNI bridge to llama.cpp (app/src/main/cpp/translator_jni.cpp). The APK has the translator twice (0.19.0): without
+ * Arm KleidiAI (libhebrewlive.so) and with it (libhebrewlive_kleidiai.so). [kleidiai] chooses before the first use;
+ * a library once loaded stays for the process, so the switch in Настройки takes effect after a restart.
+ */
 object NativeTranslator {
+    /** Set by the app before anything touches this object (App.onCreate, from the saved switch). */
+    @Volatile var kleidiai = false
+    /** The library actually loaded: "hebrewlive" or "hebrewlive_kleidiai". */
+    val library: String
+
     init {
-        System.loadLibrary("hebrewlive")
+        var name = if (kleidiai) "hebrewlive_kleidiai" else "hebrewlive"
+        try {
+            System.loadLibrary(name)
+        } catch (e: UnsatisfiedLinkError) {
+            if (name == "hebrewlive") throw e
+            name = "hebrewlive"   // a build without the KleidiAI library: the plain one
+            System.loadLibrary(name)
+        }
+        library = name
     }
+
+    /** KleidiAI is in the library loaded now. */
+    val kleidiaiLoaded: Boolean get() = library == "hebrewlive_kleidiai"
 
     fun interface TextListener {
         /**
@@ -21,12 +41,16 @@ object NativeTranslator {
     /** AlignAtt on or off: a new context without flash attention and with the attention callback. True when on. */
     external fun setAttention(handle: Long, on: Boolean): Boolean
     /**
-     * The language of the next translations: "ru" or "he" compute the output layer only for the tokens that
+     * The language of the next translations: "ru", "ru+en" (Russian and Latin letters) or "he" compute the output layer only for the tokens that
      * language is written with; anything else (or "") the whole vocabulary. Returns the rows in use, 0 for all.
      */
     external fun setTarget(handle: Long, lang: String): Int
     /** Tokens guessed from the earlier calls per forward pass (decoded with the next token, kept while greedy agrees); 0: off. */
     external fun setGuess(handle: Long, tokens: Int)
+    /** A draft of the next call (prompt and another model's translation): its tokens join the guesses' sources. */
+    external fun hint(handle: Long, text: String)
+    /** Forgets the earlier calls (guesses) and the reused prompt: the next call starts clean. */
+    external fun forget(handle: Long)
     /**
      * prompt tokens, prompt ms, generated tokens, generation ms, first token ms, stop, reused tokens, aligned
      * Hebrew token, attention mass past the frontier, Hebrew tokens the call may cover, Hebrew tokens, checks,

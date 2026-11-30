@@ -44,6 +44,8 @@ class History(private val dir: File) {
         var transcript: String = "live",
         /** The language of the lines' translation (`Line.ru`): "ru", "en", "he"; "" when not translated. */
         var target: String = "ru",
+        /** The translator's speed in this session (0.19.0), null for older calls or when nothing was translated. */
+        var speed: Speed? = null,
     ) {
         val seconds: Long get() = maxOf(0L, (endMs - startMs) / 1000)
         /** The first translated sentence of the other side: the list's second line. */
@@ -62,6 +64,7 @@ class History(private val dir: File) {
             put("lang", lang)
             put("transcript", transcript)
             put("target", target)
+            speed?.let { put("speed", it.toJson()) }
             put("peaks_other", Base64.getEncoder().encodeToString(peaksOther))
             put("peaks_me", Base64.getEncoder().encodeToString(peaksMe))
             put("lines", JSONArray().apply {
@@ -86,6 +89,7 @@ class History(private val dir: File) {
                 s.lang = o.optString("lang", "auto")
                 s.transcript = o.optString("transcript", "live")
                 s.target = o.optString("target", "ru")
+                s.speed = Speed.fromJson(o.optJSONObject("speed"))
                 s.peaksOther = decode(o.optString("peaks_other"))
                 s.peaksMe = decode(o.optString("peaks_me"))
                 o.optJSONArray("lines")?.let { a ->

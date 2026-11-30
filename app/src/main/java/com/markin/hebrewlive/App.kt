@@ -9,6 +9,9 @@ import android.content.Intent
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName().endsWith(":restart")) return   // the restart's own process (Restart): no Core there
+        // Which translator library to load (with or without KleidiAI): chosen once per process, before anything loads it.
+        NativeTranslator.kleidiai = getSharedPreferences("app", MODE_PRIVATE).getBoolean("kleidiai", true)
         core = Core(this)
         CallService.update(this)
     }
