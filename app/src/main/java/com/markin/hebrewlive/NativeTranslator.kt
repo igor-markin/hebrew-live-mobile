@@ -6,13 +6,16 @@ package com.markin.hebrewlive
  * a library once loaded stays for the process, so the switch in Настройки takes effect after a restart.
  */
 object NativeTranslator {
-    /** Set by the app before anything touches this object (App.onCreate, from the saved switch). */
-    @Volatile var kleidiai = false
+    /**
+     * Wanted: KleidiAI. Kept in [LibraryChoice], not here: writing a property of this object runs its `init` first,
+     * which loaded the plain library before the saved switch arrived (0.19.0 on the Pixel: wanted on, loaded off).
+     */
+    val kleidiai: Boolean get() = LibraryChoice.kleidiai
     /** The library actually loaded: "hebrewlive" or "hebrewlive_kleidiai". */
     val library: String
 
     init {
-        var name = if (kleidiai) "hebrewlive_kleidiai" else "hebrewlive"
+        var name = if (LibraryChoice.kleidiai) "hebrewlive_kleidiai" else "hebrewlive"
         try {
             System.loadLibrary(name)
         } catch (e: UnsatisfiedLinkError) {
@@ -64,4 +67,9 @@ object NativeTranslator {
     external fun generate(handle: Long, prompt: String, maxTokens: Int, addBos: Boolean, bounds: IntArray?, upto: Int,
                           listener: TextListener): String
     external fun free(handle: Long)
+}
+
+/** The translator library to load, set by the app (App.onCreate) before [NativeTranslator] is first touched. */
+object LibraryChoice {
+    @Volatile var kleidiai = false
 }
