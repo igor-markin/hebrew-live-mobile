@@ -67,6 +67,48 @@ object SecondPass {
 }
 
 /**
+ * The second translation by an instruction model (0.19.1.3, Igor 30.11 «проверь Gemma вместо 4b»): Gemma 4 E4B
+ * translated the Mac set as well as MiLMMT-4B (62.1 against 62.0 chrF++, on the calls' phrases 49.8 against 41.2).
+ * Each line alone, in Gemma 4's chat template with the system prompt of that test; the raw prompt below gave the same
+ * text as llama-server's chat call on 15 of 15 phrases (Mac, 30.11).
+ */
+object LlmSecond {
+    const val SYSTEM = "You are a professional translator. Translate the user's Hebrew text into Russian. The Hebrew comes " +
+        "from automatic speech recognition and may lack punctuation. Keep all numbers, dates, times, prices and names. " +
+        "Output only the Russian translation, nothing else."
+
+    /** Where the model's answer starts: the draft given as a guess starts there too. */
+    const val ANSWER = "<|turn>model\n"
+
+    /** Gemma 4's template (enable_thinking off) with the BOS written out: the native call adds none. */
+    fun prompt(he: String): String = "<bos><|turn>system\n$SYSTEM<turn|>\n<|turn>user\n$he<turn|>\n$ANSWER"
+
+    /** The models this path is for: the Gemma 4 instruction models of the catalog. */
+    fun handles(m: ModelSpec): Boolean = m.kind == "llm" && m.id.startsWith("gemma4-")
+
+    /**
+     * As [SecondPass.translate], for one line at a time with no context. `call(prompt, budget)` gives the model's text;
+     * `hint`: the 1B's line as the guess, null without it.
+     */
+    fun translate(lines: List<History.Line>, call: (String, Int) -> String, hint: ((String) -> Unit)?, stop: () -> Boolean,
+                  progress: (Int, Int) -> Unit, done: (History.Line, String) -> Unit): Boolean {
+        val todo = lines.filter { it.ru2.isBlank() }.sortedWith(compareBy({ it.side }, { it.at }))
+        for ((n, l) in todo.withIndex()) {
+            if (stop()) return false
+            progress(n + 1, todo.size)
+            val he = LiveText.heardFix(l.he).let { if (MenuWords.enabled) MenuWords.fix(it) else it }
+            if (hint != null && l.ru.isNotBlank()) hint(ANSWER + l.ru)
+            // the desktop's budget for a phrase: 4 x source tokens + 32 (source tokens ~ chars / 3), within 96..512
+            val out = call(prompt(he), (4 * (he.length / 3 + 1) + 32).coerceIn(96, 512))
+            if (stop()) return false
+            val ru = LiveText.balanceQuotes(Translator.clean(out).split(Regex("\\s+")).filter { it.isNotEmpty() }).joinToString(" ")
+            done(l, ru.ifBlank { l.ru.ifBlank { "…" } })
+        }
+        return true
+    }
+}
+
+/**
  * A translator as [ClauseMt] sees it, outside the live engine: the second translation and the speed tests. Every call
  * goes to `calls` (its speed); `stop` ends a call at its next token.
  */

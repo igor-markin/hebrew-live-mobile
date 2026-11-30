@@ -1061,14 +1061,25 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                         Trace.event("second_${f["ev"]}", *f.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
                     }
                     Trace.system("second_loaded")
-                    complete = SecondPass.translate(lines, mt, if (draft) { h -> t.hint(h) } else null, LiveSettings.context, stop,
-                        { n, total -> main.post { state.secondWhat = "Второй перевод ${m.label}: $n из $total" } }) { l, ru ->
+                    val progress = { n: Int, total: Int -> main.post { state.secondWhat = "Второй перевод ${m.label}: $n из $total" }; Unit }
+                    val done = { l: History.Line, ru: String ->
                         main.post {
                             val i = s.lines.indexOfFirst { it.side == l.side && it.id == l.id }
                             if (i >= 0 && s.second == m.id) s.lines[i] = s.lines[i].copy(ru2 = ru)
                             state.historyVersion++
                         }
+                        Unit
                     }
+                    val hint: ((String) -> Unit)? = if (draft) { h -> t.hint(h) } else null
+                    complete = if (LlmSecond.handles(m)) {
+                        raw.target("ru")
+                        LlmSecond.translate(lines, { prompt, budget ->
+                            val out = raw.generateRaw(prompt, budget, null, -1) { _, _ -> true }
+                            Trace.event("second_mt", *(mapOf("why" to "second_llm", "prompt" to prompt, "out" to out, "limit" to budget) +
+                                raw.lastCallInfo()).map { it.key to it.value }.toTypedArray())
+                            out
+                        }, hint, stop, progress, done)
+                    } else SecondPass.translate(lines, mt, hint, LiveSettings.secondContext, stop, progress, done)
                 }
             } catch (e: Throwable) {
                 Trace.error("second_4b", e, "id" to s.id, "model" to m.id)

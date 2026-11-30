@@ -401,6 +401,8 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     SwitchRow("Второй перевод", "Модель второго перевода переводит иврит звонка заново, точнее. " +
         "Пока она работает, первая модель выгружена; новый звонок её останавливает",
         actions.knob("second_pass") == "true") { actions.setKnob("second_pass", it.toString()) }
+    ChoiceRow("Контекст второго перевода", "Сколько прошлых предложений видит модель второго перевода", actions.knob("second_context"),
+        listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("second_context", it) }
     SectionTitle("На экране")
     SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
     ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
@@ -492,7 +494,7 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
     watch(state)
     SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
         actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
-    SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку: быстрее, где они совпадают",
+    SwitchRow("Угадывать по черновику 1B", "Второй перевод берёт перевод 1B как догадку: быстрее, где они совпадают",
         actions.knob("draft_guess") == "true") { actions.setKnob("draft_guess", it.toString()) }
     val translators = Catalog.ALL.filter { it.isTranslator && it.id in state.downloaded }
     if (translators.isNotEmpty()) SectionTitle("Шортлист: выходной слой только для букв перевода")
@@ -516,7 +518,8 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
     }
     val live = Catalog.byId(actions.knob("model:live"))
     val second = Catalog.byId(actions.knob("model:second"))
-    if (live != null && second != null && live.id in state.downloaded && second.id in state.downloaded && live.id != second.id) {
+    if (live != null && second != null && live.id in state.downloaded && second.id in state.downloaded && live.id != second.id &&
+        second.isTranslator) {
         T("Две модели сразу: ${live.label} проходит замер, а ${second.label} в это время переводит те же фразы. " +
             "Видно, насколько замедлится перевод во время звонка и хватит ли памяти.", 13.sp, p.muted, line = 18.sp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
