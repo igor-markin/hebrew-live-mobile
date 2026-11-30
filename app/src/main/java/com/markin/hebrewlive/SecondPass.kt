@@ -1,7 +1,6 @@
 package com.markin.hebrewlive
 
 import com.markin.hebrewlive.live.ClauseMt
-import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.LiveText
 import com.markin.hebrewlive.live.MenuWords
 import com.markin.hebrewlive.live.RawModel
@@ -30,12 +29,6 @@ object SecondPass {
         s.secondSeconds = 0.0
     }
 
-    /** The context of a line: [LiveSettings.window] with `context` sentences. */
-    fun windowOf(pairs: List<Pair<String, String>>, context: Int): List<Pair<String, String>> {
-        if (!LiveSettings.contextPairs) return pairs.takeLast(context)
-        return LiveSettings.window(pairs) { it.first.length + it.second.length }
-    }
-
     /** The draft given to the model before a line: the 1B's words as the model would write them. */
     fun hintOf(draft: String): String = "Russian: $draft"
 
@@ -48,7 +41,7 @@ object SecondPass {
         val todo = lines.count { it.ru2.isBlank() }
         var n = 0
         for (side in lines.map { it.side }.distinct()) {
-            val pairs = ArrayList<Pair<String, String>>()
+            val pairs = ArrayDeque<Pair<String, String>>()
             for (l in lines.filter { it.side == side }.sortedBy { it.at }) {
                 if (stop()) return false
                 var ru = l.ru2
@@ -57,15 +50,15 @@ object SecondPass {
                     progress(n, todo)
                     val he = LiveText.heardFix(l.he).let { if (MenuWords.enabled) MenuWords.fix(it) else it }
                     if (hint != null && l.ru.isNotBlank()) hint(hintOf(l.ru))
-                    val r = mt.generate(he, "", windowOf(pairs, context), close = true, why = "second_4b")
+                    val r = mt.generate(he, "", pairs.toList(), close = true, why = "second_4b")
                     if (stop()) return false   // cut by a call: not a translation
                     ru = LiveText.balanceQuotes(r.words).joinToString(" ")
                     // nothing came back: the live translation stays the line's text (an empty ru2 would be tried again)
                     done(l, ru.ifBlank { l.ru.ifBlank { "…" } })
                 }
                 if (LiveText.saysSomething(ru)) {
-                    pairs.add(LiveText.asEnded(l.he) to LiveText.asEnded(ru))
-                    while (pairs.size > 64) pairs.removeAt(0)
+                    pairs.addLast(LiveText.asEnded(l.he) to LiveText.asEnded(ru))
+                    while (pairs.size > context) pairs.removeFirst()
                 }
             }
         }
@@ -91,7 +84,7 @@ class DirectModel(private val t: Translator, private val modelId: String, privat
         } finally {
             val s = t.lastStats
             calls(s)
-            info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens, "prompt_ms" to s.promptMs, "tokens" to s.tokens,
+            info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "prompt_ms" to s.promptMs, "tokens" to s.tokens,
                 "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs, "passes" to s.passes, "taken" to s.taken, "model" to t.modelName) + t.info()
         }
     }

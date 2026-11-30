@@ -704,12 +704,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             ChoiceRow("Ждать слово", "Сколько непереведённое слово ждёт перевода", actions.knob("deadline"),
                 listOf("1.5", "2.0", "3.0", "4.5").map { it to it.removeSuffix(".0").replace('.', ',') + " с" }) { actions.setKnob("deadline", it) }
             ChoiceRow("Контекст", "Сколько прошлых предложений видит переводчик", actions.knob("context"),
-                listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения", "4" to "4 предложения", "8" to "8 предложений",
-                    "16" to "16 предложений", "64" to "Весь звонок")) { actions.setKnob("context", it) }
-            SwitchRow("Контекст парами", "Каждое прошлое предложение отдельной парой иврит/перевод: начало запроса не меняется, " +
-                "модель читает только новую фразу (кэш). Включай после замера качества", actions.knob("context_pairs") == "true") {
-                actions.setKnob("context_pairs", it.toString())
-            }
+                listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("context", it) }
             ChoiceRow("Пауза в речи", "Тишина, которая закрывает фразу (с нового перевода)", actions.knob("pause"),
                 listOf("0.5", "0.8", "1.0", "1.2", "1.5").map { it to it.replace('.', ',') + " с" }) { actions.setKnob("pause", it) }
             SectionTitle("Проверки")
