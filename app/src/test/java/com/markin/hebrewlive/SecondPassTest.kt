@@ -122,7 +122,7 @@ class SecondPassTest {
 
     /** 0.19.1.3: Gemma 4 gets the translator's prompt as its chat; the Russian already there starts the model's turn. */
     @Test fun gemmaChat() {
-        assertEquals("<bos><|turn>user\nTranslate this from Hebrew to Russian:\nHebrew: שלום\nAnswer with the Russian translation only, in one line.<turn|>\n<|turn>model\n",
+        assertEquals("<bos><|turn>system\n${SecondPass.GEMMA_SYSTEM}<turn|>\n<|turn>user\nשלום<turn|>\n<|turn>model\n",
             SecondPass.chatPrompt("Translate this from Hebrew to Russian:\nHebrew: שלום\nRussian:"))
         assertTrue(SecondPass.chatPrompt("Translate this from Hebrew to Russian:\nHebrew: מכבי דנט. שלום\nRussian: Маккабидент.")
             .endsWith("<|turn>model\nМаккабидент."))

@@ -202,3 +202,7 @@ These files hold call audio and text: they stay on the phone until shared and mu
 
 Each session also writes `files/sessions/<time>.jsonl` (one line per closed card: Hebrew, Russian, why it
 closed, its audio times, the settings) and `<time>.wav` (16 kHz mono).
+
+## Gemma's system prompt (0.19.1.4)
+
+The second translation by Gemma 4 E4B uses the system prompt the Mac measured it with (chrF++ 62.1): the Hebrew line alone in the user's turn, the owner's words as the start of the model's turn. On the 21:06 call it fixed «позвоните 3» → «нажмите 3».
