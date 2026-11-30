@@ -1061,7 +1061,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                         Trace.event("second_${f["ev"]}", *f.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
                     }
                     Trace.system("second_loaded")
-                    complete = SecondPass.translate(lines, mt, if (draft) { h -> t.hint(h) } else null, LiveSettings.context, stop,
+                    complete = SecondPass.translate(lines, mt, if (draft) { h -> t.hint(h) } else null, LiveSettings.secondContext, stop,
                         { n, total -> main.post { state.secondWhat = "Второй перевод ${m.label}: $n из $total" } }) { l, ru ->
                         main.post {
                             val i = s.lines.indexOfFirst { it.side == l.side && it.id == l.id }

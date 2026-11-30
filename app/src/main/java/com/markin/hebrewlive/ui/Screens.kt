@@ -705,6 +705,8 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 listOf("1.5", "2.0", "3.0", "4.5").map { it to it.removeSuffix(".0").replace('.', ',') + " с" }) { actions.setKnob("deadline", it) }
             ChoiceRow("Контекст", "Сколько прошлых предложений видит переводчик", actions.knob("context"),
                 listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("context", it) }
+            ChoiceRow("Контекст второго перевода", "Сколько прошлых предложений видит модель второго перевода после звонка",
+                actions.knob("second_context"), listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("second_context", it) }
             ChoiceRow("Пауза в речи", "Тишина, которая закрывает фразу (с нового перевода)", actions.knob("pause"),
                 listOf("0.5", "0.8", "1.0", "1.2", "1.5").map { it to it.replace('.', ',') + " с" }) { actions.setKnob("pause", it) }
             SectionTitle("Проверки")

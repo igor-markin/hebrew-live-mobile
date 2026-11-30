@@ -154,6 +154,17 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - Модели lists the models we use; a spare one (`ModelSpec.spare`: MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) shows only once it is on the phone, with «Не используется, можно удалить». The shortlists moved to Скорость.
 - Measured 30.11 on the Pixel: MiLMMT-4B as the live translator lags (a word 9.3 s late as a rule, the model busy 90 % of the call, against 2.6 s and 31 % for the 1B), so the 4B stays the second translation.
 
+### KV cache and context (0.19.1.2)
+
+- The translator keeps the longest common start of the last prompt in its context (`translator_jni.cpp`, `reused_tokens` in the journal; the second translation's calls write it too from 0.19.1.2). On the Pixel 30.11, 36 % of the 1B's prompt tokens came from the cache: the open sentence sits before the Russian context, and everything after it is read again.
+- The context as pairs, one «Hebrew/Russian» line per earlier sentence (all of the prompt's start in the cache), was measured on the Mac 30.11 and dropped: chrF++ of the 1B fell from 50.6 to 28–30, the model translated the neighbouring sentence. More context in the present format is worse too (1 sentence 49.6, 2 47.7, 4 45.9); «Контекст: Нет» halves the prompt.
+
+### Second translation: Gemma and no context (0.19.1.3)
+
+- «Второй перевод после звонка» may be Gemma 4 E4B too (the summary's model, already on the phone): `DirectModel` sends the translator's prompt as Gemma 4's chat (`SecondPass.chatPrompt`: `<|turn>user … <turn|>`, the Russian already on the line starts the model's turn; it stops on `<turn|>`, id 106).
+- «Контекст второго перевода» (Для отладки, `second_context`, 0 by default; Igor 30.11): on the Mac one sentence of context cost MiLMMT-4B 5 chrF++ on 376 phrases; on the Maccabi menu of 30.11 21:06 it helped.
+- `SecondHostTest` runs the second translation of a recorded session on this computer through the host JNI build (`-Preplay.events=<session .jsonl> -Preplay.model=<GGUF> -Preplay.lib=<dir> -Preplay.settings=<catalog id>`).
+
 ## Build
 
 ```sh
