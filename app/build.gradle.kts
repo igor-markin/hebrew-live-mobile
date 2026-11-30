@@ -28,8 +28,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 51
-        versionName = "0.19.0.1-pixel"
+        versionCode = 52
+        versionName = "0.19.1-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {

@@ -67,6 +67,20 @@ object SpeedTest {
         return sum
     }
 
+    /**
+     * «1B + 4B одновременно» (0.19.1): the 1B's speed test with the 4B translating beside it. «MiLMMT-1B 8 бит рядом с
+     * MiLMMT-4B 4 бита: 1B 24,1 ток/с · …; 4B 6,2 ток/с, 12 фраз по 1,9 с; память: свободно 5,1 ГБ, с двумя моделями 2,4 ГБ»
+     */
+    fun parallelLine(live: String, small: Speed, big: String, bigSpeed: Speed, phrases: Int, bigSeconds: Double, freeBefore: Long,
+                     freeBoth: Long, low: Boolean): String {
+        val ru = Locale("ru")
+        val per = if (phrases > 0) String.format(ru, "%.1f", bigSeconds / phrases) else "—"
+        return "$live рядом с $big одновременно (${small.switches()}): 1B ${small.line()}; " +
+            "4B ${String.format(ru, "%.1f", bigSpeed.tokensPerSecond)} ток/с, $phrases фраз по $per с; " +
+            "память: свободно ${String.format(ru, "%.1f", freeBefore / 1024.0)} ГБ, с двумя моделями ${String.format(ru, "%.1f", freeBoth / 1024.0)} ГБ" +
+            if (low) ", телефон сообщил о нехватке памяти" else ""
+    }
+
     /** «MiLMMT-1B 8 бит (KleidiAI вкл, …): 31,2 ток/с · … · 40 вызовов за 14 с» */
     fun resultLine(label: String, s: Speed, seconds: Double): String =
         "$label (${s.switches()}): ${s.line()} · ${s.calls} вызовов, ${s.tokens} токенов, ${String.format(Locale("ru"), "%.0f", seconds)} с"

@@ -57,6 +57,8 @@ object LiveSettings {
      * runs of the live translation's text together with its next token and keeps them while greedy picks the same.
      */
     @Volatile var draftGuess = true
+    /** The second translation after a call (0.19.1): the «second» model translates the call's Hebrew again. */
+    @Volatile var secondPass = true
     /** Models are loaded for a task and closed after it: during a call only the recognizers and the live translator. */
     @Volatile var unload = true
     /**
@@ -89,7 +91,7 @@ object LiveSettings {
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess, "translator" to translator,
-        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload) +
+        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass) +
         com.markin.hebrewlive.Catalog.ALL.filter { it.isTranslator }.associate { "shortlist:${it.id}" to shortlistOf(it.id) } +
         com.markin.hebrewlive.Catalog.TASKS.associate { "model:$it" to models[it] }
 
@@ -108,6 +110,7 @@ object LiveSettings {
             "shortlist" -> shortlists[liveModel] = when (value) { "true" -> "ru"; "false" -> "off"; in SHORTLISTS -> value; else -> return false }
             "draft_guess" -> draftGuess = value.toBooleanStrictOrNull() ?: return false
             "unload" -> unload = value.toBooleanStrictOrNull() ?: return false
+            "second_pass" -> secondPass = value.toBooleanStrictOrNull() ?: return false
             "guess" -> guess = value.toBooleanStrictOrNull() ?: return false
             "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
             "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false

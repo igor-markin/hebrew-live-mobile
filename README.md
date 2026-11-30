@@ -138,6 +138,14 @@ goes to the screen, the journal (`bench_speed`) and `bench.txt`.
 1B and gives each draft to the measured model as its guess (`NativeTranslator.hint`: the tokens of the prompt and the
 draft join the earlier calls the guesses are looked up in). The second translation after a call uses it from 0.19.1.
 
+### Second translation after the call (0.19.1)
+
+- After a call, once my side is done, the «second» model (MiLMMT-4B Q4_K_M by default) translates every Hebrew line again, whole sentence, with the sentence before it on the same side as context. The live translator is closed first: one big model in memory at a time.
+- With «Угадывать по черновику 1B» the live (1B) translation of each line is given to the 4B as its guess (`hint`): where the two agree the 4B takes several tokens per pass.
+- A call that begins stops it at the next token; the lines done stay (`ru2` in the history), the rest follows after that call. It runs by itself for calls from the first start of 0.19.1 on; older calls have «Второй перевод (4B)» on the call's screen. Switch: «Второй перевод после звонка».
+- The call's screen shows the 4B text, its speed and seconds, and «Сравнить с 1B» puts the live line under each one where it differs.
+- «Замер 1B + 4B одновременно» in Настройки: the 1B runs the speed test while the 4B translates the same phrases beside it; the line shows the 1B's speed, the 4B's seconds per phrase and the memory left with both loaded.
+
 ## Build
 
 ```sh

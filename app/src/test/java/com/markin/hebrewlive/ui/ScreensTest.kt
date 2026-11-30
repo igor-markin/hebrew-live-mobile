@@ -212,6 +212,36 @@ class ScreensTest {
         rule.onNodeWithText("Перевод: нет").assertExists()
         rule.onNodeWithText("Привет, это я, звоню насчёт субботы.").assertExists()
     }
+    /** 0.19.1: the second translation (4B) is shown, its speed, and «Сравнить с 1B» puts the live line under it. */
+    @Test fun callSecondTranslation() {
+        val c = History.Session("20261130-190500", "call", now - 600_000, now - 600_000 + 60_000).apply {
+            lines += History.Line(1, "other", 2.0, "מכבי דנט, שלום", "«Маккаби Дент», привет.", true, ru2 = "«Маккаби Дент», здравствуйте.")
+            lines += History.Line(2, "other", 6.0, "התור נקבע ליום ראשון", "Очередь назначена на воскресенье.", true, ru2 = "Очередь назначена на воскресенье.")
+            second = "milmmt-4b-q4km"; secondDone = true; secondSeconds = 14.0
+            secondSpeed = com.markin.hebrewlive.Speed(model = "milmmt-4b-q4km", calls = 2, tokens = 20, genMs = 2000.0, passes = 12, firstMs = 400.0,
+                kleidiai = true, shortlist = "ru", guess = true, draft = true)
+        }
+        val st = ready().apply { history.clear(); history += c }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "call:${c.id}") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("«Маккаби Дент», здравствуйте.").assertExists()
+        rule.onNodeWithText("1B: «Маккаби Дент», привет.").assertDoesNotExist()
+        rule.onNodeWithText("Сравнить с 1B").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("1B: «Маккаби Дент», привет.").assertExists()
+        rule.onNodeWithText("1B: Очередь назначена на воскресенье.").assertDoesNotExist()   // the same: nothing to compare
+        save("call-second")
+    }
+    /** A call without it: «Второй перевод (4B)» reaches the actions. */
+    @Test fun callSecondButton() {
+        val got = mutableListOf<String>()
+        val st = ready().apply { history.clear(); history += mic }
+        val acts = object : AppActions { override fun secondPass(id: String) { got += "second $id" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${mic.id}") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Второй перевод (4B)").performScrollTo().performClick()
+        assertEquals(listOf("second ${mic.id}"), got)
+    }
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
     @Test fun settings() = shot("settings", ready(), "settings")
 
