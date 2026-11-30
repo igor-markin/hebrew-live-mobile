@@ -55,10 +55,7 @@ class ClauseMt(private val model: RawModel, private val vocabulary: () -> Vocabu
         }
         val heard = if (LiveSettings.vocabulary) vocabulary().heard(text) else emptyList()
         val terms = heard
-        val termPairs = terms.map { (he, ru) -> "$he." to "$ru." }
-        // pairs format: the owner's words after the earlier sentences, so they change only the end of the prompt
-        val withTerms = if (LiveSettings.contextPairs) pairs + termPairs else termPairs + pairs
-        var result = run(text, forced, withTerms, close, maxNew, emptyList(), why, frontier, upto)
+        var result = run(text, forced, terms.map { (he, ru) -> "$he." to "$ru." } + pairs, close, maxNew, emptyList(), why, frontier, upto)
         if (result.stop == "meta" && result.words.isEmpty() && pairs.isNotEmpty()) {
             // The model answered about the task, not with a translation; journal 20261127-195725: after a broken
             // word («נפרטים») it followed its own wrong earlier sentence. Once more without the earlier sentences.
@@ -106,17 +103,11 @@ class ClauseMt(private val model: RawModel, private val vocabulary: () -> Vocabu
     /** The prompt before and after `text`. */
     private fun parts(text: String, forced: String, pairs: List<Pair<String, String>>, terms: List<Pair<String, String>>,
                       from: String = "Hebrew", to: String = "Russian"): Pair<String, String> {
+        val before = pairs.joinToString(" ") { it.first }
+        val done = pairs.map { it.second }.filter { it.isNotEmpty() }.joinToString(" ")
         // The owner's words as a list above the task, not as sentences translated before this one.
         val glossary = if (terms.isEmpty()) "" else
             "Use these translations of names and terms:\n" + terms.joinToString("") { (he, ru) -> "$he = $ru\n" }
-        if (LiveSettings.contextPairs) {
-            // one line per earlier sentence and its translation, the open sentence last: the start stays the same
-            val lines = pairs.joinToString("") { (src, tr) -> "$from: $src\n$to: $tr\n" }
-            return (glossary + "Translate this from $from to $to:\n" + lines + "$from: ") to
-                "\n$to:" + (if (forced.isNotEmpty()) " $forced" else "")
-        }
-        val before = pairs.joinToString(" ") { it.first }
-        val done = pairs.map { it.second }.filter { it.isNotEmpty() }.joinToString(" ")
         val head = glossary + "Translate this from $from to $to:\n$from: " + (if (before.isNotEmpty()) "$before " else "")
         return head to "\n$to:" + (if (done.isNotEmpty()) " $done" else "") + (if (forced.isNotEmpty()) " $forced" else "")
     }

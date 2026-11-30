@@ -128,10 +128,9 @@ class AppendLive(
     /** Finished sentences (Hebrew, translation, input): context for the next calls on the same input. */
     private class Done(val he: String, val ru: String, val source: String, val card: Int)
     private val pairs = mutableListOf<Done>()
-    private fun contextFor(c: Card) = LiveSettings.window(pairs.filter { it.source == c.source }, ::chars).map { it.he to it.ru }
-    private fun chars(d: Done) = d.he.length + d.ru.length
+    private fun contextFor(c: Card) = pairs.filter { it.source == c.source }.takeLast(LiveSettings.context).map { it.he to it.ru }
     /** Context of a card's final pass: the sentences before it, not its own. */
-    private fun contextBefore(c: Card) = LiveSettings.window(pairs.filter { it.source == c.source && it.card < c.id }, ::chars).map { it.he to it.ru }
+    private fun contextBefore(c: Card) = pairs.filter { it.source == c.source && it.card < c.id }.takeLast(LiveSettings.context).map { it.he to it.ru }
     /** Closed cards waiting for their final pass, oldest first. */
     private val finals = ArrayDeque<Card>()
     /** The call running now is a final pass; `preempt`: a draft is due, so it stops. */

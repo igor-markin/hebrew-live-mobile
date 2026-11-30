@@ -16,31 +16,6 @@ object LiveSettings {
     /** Previous sentences given to the translator as context: each one is read again with every call. */
     @Volatile var context = 1
     /**
-     * The context as pairs, one line each (0.19.2, Igor 30.11 «делай кеш»): «Hebrew: … / Russian: …» per earlier
-     * sentence and the open one last, so the start of the prompt stays the same from call to call and the model reads
-     * only the new sentence (the KV cache keeps the common start). Off: the earlier sentences and the open one on one
-     * Hebrew line and their translations on one Russian line, as before. Off until the Mac measures its quality.
-     */
-    @Volatile var contextPairs = false
-
-    /** Most characters of context in the pairs format: the model's window is 2048 tokens. */
-    const val CONTEXT_CHARS = 2400
-
-    /**
-     * The earlier sentences a call gets, of `all` (oldest first). Inline: the last [context]. Pairs: the window
-     * moves by half of it at a time, not by one sentence, so the start of the prompt (in the cache) changes only
-     * every few sentences; and no more than [CONTEXT_CHARS] characters.
-     */
-    fun <T> window(all: List<T>, chars: (T) -> Int = { 0 }): List<T> {
-        val n = context
-        if (n <= 0 || all.isEmpty()) return emptyList()
-        if (!contextPairs) return all.takeLast(n)
-        val step = maxOf(1, n / 2)
-        var start = if (all.size <= n) 0 else ((all.size - n + step - 1) / step) * step
-        while (start < all.size && all.subList(start, all.size).sumOf(chars) > CONTEXT_CHARS) start += step
-        return all.subList(minOf(start, all.size), all.size).toList()
-    }
-    /**
      * The final pass: a closed card is translated once more as a whole when the translator is free, and that
      * replaces its draft once (Igor 28.11: the same 1B model, no 4B, no «(Уточнение: …)»).
      */
@@ -116,8 +91,7 @@ object LiveSettings {
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess, "translator" to translator,
-        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass,
-        "context_pairs" to contextPairs) +
+        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass) +
         com.markin.hebrewlive.Catalog.ALL.filter { it.isTranslator }.associate { "shortlist:${it.id}" to shortlistOf(it.id) } +
         com.markin.hebrewlive.Catalog.TASKS.associate { "model:$it" to models[it] }
 
@@ -137,7 +111,6 @@ object LiveSettings {
             "draft_guess" -> draftGuess = value.toBooleanStrictOrNull() ?: return false
             "unload" -> unload = value.toBooleanStrictOrNull() ?: return false
             "second_pass" -> secondPass = value.toBooleanStrictOrNull() ?: return false
-            "context_pairs" -> contextPairs = value.toBooleanStrictOrNull() ?: return false
             "guess" -> guess = value.toBooleanStrictOrNull() ?: return false
             "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
             "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false

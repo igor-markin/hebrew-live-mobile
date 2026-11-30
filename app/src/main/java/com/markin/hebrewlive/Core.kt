@@ -1344,14 +1344,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                             else -> {
                                 val text = if (l.lang == "he") LiveText.heardFix(src).let { if (MenuWords.enabled) MenuWords.fix(it) else it } else src
                                 // the context only in the same language: a Russian sentence before a Hebrew one confuses the model
-                                val pairs = LiveSettings.window(context.filter { HEBREW_LETTER.containsMatchIn(it.first) == (l.lang == "he") }) { it.first.length + it.second.length }
+                                val pairs = context.filter { HEBREW_LETTER.containsMatchIn(it.first) == (l.lang == "he") }
                                 LiveText.balanceQuotes(mt.translateSentence(text, l.lang, to, pairs, why = "call_translate").words).joinToString(" ")
                             }
                         }
                         done[l.side to l.id] = tr
                         if (l.lang != to && LiveText.saysSomething(tr)) {
                             context.addLast(LiveText.asEnded(src) to LiveText.asEnded(tr))
-                            while (context.size > 64) context.removeFirst()
+                            while (context.size > LiveSettings.context) context.removeFirst()
                         }
                     }
                 }
@@ -1396,12 +1396,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                         if (stop()) return null
                         if (!LiveText.hasWords(p.text)) continue
                         val he = LiveText.heardFix(p.text).let { if (MenuWords.enabled) MenuWords.fix(it) else it }
-                        val r = mt.generate(he, "", LiveSettings.window(context.toList()) { it.first.length + it.second.length }, close = true, why = "second_pass")
+                        val r = mt.generate(he, "", context.toList(), close = true, why = "second_pass")
                         val ru = LiveText.balanceQuotes(r.words).joinToString(" ")
                         out += History.Line(idBase + i, side, p.start, p.text, ru, true)
                         if (LiveText.saysSomething(ru)) {
                             context.addLast(LiveText.asEnded(p.text) to LiveText.asEnded(ru))
-                            while (context.size > 64) context.removeFirst()
+                            while (context.size > LiveSettings.context) context.removeFirst()
                         }
                     }
                     return out

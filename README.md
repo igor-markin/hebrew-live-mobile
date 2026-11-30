@@ -154,13 +154,6 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - Модели lists the models we use; a spare one (`ModelSpec.spare`: MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) shows only once it is on the phone, with «Не используется, можно удалить». The shortlists moved to Скорость.
 - Measured 30.11 on the Pixel: MiLMMT-4B as the live translator lags (a word 9.3 s late as a rule, the model busy 90 % of the call, against 2.6 s and 31 % for the 1B), so the 4B stays the second translation.
 
-### Context as pairs for the KV cache (0.19.1.2)
-
-- The translator keeps the longest common start of the last prompt in its context (`translator_jni.cpp`, `reused_tokens` in the journal) and reads only the rest. In the old prompt («Hebrew: earlier sentences + the open one / Russian: their translations») the open sentence sits in the middle, so everything after it is read again: on the Pixel 30.11, 36 % of the 1B's prompt tokens came from the cache.
-- «Контекст парами» (Для отладки, `context_pairs`, off by default until the Mac measures its quality): one «Hebrew: … / Russian: …» pair per earlier sentence, the owner's words after them, the open sentence last. The start of the prompt stays the same from call to call.
-- The window of earlier sentences (`LiveSettings.window`) then moves by half of «Контекст» at a time, not by one sentence, and keeps to 2400 characters; «Контекст» goes up to 4, 8, 16 sentences and «Весь звонок».
-- The second translation's calls now write `reused_tokens` to the journal too.
-
 ## Build
 
 ```sh
