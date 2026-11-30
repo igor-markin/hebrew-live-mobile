@@ -388,6 +388,9 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
         }
         SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
             actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
+        SwitchRow("Второй перевод после звонка", "После звонка модель второго перевода переводит его иврит заново, точнее. " +
+            "Пока она работает, первая модель выгружена; новый звонок её останавливает",
+            actions.knob("second_pass") == "true") { actions.setKnob("second_pass", it.toString()) }
     }
     for (m in Catalog.ALL) {
         val ui = state.models[m.id] ?: ModelUi("", null, null, false)
@@ -428,7 +431,7 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
     key(state.tick) {
         SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
             actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
-        SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку. Работает в замере, в звонках с 0.19.1",
+        SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку: быстрее, где они совпадают",
             actions.knob("draft_guess") == "true") { actions.setKnob("draft_guess", it.toString()) }
     }
     val translators = Catalog.ALL.filter { it.isTranslator && it.id in state.downloaded }
@@ -444,6 +447,15 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
         ChoiceRow("Модель для замера", null, chosen.id, translators.map { it.id to it.label }) { pick = it }
         Btn(if (state.benchRunning) "Замеряю…" else "Замер скорости", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 48.dp,
             enabled = !state.benchRunning) { actions.benchSpeed(chosen.id) }
+    }
+    val live = Catalog.byId(actions.knob("model:live"))
+    val second = Catalog.byId(actions.knob("model:second"))
+    if (live != null && second != null && live.id in state.downloaded && second.id in state.downloaded && live.id != second.id) {
+        T("Две модели сразу: ${live.label} проходит замер, а ${second.label} в это время переводит те же фразы. " +
+            "Видно, насколько замедлится перевод во время звонка и хватит ли памяти.", 13.sp, p.muted, line = 18.sp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Btn(if (state.benchRunning) "Замеряю…" else "Замер 1B + 4B одновременно", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            minHeight = 48.dp, enabled = !state.benchRunning) { actions.benchParallel() }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.benchLine.isNotEmpty()) T(state.benchLine, 14.sp, p.text, line = 20.sp)

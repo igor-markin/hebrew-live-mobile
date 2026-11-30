@@ -84,6 +84,9 @@ class AppState {
     var benchRunning by mutableStateOf(false)
     var benchLine by mutableStateOf("")
     val benchHistory = mutableStateListOf<String>()
+    /** The call whose second translation (0.19.1, 4B) runs now, and how far it is. */
+    var secondFor by mutableStateOf<String?>(null)
+    var secondWhat by mutableStateOf("")
     /** The language pack: English and Russian in calls. */
     var speechPack by mutableStateOf(ModelUi("Не скачаны", "Скачать", null, false))
     /** Result of the test call: null before one, else whether the other side was heard. */
@@ -169,6 +172,10 @@ interface AppActions {
     fun restartApp() {}
     /** «Замер скорости» with model `id`. */
     fun benchSpeed(id: String) {}
+    /** «1B + 4B одновременно»: the live model's speed test with the second model translating beside it (0.19.1). */
+    fun benchParallel() {}
+    /** The second translation (4B) of call `id`, now or when the processor is free. */
+    fun secondPass(id: String) {}
     /** Download, stop or delete the language pack. */
     fun speechAction(delete: Boolean = false) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */

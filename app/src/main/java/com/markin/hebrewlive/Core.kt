@@ -67,6 +67,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     @Volatile private var finalsDone = true
     private var idleSince = 0L
     @Volatile private var benchRunning = false
+    /** The second translation (0.19.1) runs by itself for calls from this moment on (the first start of 0.19.1); older ones on a press. */
+    private val secondSince: Long by lazy {
+        if (!prefs.contains("second_since")) prefs.edit().putLong("second_since", System.currentTimeMillis()).apply()
+        prefs.getLong("second_since", 0L)
+    }
+    /** Calls whose second translation the owner asked for («Второй перевод» on the call's screen). */
+    private val secondWanted = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val idleRunnable = Runnable {
         val idle = session == null && !passRunning && !benchRunning && !loading && afterLoad.isEmpty()
@@ -112,6 +119,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             Trace.event("asr_loaded", "ms" to ms, "model" to "ivrit-ai zipformer2-66m int8")
             main.post {
                 state.asrReady = true
+                pendingPasses()
                 state.vocabularyLine = vocabularyLine()
                 state.status = "Распознавание загружено за $ms мс"
             }
@@ -962,13 +970,201 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun nextPending(): History.Session? =
         state.history.firstOrNull { it.kind == "call" && it.sides == "both" && !it.meDone && it.recording != null }
 
-    private fun hasPendingPass(): Boolean = state.asrReady && nextPending() != null
+    private fun hasPendingPass(): Boolean = (state.asrReady && nextPending() != null) || nextSecond() != null
 
+    /** The model of the second translation (the «second» task), MiLMMT-4B by default. */
+    private val secondSpec: ModelSpec get() = Catalog.byId(LiveSettings.models["second"] ?: "") ?: Catalog.byId(Catalog.DEFAULTS.getValue("second"))!!
+
+    /** A call that wants its second translation now (0.19.1): after its cards are closed and my side is done. */
+    private fun nextSecond(): History.Session? {
+        val m = secondSpec
+        if (!store.isReady(m)) return null
+        return state.history.firstOrNull {
+            (it.id in secondWanted || (LiveSettings.secondPass && it.startMs >= secondSince)) && SecondPass.needed(it, m.id) &&
+                !(cardsOwner?.id == it.id && cardsDone != it.id) && !(it.sides == "both" && !it.meDone && it.recording != null)
+        }
+    }
+
+    /** After a call: my side with the live translator, then the second translation with its own model, then idle. */
     private fun pendingPasses() {
-        if (passRunning || benchRunning || session != null || !state.asrReady) return
-        val next = nextPending() ?: run { idleCheck(); return }
-        if (translator == null) { withTranslator { pendingPasses() }; return }
-        runPass(next, mine = true)
+        if (passRunning || benchRunning || session != null || loading) return
+        val mine = if (state.asrReady) nextPending() else null
+        if (mine != null) {
+            if (translator == null) { withTranslator { pendingPasses() }; return }
+            runPass(mine, mine = true)
+            return
+        }
+        nextSecond()?.let { runSecond(it); return }
+        idleCheck()
+    }
+
+    /** «Второй перевод» on the call's screen: this call next, whenever it was. */
+    override fun secondPass(id: String) {
+        val s = history.get(id) ?: return
+        val m = secondSpec
+        if (!store.isReady(m)) { state.note = "${m.label} не скачана: Настройки → Модели"; return }
+        if (!SecondPass.needed(s, m.id)) {
+            if (s.second == m.id && s.secondDone) { s.secondDone = false; s.secondSpeed = null }   // once more, on the owner's press
+            else { state.note = if (s.target != "ru") "Второй перевод только на русский" else "Переводить нечего"; return }
+        }
+        secondWanted += id
+        if (passRunning || benchRunning || session != null) { state.note = "Переведу, когда процессор освободится"; return }
+        pendingPasses()
+    }
+
+    /**
+     * The second translation of `s` (0.19.1): the live translator is closed, the «second» model loaded for it alone (one
+     * big model in memory at a time) and closed after it. A call that begins stops it at the next token; the lines done
+     * stay, the rest follows after that call.
+     */
+    private fun runSecond(s: History.Session) {
+        val m = secondSpec
+        passRunning = true
+        secondWanted.remove(s.id)
+        SecondPass.begin(s, m.id)
+        val lines = SecondPass.lines(s)
+        state.secondFor = s.id
+        state.secondWhat = "Второй перевод: загружаю ${m.label}…"
+        main.removeCallbacks(idleRunnable)
+        unloadTranslator("second")
+        val stop = { session != null || engine.isRecording }
+        val draft = LiveSettings.draftGuess
+        thread(name = "second-4b") {
+            val t0 = SystemClock.elapsedRealtime()
+            var complete = false
+            var failed: String? = null
+            var speed = Speed(model = m.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(m.id),
+                guess = LiveSettings.guess, draft = draft)
+            try {
+                val until = SystemClock.elapsedRealtime() + 5000
+                while (engine.attached != null && SystemClock.elapsedRealtime() < until) Thread.sleep(50)
+                if (stop()) return@thread
+                Trace.system("second_load")
+                Translator(store.file(m), THREADS).use { t ->
+                    t.guess = if (LiveSettings.guess || draft) Translator.GUESS else 0
+                    val raw = DirectModel(t, m.id, stop) { st -> if (st.tokens > 0) speed += st }
+                    val mt = com.markin.hebrewlive.live.ClauseMt(raw, { engine.vocabulary }) { f ->
+                        Trace.event("second_${f["ev"]}", *f.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
+                    }
+                    Trace.system("second_loaded")
+                    complete = SecondPass.translate(lines, mt, if (draft) { h -> t.hint(h) } else null, LiveSettings.context, stop,
+                        { n, total -> main.post { state.secondWhat = "Второй перевод ${m.label}: $n из $total" } }) { l, ru ->
+                        main.post {
+                            val i = s.lines.indexOfFirst { it.side == l.side && it.id == l.id }
+                            if (i >= 0 && s.second == m.id) s.lines[i] = s.lines[i].copy(ru2 = ru)
+                            state.historyVersion++
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                Trace.error("second_4b", e, "id" to s.id, "model" to m.id)
+                if (!stop()) failed = e.message ?: e.javaClass.simpleName
+            } finally {
+                val seconds = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                Trace.event("second_4b", "id" to s.id, "model" to m.id, "lines" to lines.size, "complete" to complete, "stopped" to stop(),
+                    "seconds" to seconds, "speed" to speed.toJson().toString(), "library" to NativeTranslator.library)
+                Trace.system("second_done")
+                main.post {
+                    passRunning = false
+                    state.secondFor = null
+                    state.secondWhat = ""
+                    if (complete) {
+                        s.secondDone = true
+                        s.secondSpeed = speed.takeIf { !it.isEmpty }
+                        s.secondSeconds = seconds
+                    } else if (failed != null) {
+                        s.secondDone = true   // not again by itself: a model that fails would fail after every call
+                        state.note = "Второй перевод не получился: $failed"
+                    }
+                    keep(s)
+                    if (!LiveSettings.unload && store.isReady(liveSpec) && session == null) withTranslator()
+                    if (!stop()) pendingPasses()
+                }
+            }
+        }
+    }
+
+    /**
+     * «1B + 4B одновременно» (0.19.1, Igor 30.11): would the live translation keep up with a 4B translating beside it?
+     * The 1B runs the speed test while the 4B translates the same phrases whole, round and round, until the 1B is done.
+     * Shows the 1B's speed beside the 4B, the 4B's seconds per phrase, and the memory left with both loaded.
+     */
+    override fun benchParallel() {
+        val live = liveSpec
+        val big = secondSpec
+        if (!store.isReady(live) || !store.isReady(big)) { state.benchLine = "Нужны обе модели: ${live.label} и ${big.label}"; return }
+        if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
+        benchRunning = true
+        state.benchRunning = true
+        state.benchLine = "Замер ${live.label} + ${big.label} одновременно: загружаю…"
+        unloadTranslator("bench")
+        main.removeCallbacks(idleRunnable)
+        val stop = { session != null }
+        val am = app.getSystemService(ActivityManager::class.java)
+        fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
+        fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
+        thread(name = "bench-parallel") {
+            val t0 = SystemClock.elapsedRealtime()
+            var line: String? = null
+            var error: String? = null
+            try {
+                Thread.sleep(300)
+                val before = freeMb()
+                Translator(store.file(big), THREADS).use { t4 ->
+                    Translator(store.file(live), THREADS).use { t1 ->
+                        val both = freeMb()
+                        val low = lowMemory()
+                        t1.guess = if (LiveSettings.guess) Translator.GUESS else 0
+                        t4.guess = if (LiveSettings.guess) Translator.GUESS else 0
+                        t4.russianTarget = LiveSettings.targetFor(big.id, "ru")
+                        t4.translate(SpeedTest.PHRASES.first())   // warm-up, not counted
+                        val over = java.util.concurrent.atomic.AtomicBoolean(false)
+                        var bigSpeed = Speed(model = big.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(big.id), guess = LiveSettings.guess)
+                        var phrases = 0
+                        var bigMs = 0L
+                        val worker = thread(name = "bench-4b") {
+                            var i = 0
+                            while (!over.get() && !stop()) {
+                                val a = SystemClock.elapsedRealtime()
+                                t4.forget()
+                                t4.translate(SpeedTest.PHRASES[i % SpeedTest.PHRASES.size])
+                                if (over.get() && phrases > 0) break   // cut by the end: not a whole phrase in the race
+                                bigMs += SystemClock.elapsedRealtime() - a
+                                bigSpeed += t4.lastStats
+                                phrases++
+                                i++
+                            }
+                        }
+                        val switches = Speed(model = live.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(live.id),
+                            guess = LiveSettings.guess)
+                        val small = SpeedTest.run(t1, LiveSettings.targetFor(live.id, "ru"), null, switches, stop) { done, total ->
+                            main.post { state.benchLine = "Замер ${live.label} + ${big.label} одновременно: $done из $total" }
+                        }
+                        over.set(true)
+                        worker.join()
+                        val lowAfter = lowMemory()
+                        val seconds = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                        Trace.event("bench_parallel", "live" to live.id, "second" to big.id, "seconds" to seconds,
+                            "live_speed" to small.toJson().toString(), "second_speed" to bigSpeed.toJson().toString(),
+                            "second_phrases" to phrases, "second_ms" to bigMs, "free_mb_before" to before, "free_mb_both" to both,
+                            "low_memory" to (low || lowAfter), "library" to NativeTranslator.library)
+                        line = SpeedTest.parallelLine(live.label, small, big.label, bigSpeed, phrases, bigMs / 1000.0, before, both, low || lowAfter)
+                    }
+                }
+            } catch (e: Throwable) {
+                Trace.error("bench_parallel", e)
+                error = if (stop()) "начался звонок" else e.message ?: e.javaClass.simpleName
+            }
+            line?.let { l -> runCatching { File(app.getExternalFilesDir(null), "bench.txt").appendText(SimpleDateFormat("dd.MM HH:mm", Locale.US).format(Date()) + " " + l + "\n") } }
+            main.post {
+                benchRunning = false
+                state.benchRunning = false
+                state.benchLine = line ?: "Замер не получился: $error"
+                readBench()
+                if (!LiveSettings.unload && store.isReady(liveSpec)) withTranslator()
+                pendingPasses()
+            }
+        }
     }
 
     override fun redo(id: String) {
@@ -1028,6 +1224,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     s.transcript = "recording"
                     s.target = ""
                     s.meDone = true
+                    s.second = ""
+                    s.secondDone = false
                     keep(s)
                     val n = s.lines.count { it.original.isNotBlank() }
                     state.note = if (n == 0) "Речи в записи не нашёл" else "Расшифровал: $n ${phrases(n)}" +
@@ -1210,6 +1408,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     s.lines += me
                     s.lines.sortBy { it.at }
                     s.meDone = true
+                    s.secondDone = false   // new lines: the second translation does them too
                     keep(s)
                 }
                 ok = true

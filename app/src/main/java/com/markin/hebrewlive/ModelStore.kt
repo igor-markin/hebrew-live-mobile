@@ -44,7 +44,6 @@ object Catalog {
 
     /** What the task does now; empty when it already runs. */
     fun taskLater(task: String) = when (task) {
-        "second" -> "Заработает в 0.19.1. Сейчас можно скачать модель и замерить её скорость."
         "summary" -> "Заработает в 0.19.2. Сейчас можно только скачать модель."
         else -> ""
     }

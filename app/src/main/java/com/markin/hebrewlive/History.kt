@@ -13,7 +13,9 @@ class History(private val dir: File) {
     /** One card as the history keeps it. `side`: "other" (the other side of a call), "me", or "mic". */
     data class Line(val id: Int, val side: String, val at: Double, val he: String, val ru: String, val final: Boolean,
                     /** "he", or "ru" / "en": Russian or English speech; `orig` is what was heard then. */
-                    val lang: String = "he", val orig: String = "") {
+                    val lang: String = "he", val orig: String = "",
+                    /** The second translation after the call (0.19.1, the «second» model, MiLMMT-4B): empty until it is done. */
+                    val ru2: String = "") {
         /** What was said, in its own language: the transcript's line. */
         val original: String get() = if (lang == "he") he.ifBlank { orig } else orig.ifBlank { if (lang == "ru") ru else "" }
     }
@@ -46,6 +48,13 @@ class History(private val dir: File) {
         var target: String = "ru",
         /** The translator's speed in this session (0.19.0), null for older calls or when nothing was translated. */
         var speed: Speed? = null,
+        /** The model of the lines' `ru2` (0.19.1), "" before a second translation began. */
+        var second: String = "",
+        /** Every Hebrew line has its `ru2` from [second]. */
+        var secondDone: Boolean = false,
+        /** The second translation's speed and seconds, when it was done in one go. */
+        var secondSpeed: Speed? = null,
+        var secondSeconds: Double = 0.0,
     ) {
         val seconds: Long get() = maxOf(0L, (endMs - startMs) / 1000)
         /** The first translated sentence of the other side: the list's second line. */
@@ -65,6 +74,8 @@ class History(private val dir: File) {
             put("transcript", transcript)
             put("target", target)
             speed?.let { put("speed", it.toJson()) }
+            if (second.isNotEmpty()) { put("second", second); put("second_done", secondDone); put("second_seconds", secondSeconds) }
+            secondSpeed?.let { put("second_speed", it.toJson()) }
             put("peaks_other", Base64.getEncoder().encodeToString(peaksOther))
             put("peaks_me", Base64.getEncoder().encodeToString(peaksMe))
             put("lines", JSONArray().apply {
@@ -72,6 +83,7 @@ class History(private val dir: File) {
                     put("id", l.id); put("side", l.side); put("at", l.at); put("he", l.he); put("ru", l.ru); put("final", l.final)
                     if (l.lang != "he") put("lang", l.lang)
                     if (l.orig.isNotEmpty()) put("orig", l.orig)
+                    if (l.ru2.isNotEmpty()) put("ru2", l.ru2)
                 })
             })
             put("presses", JSONArray().apply {
@@ -90,12 +102,16 @@ class History(private val dir: File) {
                 s.transcript = o.optString("transcript", "live")
                 s.target = o.optString("target", "ru")
                 s.speed = Speed.fromJson(o.optJSONObject("speed"))
+                s.second = o.optString("second")
+                s.secondDone = o.optBoolean("second_done")
+                s.secondSeconds = o.optDouble("second_seconds", 0.0)
+                s.secondSpeed = Speed.fromJson(o.optJSONObject("second_speed"))
                 s.peaksOther = decode(o.optString("peaks_other"))
                 s.peaksMe = decode(o.optString("peaks_me"))
                 o.optJSONArray("lines")?.let { a ->
                     for (i in 0 until a.length()) a.getJSONObject(i).let {
                         s.lines += Line(it.getInt("id"), it.getString("side"), it.getDouble("at"), it.getString("he"), it.getString("ru"),
-                            it.optBoolean("final"), it.optString("lang", "he"), it.optString("orig"))
+                            it.optBoolean("final"), it.optString("lang", "he"), it.optString("orig"), it.optString("ru2"))
                     }
                 }
                 o.optJSONArray("presses")?.let { a ->

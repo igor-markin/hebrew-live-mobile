@@ -49,8 +49,15 @@ object CallText {
     private fun side(l: History.Line) = if (l.side == "me") "Я" else "Собеседник"
 
     /** The translation worth showing under the original: none when the line is already in that language. */
-    fun translation(s: History.Session, l: History.Line): String =
-        if (s.target.isEmpty() || l.ru.isBlank() || (l.lang == s.target && l.ru.trim() == l.original.trim())) "" else l.ru
+    fun translation(s: History.Session, l: History.Line): String = when {
+        s.target == "ru" && l.ru2.isNotBlank() -> l.ru2   // the second translation (0.19.1, 4B) where there is one
+        s.target.isEmpty() || l.ru.isBlank() || (l.lang == s.target && l.ru.trim() == l.original.trim()) -> ""
+        else -> l.ru
+    }
+
+    /** The live translation (1B) of a line the second translation replaced, when it says something else; null: nothing to compare. */
+    fun draft(s: History.Session, l: History.Line): String? =
+        l.ru.takeIf { s.target == "ru" && l.ru2.isNotBlank() && it.isNotBlank() && it.trim() != l.ru2.trim() }
 
     fun txt(title: String, date: String, s: History.Session): String {
         val (lang, transcript, translation) = labels(s)
