@@ -128,6 +128,10 @@ class AppState {
     // debug
     var status by mutableStateOf("")
     var metrics by mutableStateOf("")
+    /** «Память» in Модели (0.19.1.1): which model is in memory now, and the memory of the app and of the phone. */
+    var memLine by mutableStateOf("")
+    /** A translator is in memory and nothing uses it: «Выгрузить сейчас» can close it. */
+    var canUnload by mutableStateOf(false)
     var lagLine by mutableStateOf("")
     /** The translator's speed in this session: «MiLMMT-1B 8 бит: 28 ток/с · 36 мс/токен · …» (0.19.0). */
     var speedLine by mutableStateOf("")
@@ -187,6 +191,8 @@ interface AppActions {
     /** Saves the journal to Downloads, no share sheet. */
     fun saveLog() {}
     fun cleanup() {}
+    /** Closes the translator now, when nothing uses it. */
+    fun unloadNow() {}
     fun nameOf(s: History.Session): String? = null
     fun play(id: String, at: Double?) {}
     fun seek(id: String, delta: Double) {}

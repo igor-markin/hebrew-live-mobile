@@ -75,8 +75,17 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** Calls whose second translation the owner asked for («Второй перевод» on the call's screen). */
     private val secondWanted = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    private fun isIdle() = session == null && !passRunning && !benchRunning && !loading && afterLoad.isEmpty()
+
+    override fun unloadNow() {
+        if (translator == null) return
+        if (!isIdle()) { state.note = "Модель сейчас переводит: выгружу, когда закончит"; return }
+        unloadTranslator("button")
+        state.canUnload = false
+    }
+
     private val idleRunnable = Runnable {
-        val idle = session == null && !passRunning && !benchRunning && !loading && afterLoad.isEmpty()
+        val idle = isIdle()
         if (!idle) { idleSince = 0L; return@Runnable }
         if (idleSince == 0L) idleSince = SystemClock.elapsedRealtime()
         // the engine's final passes end with onSessionDone; if that never comes, two minutes of quiet are enough
@@ -204,6 +213,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
         state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
             input, rtf, pss, mem.availMem / 1e9, lags.size)
+        val inMemory = listOfNotNull(translator?.let { Catalog.byFile(it.modelName)?.label ?: it.modelName },
+            state.secondFor?.let { Catalog.byId(LiveSettings.snapshot()["model:second"].toString())?.label ?: "второй перевод" })
+        state.memLine = "Сейчас в памяти: " + (if (inMemory.isEmpty()) "только распознавание" else "распознавание и " + inMemory.joinToString(", ")) +
+            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
+        state.canUnload = translator != null && isIdle()
     }
 
     // ---------- settings ----------
