@@ -1043,6 +1043,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         unloadTranslator("second")
         val stop = { session != null || engine.isRecording }
         val draft = LiveSettings.draftGuess
+        var sNow = s
+        var lastKept = false   // the last call's result is kept already (by the queue step)
         thread(name = "second-4b") {
             val t0 = SystemClock.elapsedRealtime()
             var complete = false
@@ -1054,20 +1056,51 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 while (engine.attached != null && SystemClock.elapsedRealtime() < until) Thread.sleep(50)
                 if (stop()) return@thread
                 Trace.system("second_load")
-                Translator(store.file(m), THREADS).use { t ->
+                Translator(store.file(m), LiveSettings.secondThreads).use { t ->
                     t.guess = if (LiveSettings.guess || draft) Translator.GUESS else 0
                     val raw = DirectModel(t, m.id, stop) { st -> if (st.tokens > 0) speed += st }
                     val mt = com.markin.hebrewlive.live.ClauseMt(raw, { engine.vocabulary }) { f ->
                         Trace.event("second_${f["ev"]}", *f.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
                     }
                     Trace.system("second_loaded")
-                    complete = SecondPass.translate(lines, mt, if (draft) { h -> t.hint(h) } else null, LiveSettings.secondContext, stop,
-                        { n, total -> main.post { state.secondWhat = "Второй перевод ${m.label}: $n из $total" } }) { l, ru ->
-                        main.post {
-                            val i = s.lines.indexOfFirst { it.side == l.side && it.id == l.id }
-                            if (i >= 0 && s.second == m.id) s.lines[i] = s.lines[i].copy(ru2 = ru)
-                            state.historyVersion++
+                    var cur = s
+                    var curLines = lines
+                    while (true) {
+                        val one = cur
+                        val oneT0 = SystemClock.elapsedRealtime()
+                        complete = SecondPass.translate(curLines, mt, if (draft) { h -> t.hint(h) } else null, LiveSettings.secondContext, stop,
+                            { n, total -> main.post { state.secondWhat = "Второй перевод ${m.label}: $n из $total" } }) { l, ru ->
+                            main.post {
+                                val i = one.lines.indexOfFirst { it.side == l.side && it.id == l.id }
+                                if (i >= 0 && one.second == m.id) one.lines[i] = one.lines[i].copy(ru2 = ru)
+                                state.historyVersion++
+                            }
                         }
+                        if (!complete || stop()) break
+                        // 0.19.1.7 (Igor 01.12 «зачем»): the next call in the queue takes the model as it is loaded (7.5 s a load);
+                        // it is closed only after the last one, so the next live call has its memory
+                        val next = java.util.concurrent.FutureTask {
+                            val sp = speed
+                            val secs = (SystemClock.elapsedRealtime() - oneT0) / 1000.0
+                            one.secondDone = true
+                            one.secondSpeed = sp.takeIf { !it.isEmpty }
+                            one.secondSeconds = secs
+                            keep(one)
+                            Trace.event("second_4b", "id" to one.id, "model" to m.id, "lines" to curLines.size, "complete" to true, "stopped" to false,
+                                "seconds" to secs, "speed" to sp.toJson().toString(), "library" to NativeTranslator.library, "kept" to true)
+                            nextSecond()?.takeIf { it.id != one.id && secondSpec.id == m.id }?.also {
+                                secondWanted.remove(it.id)
+                                SecondPass.begin(it, m.id)
+                                state.secondFor = it.id
+                            }
+                        }
+                        main.post(next)
+                        cur = next.get() ?: run { lastKept = true; null } ?: break
+                        curLines = SecondPass.lines(cur)
+                        sNow = cur
+                        speed = Speed(model = m.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(m.id),
+                            guess = LiveSettings.guess, draft = draft)
+                        t.forget()
                     }
                 }
             } catch (e: Throwable) {
@@ -1075,18 +1108,19 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 if (!stop()) failed = e.message ?: e.javaClass.simpleName
             } finally {
                 val seconds = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                Trace.event("second_4b", "id" to s.id, "model" to m.id, "lines" to lines.size, "complete" to complete, "stopped" to stop(),
-                    "seconds" to seconds, "speed" to speed.toJson().toString(), "library" to NativeTranslator.library)
+                val s = sNow
+                if (!lastKept) Trace.event("second_4b", "id" to s.id, "model" to m.id, "lines" to SecondPass.lines(s).size, "complete" to complete, "stopped" to stop(),
+                    "seconds" to seconds, "speed" to speed.toJson().toString(), "library" to NativeTranslator.library, "threads" to LiveSettings.secondThreads)
                 Trace.system("second_done")
                 main.post {
                     passRunning = false
                     state.secondFor = null
                     state.secondWhat = ""
-                    if (complete) {
+                    if (complete && !lastKept) {
                         s.secondDone = true
                         s.secondSpeed = speed.takeIf { !it.isEmpty }
                         s.secondSeconds = seconds
-                    } else if (failed != null) {
+                    } else if (!complete && failed != null) {
                         s.secondDone = true   // not again by itself: a model that fails would fail after every call
                         state.note = "Второй перевод не получился: $failed"
                     }

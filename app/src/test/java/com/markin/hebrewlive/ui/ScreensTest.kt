@@ -234,14 +234,17 @@ class ScreensTest {
         rule.onNodeWithText("1B: Очередь назначена на воскресенье.").assertDoesNotExist()   // the same: nothing to compare
         save("call-second")
     }
-    /** A call without it: «Второй перевод (4B)» reaches the actions. */
+    /** A call without it: «Второй перевод: <the chosen model>» reaches the actions. */
     @Test fun callSecondButton() {
         val got = mutableListOf<String>()
         val st = ready().apply { history.clear(); history += mic }
-        val acts = object : AppActions { override fun secondPass(id: String) { got += "second $id" } }
+        val acts = object : AppActions {
+            override fun secondPass(id: String) { got += "second $id" }
+            override fun knob(name: String) = if (name == "model:second") "gemma4-e4b-q4km" else ""
+        }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${mic.id}") } }
         rule.waitForIdle()
-        rule.onNodeWithText("Второй перевод (4B)").performScrollTo().performClick()
+        rule.onNodeWithText("Второй перевод: ${com.markin.hebrewlive.Catalog.byId("gemma4-e4b-q4km")!!.label}").performScrollTo().performClick()
         assertEquals(listOf("second ${mic.id}"), got)
     }
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
