@@ -216,3 +216,10 @@ The second translation goes through the same weekday check as the live one (`Wee
 - Greeting: «привет» and «приветствие» for a greeting שלום become «здравствуйте», as «мир» did.
 - Heard as: «מכבי דן / דהיית שלום» → «מכבי דנט שלום», «בימין א'» → «בימים א'», «חמיש» → «חמש» (menu and number checks know «חמיש» too).
 - R8 shrinks the release code without renaming (`app/proguard-rules.pro`): code 28 MB → 6 MB, APK 122 MB → 100 MB. The Hebrew recognizer (72 MB) stays inside the APK.
+
+## Gemma faster after the call (0.19.1.7)
+
+- The output shortlist works for Gemma 4 too (`patches/llama-output-rows.patch`: Gemma 4's head takes the shortlist's rows, 18,557 of 262k). Host replay of calls 21:06 and *6300: 20.3 → 17.9 s and 15.4 → 14.8 s, the same text but «нажмите 5».
+- One load for the queue: after a call's second translation the model stays loaded for the next call that waits for one, and is closed after the last.
+- «Потоки второго перевода» (debug screen), 6 by default.
+- The call's button says the chosen model, «Второй перевод: Gemma 4 E4B», and shows again when the call was translated by another model than the chosen one: no need for «Перевести», which translates the whole call again with the live model (for another language).

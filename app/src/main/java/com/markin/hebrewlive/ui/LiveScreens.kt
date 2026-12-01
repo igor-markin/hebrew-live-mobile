@@ -481,6 +481,7 @@ private fun SecondPanel(state: AppState, actions: AppActions, s: History.Session
     if (s.target != "ru" || com.markin.hebrewlive.SecondPass.lines(s).isEmpty()) return
     val label = com.markin.hebrewlive.Catalog.byId(s.second)?.label ?: s.second
     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val chosen = com.markin.hebrewlive.Catalog.byId(actions.knob("model:second"))
         when {
             state.secondFor == s.id -> T("⏳ ${state.secondWhat}", 14.sp, p.primary, FontWeight.Medium, line = 20.sp)
             s.secondDone && s.second.isNotEmpty() -> {
@@ -490,11 +491,15 @@ private fun SecondPanel(state: AppState, actions: AppActions, s: History.Session
                 if (s.lines.any { com.markin.hebrewlive.CallText.draft(s, it) != null })
                     SwitchRow("Сравнить с 1B", "Под каждой фразой перевод во время звонка, где он другой", compare, onChange = setCompare)
                 else T("Перевод во время звонка совпал со вторым во всех фразах", 12.sp, p.muted, line = 17.sp)
+                // 0.19.1.7 (Igor 01.12): another model chosen since: translate again with it, without the live model
+                if (chosen != null && chosen.id != s.second)
+                    Btn("Второй перевод: ${chosen.label}", icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox,
+                        minHeight = 44.dp, size = 14.sp, enabled = state.secondFor == null && state.redoing == null) { actions.secondPass(s.id) }
             }
             else -> {
                 val part = s.lines.count { it.ru2.isNotBlank() }
                 if (part > 0) T("Второй перевод: $part из ${com.markin.hebrewlive.SecondPass.lines(s).size} фраз, остальное после", 12.sp, p.muted, line = 17.sp)
-                Btn("Второй перевод (4B)", icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox, minHeight = 44.dp,
+                Btn("Второй перевод" + (chosen?.let { ": ${it.label}" } ?: ""), icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox, minHeight = 44.dp,
                     size = 14.sp, enabled = state.secondFor == null && state.redoing == null) { actions.secondPass(s.id) }
             }
         }
