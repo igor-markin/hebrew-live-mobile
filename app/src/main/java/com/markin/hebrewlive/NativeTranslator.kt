@@ -26,6 +26,12 @@ object NativeTranslator {
         library = name
     }
 
+    /**
+     * Every model open now, by its native handle: the file name. [Translator] adds itself on load and leaves on close, so
+     * «Выгрузить все модели» (0.19.3) can check that none is left, also the second translation's and the speed tests'.
+     */
+    val open = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
     /** KleidiAI is in the library loaded now. */
     val kleidiaiLoaded: Boolean get() = library == "hebrewlive_kleidiai"
 

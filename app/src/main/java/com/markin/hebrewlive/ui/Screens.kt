@@ -3,7 +3,9 @@ package com.markin.hebrewlive.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -352,7 +354,7 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
         else "Не записываются"
     "models" -> state.modelsLine.ifEmpty { "Какая модель что делает, скачать и удалить" }
     "speed" -> "KleidiAI, догадки, замер скорости"
-    else -> "Сохранить или отправить журнал"
+    else -> "Сохранить, отправить или очистить журнал"
 }
 
 /** One section of the settings, on its own page. */
@@ -447,8 +449,13 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
     if (state.memLine.isNotEmpty()) T(state.memLine, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
         actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
-    if (state.canUnload) Btn("Выгрузить сейчас", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp,
-        container = p.secondaryBox, content = p.onSecondaryBox) { actions.unloadNow() }
+    // 0.19.3 (Igor 01.12: «кнопка гарантированной выгрузки всех моделей»): always here, not only when the 1B sat idle
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Btn(if (state.unloading) "Выгружаю…" else "Выгрузить все модели", icon = Icons.Layers, minHeight = 48.dp, enabled = !state.unloading,
+            container = p.secondaryBox, content = p.onSecondaryBox) { actions.unloadAll() }
+        T(state.unloadLine.ifEmpty { "Останавливает фоновый перевод старых звонков и замеры, закрывает все модели, даже распознавание. " +
+            "Следующий звонок загрузит их заново" }, 13.sp, p.muted, line = 18.sp)
+    }
     SectionTitle("Файлы моделей")
     for (m in Catalog.ALL) {
         val ui = state.models[m.id] ?: ModelUi("", null, null, false)
@@ -500,43 +507,56 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
         LiveSettings.SHORTLISTS.map { it to Speed.shortlistName(it).replaceFirstChar { c -> c.uppercase() } }) {
         actions.setKnob("shortlist:${m.id}", it)
     }
-    SectionTitle("Замер")
+    SectionTitle("Замеры")
+    val busy = state.benchRunning
+    fun result(which: String) = state.benchLine.takeIf { state.benchWhich == which && it.isNotEmpty() }
     var pick by rememberSaveable { mutableStateOf("") }
     val chosen = translators.firstOrNull { it.id == pick } ?: translators.firstOrNull()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        T("Замер скорости", 16.sp, p.text, FontWeight.Medium)
-        T("20 одних и тех же фраз (сначала половина, потом целиком) на выбранной модели с переключателями как сейчас. " +
-            "Итог здесь и в журнале.", 13.sp, p.muted, line = 18.sp)
-    }
-    if (chosen == null) T("Нет скачанной модели перевода", 14.sp, p.muted, modifier = Modifier.padding(horizontal = 16.dp))
-    else {
-        ChoiceRow("Модель для замера", null, chosen.id, translators.map { it.id to it.label }) { pick = it }
-        Btn(if (state.benchRunning) "Замеряю…" else "Замер скорости", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 48.dp,
-            enabled = !state.benchRunning) { actions.benchSpeed(chosen.id) }
+    TestCard("Скорость модели", "20 одних и тех же фраз: сначала половина, потом целиком, с переключателями как сейчас",
+        "Замерить", running = busy && state.benchWhich == "speed", enabled = !busy && chosen != null,
+        result = if (chosen == null) "Нет скачанной модели перевода" else result("speed"), onRun = { chosen?.let { actions.benchSpeed(it.id) } }) {
+        if (translators.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // the chosen one is filled and has a check mark: not by colour alone
+            for (m in translators) Pill((if (m.id == chosen?.id) "✓ " else "") + m.label, filled = m.id == chosen?.id) { pick = m.id }
+        }
     }
     val live = Catalog.byId(actions.knob("model:live"))
     val second = Catalog.byId(actions.knob("model:second"))
     if (live != null && second != null && live.id in state.downloaded && second.id in state.downloaded && live.id != second.id) {
-        T("Две модели сразу: ${live.label} проходит замер, а ${second.label} в это время переводит те же фразы. " +
-            "Видно, насколько замедлится перевод во время звонка и хватит ли памяти.", 13.sp, p.muted, line = 18.sp,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        Btn(if (state.benchRunning) "Замеряю…" else "Замер 1B + 4B одновременно", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            minHeight = 48.dp, enabled = !state.benchRunning) { actions.benchParallel() }
+        TestCard("Две модели сразу", "${live.label} проходит замер, а ${second.label} в это время переводит те же фразы: " +
+            "насколько замедлится перевод во время звонка и хватит ли памяти",
+            "Замерить", running = busy && state.benchWhich == "parallel", enabled = !busy, result = result("parallel"), onRun = { actions.benchParallel() })
     }
     if ("gemma4-e4b-q4km" in state.downloaded) {
-        T("Подсказки в звонке: Gemma 4 E4B пишет карточки ответов для звонка в Маккаби Дент (2–4 минуты), потом подбирает " +
-            "карточки к 15 репликам регистратуры, сначала одна, потом с моделью перевода в памяти. Видно время и хватит ли памяти.",
-            13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        Btn(if (state.benchRunning) "Замеряю…" else "Замер подсказок", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            minHeight = 48.dp, enabled = !state.benchRunning) { actions.benchPrompter() }
+        TestCard("Подсказки в звонке", "Gemma 4 E4B пишет карточки ответов для звонка в Маккаби Дент (2–4 минуты), потом подбирает " +
+            "карточки к 15 репликам регистратуры: сначала одна, потом рядом с моделью перевода",
+            "Замерить", running = busy && state.benchWhich == "prompter", enabled = !busy, result = result("prompter"), onRun = { actions.benchPrompter() })
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (state.benchLine.isNotEmpty()) T(state.benchLine, 14.sp, p.text, line = 20.sp)
-        if (state.speedLine.isNotEmpty()) T("В этом звонке: ${state.speedLine}", 13.sp, p.muted, line = 18.sp)
-        if (state.benchHistory.isNotEmpty()) {
-            T("Прошлые замеры", 13.sp, p.muted, FontWeight.Medium)
+    if (state.speedLine.isNotEmpty()) T("В этом звонке: ${state.speedLine}", 13.sp, p.muted, line = 18.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+    // 0.19.3 (Igor 01.12: «прошлые замеры не скрываются»): folded until opened
+    if (state.benchHistory.isNotEmpty()) {
+        var open by rememberSaveable { mutableStateOf(false) }
+        SettingRow("Прошлые замеры: ${state.benchHistory.size}", if (open) "Скрыть" else "Показать", onClick = { open = !open }) {
+            Box(Modifier.rotate(if (open) 180f else 0f)) { Ico(Icons.CaretDown, p.muted, 20.dp) }
+        }
+        if (open) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (line in state.benchHistory) T(line, 12.sp, p.muted, line = 17.sp)
         }
+    }
+}
+
+/** One test of «Скорость» (0.19.3, Igor 01.12: «тесты сделаны некрасиво»): what it does, its button, its own result. */
+@Composable
+private fun TestCard(title: String, hint: String, button: String, running: Boolean, enabled: Boolean, result: String?, onRun: () -> Unit,
+                     extra: @Composable () -> Unit = {}) {
+    val p = LocalPalette.current
+    BoxCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), border = BorderStroke(1.dp, p.outlineSoft)) {
+        T(title, 16.sp, p.text, FontWeight.Medium)
+        T(hint, 13.sp, p.muted, line = 18.sp)
+        extra()
+        Btn(if (running) "Замеряю…" else button, icon = Icons.Gauge, minHeight = 44.dp, enabled = enabled) { onRun() }
+        if (!result.isNullOrEmpty()) T(result, 14.sp, p.text, line = 20.sp)
     }
 }
 
@@ -544,11 +564,19 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
 @Composable
 private fun LogBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
+    var clearing by remember { mutableStateOf(false) }
+    if (clearing) AlertDialog(onDismissRequest = { clearing = false },
+        title = { Text("Очистить журнал?") },
+        text = { Text("Удалятся журналы прошлых запусков и звук сессий для отладки (WAV). Записи звонков, их текст и прошлые замеры останутся.") },
+        confirmButton = { TextButton({ clearing = false; actions.clearLog() }) { Text("Очистить") } },
+        dismissButton = { TextButton({ clearing = false }) { Text("Оставить") } })
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn(if (state.sharing) "Собираю…" else "Сохранить журнал", icon = Icons.Download, minHeight = 48.dp, enabled = !state.sharing) { actions.saveLog() }
             Btn("Отправить", icon = Icons.Share, minHeight = 48.dp, enabled = !state.sharing,
                 container = p.secondaryBox, content = p.onSecondaryBox) { actions.share() }
+            Btn("Очистить", icon = Icons.Trash, minHeight = 48.dp, enabled = !state.sharing,
+                container = p.secondaryBox, content = p.onSecondaryBox) { clearing = true }
         }
         T(state.logLine.ifEmpty { "Файл ляжет в «Загрузки/Hebrew Live». Ещё быстрее: «Сохранить журнал» в уведомлении Hebrew Live." },
             13.sp, p.muted, line = 18.sp)
@@ -728,8 +756,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 val on = actions.knob(name) == "true"
                 SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) }
             }
-            SectionTitle("Журнал")
-            LogBlock(state, actions)
+            // 0.19.3 (Igor 01.12: «сохранить/отправить журнал дублируется»): the journal is only in Настройки → Журнал
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
             Spacer(Modifier.height(16.dp))
         }

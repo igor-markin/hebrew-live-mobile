@@ -77,11 +77,86 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     private fun isIdle() = session == null && !passRunning && !benchRunning && !loading && afterLoad.isEmpty()
 
-    override fun unloadNow() {
-        if (translator == null) return
-        if (!isIdle()) { state.note = "Модель сейчас переводит: выгружу, когда закончит"; return }
-        unloadTranslator("button")
-        state.canUnload = false
+    /** «Выгрузить все модели» runs: every background job stops at its next token, nothing new starts. */
+    @Volatile private var unloadingAll = false
+    /** After «Выгрузить все модели» nothing loads by itself (no idle reload, no passes) until a session or a press. */
+    @Volatile private var holdUnloaded = false
+
+    /**
+     * «Выгрузить все модели» (0.19.3, Igor 01.12: «кнопка гарантированной выгрузки всех моделей»). Stops whatever runs in
+     * the background (the second translation, my side, a speed test, a load), waits for it, then closes every model:
+     * the translators open now (also the second translation's and the tests'), the English/Russian recognizer and the
+     * Hebrew recognizer. Then checks that none is left and says how much memory came back. Refused during a session.
+     */
+    override fun unloadAll() {
+        if (unloadingAll) return
+        if (session != null || engine.isRecording) {
+            state.unloadLine = "Идёт перевод, ему нужны модели. Закончи сессию и нажми ещё раз"
+            return
+        }
+        unloadingAll = true
+        holdUnloaded = true
+        state.unloading = true
+        prompterWanted = false
+        afterLoad.clear()
+        main.removeCallbacks(idleRunnable)
+        val pssBefore = android.os.Debug.getPss() / 1024
+        val openBefore = NativeTranslator.open.values.toList()
+        Trace.event("unload_all", "pass" to passRunning, "bench" to benchRunning, "loading" to loading, "pss_mb" to pssBefore,
+            "open" to openBefore, "foreign" to (engine.foreignAsr != null), "recognizer" to engine.recognizerLoaded)
+        state.unloadLine = if (passRunning || benchRunning || loading) "Останавливаю фоновую работу…" else "Выгружаю…"
+        thread(name = "unload-all") {
+            val until = SystemClock.elapsedRealtime() + 30_000
+            while ((passRunning || benchRunning || loading) && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            val stillBusy = passRunning || benchRunning || loading
+            // the fields the main thread owns are taken there
+            val taken = java.util.concurrent.FutureTask {
+                val t = translator
+                translator = null
+                loadGen++
+                val f = engine.foreignAsr
+                engine.foreignAsr = null
+                t to f
+            }
+            main.post(taken)
+            val (t, foreign) = taken.get()
+            val old = engine.attachTranslator(null)
+            runCatching { old?.close() }
+            runCatching { t?.close() }
+            runCatching { foreign?.close() }
+            // a pass that did not stop in 30 s may still be reading with the recognizer: it is not released under it
+            val recognizerFreed = !stillBusy && engine.releaseRecognizer()
+            // an earlier unload's thread may still be closing its model; a model left open by a job that did not stop in
+            // time is closed only by that job, never under it
+            val settle = SystemClock.elapsedRealtime() + 3000
+            while (NativeTranslator.open.isNotEmpty() && SystemClock.elapsedRealtime() < settle) Thread.sleep(100)
+            val left = NativeTranslator.open.values.toList()
+            Runtime.getRuntime().gc()
+            Thread.sleep(500)
+            val pssAfter = android.os.Debug.getPss() / 1024
+            Trace.event("unload_all_done", "pss_before_mb" to pssBefore, "pss_after_mb" to pssAfter, "left" to left,
+                "recognizer_freed" to recognizerFreed, "still_busy" to stillBusy)
+            Trace.system("unload_all")
+            main.post {
+                unloadingAll = false
+                state.unloading = false
+                val ok = left.isEmpty() && recognizerFreed
+                state.unloadLine = (if (ok) "Все модели выгружены" else "⚠ Не всё выгрузилось: " +
+                    (left.map { Catalog.byFile(it)?.label ?: it } + listOfNotNull("распознавание иврита".takeIf { !recognizerFreed })).joinToString(", ") +
+                    ". Пришли журнал") +
+                    String.format(Locale("ru"), ". Память приложения: было %.1f ГБ, стало %.1f ГБ. Следующий звонок загрузит их заново", pssBefore / 1024.0, pssAfter / 1024.0)
+                refreshModel()
+                refreshPack()
+                metrics()
+            }
+        }
+    }
+
+    /** A session or the owner's press: models load again as they are needed. */
+    private fun releaseHold() {
+        if (!holdUnloaded) return
+        holdUnloaded = false
+        if (pack.isReady() && engine.foreignAsr == null && !packBusy) loadPack()
     }
 
     private val idleRunnable = Runnable {
@@ -219,7 +294,6 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             state.secondFor?.let { Catalog.byId(LiveSettings.snapshot()["model:second"].toString())?.label ?: "второй перевод" })
         state.memLine = "Сейчас в памяти: " + (if (inMemory.isEmpty()) "только распознавание" else "распознавание и " + inMemory.joinToString(", ")) +
             String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
-        state.canUnload = translator != null && isIdle()
     }
 
     // ---------- settings ----------
@@ -420,6 +494,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** Loads the live translator if it is not loaded (0.19.0: for a session or a pass), then runs `then` on the main thread. */
     private fun withTranslator(then: (() -> Unit)? = null) {
         if (translator != null) { then?.invoke(); return }
+        if (then == null && holdUnloaded) return   // «Выгрузить все модели»: no reload by itself
         if (!store.isReady(liveSpec)) {
             if (then != null) state.note = "Модель перевода не скачана: Настройки → Модели"
             return
@@ -428,11 +503,24 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (!loading) loadTranslator()
     }
 
+    /** The load that set [loading]. */
+    private var loadingGen = 0
+
+    /** A load whose model was unloaded before it was in place: [loading] ends unless a newer load runs (before 0.19.3 it stayed on). */
+    private fun superseded(gen: Int) {
+        if (loadingGen != gen) return
+        loading = false
+        engine.translatorLoading = false
+        afterLoad.clear()
+        refreshModel()
+    }
+
     /** Loads the translator and puts it in place of the one in use between two calls; on failure the old one stays. */
     private fun loadTranslator() {
         val gen = ++loadGen
         val m = liveSpec
         if (!store.isReady(m)) return
+        loadingGen = gen
         loading = true
         engine.translatorLoading = true
         state.status = "Загружаю ${m.label}…"
@@ -442,7 +530,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             try {
                 val f = store.file(m)
                 val t = Translator(f, THREADS)
-                if (gen != loadGen) { t.close(); return@thread }
+                if (gen != loadGen) { t.close(); main.post { superseded(gen) }; return@thread }
                 t.russianTarget = LiveSettings.targetFor(m.id, "ru")
                 val loadMs = SystemClock.elapsedRealtime() - t0
                 val check = t.translate(CHECK_PHRASE)
@@ -462,6 +550,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                         state.status = "${m.label} выдаёт не перевод: «${check.take(80)}». Перевод выключен, пришли журнал"
                         refreshModel()
                     }
+                    return@thread
+                }
+                if (gen != loadGen) {   // unloaded while it warmed up («Выгрузить все модели», a model change)
+                    runCatching { t.close() }
+                    main.post { superseded(gen) }
                     return@thread
                 }
                 val old = engine.attachTranslator(t)
@@ -566,6 +659,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * than the 1B, the 1B translates the phrases first and its drafts are the guesses of the measured model.
      */
     override fun benchSpeed(id: String) {
+        state.benchWhich = "speed"
+        if (unloadingAll) { state.benchLine = "Подожди: выгружаю модели"; return }
+        releaseHold()
         val m = Catalog.byId(id)?.takeIf { it.isTranslator } ?: return
         if (!store.isReady(m)) { state.benchLine = "${m.label} не скачана"; return }
         if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
@@ -578,7 +674,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         // one big model in memory at a time: the live translator goes for the test, the next call loads it again
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { session != null || unloadingAll }
         thread(name = "bench") {
             val t0 = SystemClock.elapsedRealtime()
             var result: Speed? = null
@@ -754,6 +850,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     private fun begin(kind: String) {
+        releaseHold()
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val s = History.Session(id, kind, System.currentTimeMillis())
         session = s
@@ -1003,6 +1100,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** After a call: my side with the live translator, then the second translation with its own model, then idle. */
     private fun pendingPasses() {
+        if (holdUnloaded || unloadingAll) return
         if (passRunning || benchRunning || session != null || loading) return
         if (prompterWanted) { benchPrompter(); return }
         val mine = if (state.asrReady) nextPending() else null
@@ -1025,6 +1123,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             else { state.note = if (s.target != "ru") "Второй перевод только на русский" else "Переводить нечего"; return }
         }
         secondWanted += id
+        releaseHold()
         if (passRunning || benchRunning || session != null) { state.note = "Переведу, когда процессор освободится"; return }
         pendingPasses()
     }
@@ -1044,7 +1143,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.secondWhat = "Второй перевод: загружаю ${m.label}…"
         main.removeCallbacks(idleRunnable)
         unloadTranslator("second")
-        val stop = { session != null || engine.isRecording }
+        val stop = { session != null || engine.isRecording || unloadingAll }
         val draft = LiveSettings.draftGuess
         var sNow = s
         var lastKept = false   // the last call's result is kept already (by the queue step)
@@ -1141,6 +1240,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * Shows the 1B's speed beside the 4B, the 4B's seconds per phrase, and the memory left with both loaded.
      */
     override fun benchParallel() {
+        state.benchWhich = "parallel"
+        if (unloadingAll) { state.benchLine = "Подожди: выгружаю модели"; return }
+        releaseHold()
         val live = liveSpec
         val big = secondSpec
         if (!store.isReady(live) || !store.isReady(big)) { state.benchLine = "Нужны обе модели: ${live.label} и ${big.label}"; return }
@@ -1150,7 +1252,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.benchLine = "Замер ${live.label} + ${big.label} одновременно: загружаю…"
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { session != null || unloadingAll }
         val am = app.getSystemService(ActivityManager::class.java)
         fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
         fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
@@ -1225,6 +1327,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * `bench_prompter` with every answer, the time and the memory; Gemma's cards go to files/prompter-<time>.json.
      */
     override fun benchPrompter() {
+        state.benchWhich = "prompter"
+        if (unloadingAll) { state.benchLine = "Подожди: выгружаю модели"; return }
+        releaseHold()
         val gemma = Catalog.byId("gemma4-e4b-q4km")
         val live = liveSpec
         if (gemma == null || !store.isReady(gemma) || !store.isReady(live)) {
@@ -1247,7 +1352,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.benchLine = "Замер подсказок: загружаю Gemma…"
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { session != null || unloadingAll }
         val am = app.getSystemService(ActivityManager::class.java)
         fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
         fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
@@ -1347,6 +1452,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     override fun redo(id: String) {
         val s = history.get(id) ?: return
+        if (unloadingAll) { state.note = "Подожди: выгружаю модели"; return }
+        releaseHold()
         if (s.recording == null) { state.note = "Записи нет: переводить нечего"; return }
         if (passRunning || benchRunning || session != null) { state.note = "Сейчас занято, попробуй после звонка"; return }
         if (translator == null) { state.note = "Загружаю модель перевода…"; withTranslator { redo(id) }; return }
@@ -1356,6 +1463,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     // ---------- a recorded call: its language, transcript and translation, each on the owner's press ----------
 
     private fun busyWith(id: String, what: String): Boolean {
+        if (unloadingAll) { state.note = "Подожди: выгружаю модели"; return true }
+        releaseHold()
         if (passRunning || benchRunning || session != null || engine.isRecording) { state.note = "Сейчас занято, попробуй после звонка"; return true }
         passRunning = true
         state.redoing = id
@@ -1368,7 +1477,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             passRunning = false
             state.redoing = null
             state.redoWhat = ""
-            if (!ok) state.note = if (stop()) "Остановил: начался звонок" else failed
+            if (!ok) state.note = if (stop()) (if (unloadingAll) "Остановил: выгружаю модели" else "Остановил: начался звонок") else failed
             if (ok || !stop()) pendingPasses()
         }
     }
@@ -1383,7 +1492,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             return
         }
         if (busyWith(id, "Расшифровываю${if (lang == "auto") "" else " (" + CallText.langName(lang) + ")"}…")) return
-        val stop = { session != null || engine.isRecording }
+        val stop = { session != null || engine.isRecording || unloadingAll }
         thread(name = "transcribe") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1485,7 +1594,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             return
         }
         if (busyWith(id, "Перевожу ${CallText.intoName(to)}…")) return
-        val stop = { session != null || engine.isRecording }
+        val stop = { session != null || engine.isRecording || unloadingAll }
         thread(name = "translate") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1542,7 +1651,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun runPass(s: History.Session, mine: Boolean) {
         passRunning = true
         state.redoing = if (mine) null else s.id
-        val stop = { session != null || engine.isRecording }
+        val stop = { session != null || engine.isRecording || unloadingAll }
         thread(name = "second-pass") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1733,6 +1842,54 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /** The call has sound to save: "call" (its recording, both sides) and/or "asr" (what the recognizer heard, debug WAV). */
+    override fun wavKinds(id: String): List<String> {
+        val s = history.get(id) ?: return emptyList()
+        return listOfNotNull("call".takeIf { s.recording != null }, "asr".takeIf { File(sessionsDir, "$id.wav").exists() })
+    }
+
+    /**
+     * «Сохранить запись (.wav)» (0.19.3, Igor 01.12: «скачивание wav записи»): `kind` "call" decodes the call's recording
+     * (Opus) to a 16 kHz WAV, stereo when both sides were recorded (the other side left, me right); "asr" copies the
+     * debug WAV of the session, the other side exactly as the recognizer heard it (16 kHz mono, lossless). Into
+     * Downloads/Hebrew Live.
+     */
+    override fun saveWav(id: String, kind: String) {
+        val s = history.get(id) ?: return
+        if (cardsOwner?.id == id && engine.isRecording) { state.note = "Сначала закончи сессию: запись ещё пишется"; return }
+        if (state.savingWav != null) return
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(s.startMs))
+        val name = if (kind == "asr") "hebrew-live-$stamp-asr.wav" else "hebrew-live-$stamp.wav"
+        state.savingWav = id
+        state.note = "Сохраняю $name…"
+        thread(name = "save-wav") {
+            try {
+                var bytes = 0L
+                if (kind == "asr") {
+                    val f = File(sessionsDir, "$id.wav")
+                    if (!f.exists()) throw IllegalStateException("отладочного WAV этой сессии нет (хранится неделю)")
+                    Trace.downloadStream(name, "audio/wav") { out -> f.inputStream().use { bytes = it.copyTo(out) } }
+                } else {
+                    val rec = s.recording ?: throw IllegalStateException("записи нет")
+                    val (left, right) = Recorder.decode(app, rec) ?: throw IllegalStateException("запись не читается")
+                    val stereo = s.sides == "both" && right.isNotEmpty()
+                    Trace.downloadStream(name, "audio/wav") { out -> bytes = Wav.write(out, LiveEngine.RATE, left, if (stereo) right else null) }
+                }
+                Trace.event("call_wav", "id" to id, "kind" to kind, "bytes" to bytes)
+                main.post {
+                    state.savingWav = null
+                    state.note = "Сохранил «Загрузки/${Trace.LOG_FOLDER}/$name», ${"%.1f".format(Locale.US, bytes / 1e6)} МБ"
+                }
+            } catch (e: Throwable) {
+                Trace.error("call_wav", e, "id" to id, "kind" to kind)
+                main.post {
+                    state.savingWav = null
+                    state.note = "WAV не сохранился: ${e.message}"
+                }
+            }
+        }
+    }
+
     override fun deleteCall(id: String) {
         val s = history.get(id) ?: return
         if (playerId == id) stopPlayer()
@@ -1758,6 +1915,24 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.testArmed = true
         state.testHeard = null
         Trace.event("test_call", "armed" to true)
+    }
+
+    /**
+     * «Очистить журнал» (0.19.3, Igor 01.12): the journals and the debug WAVs go (asked first on the screen); a new
+     * journal begins. Not while a session runs (its debug WAV is open) or the journal is being packed.
+     */
+    override fun clearLog() {
+        if (engine.isRecording) { state.logLine = "Сначала останови перевод: журнал сессии ещё пишется"; return }
+        if (state.sharing) return
+        state.sharing = true
+        thread(name = "clear-log") {
+            val r = runCatching { Trace.clear(sessionsDir) }
+            main.post {
+                state.sharing = false
+                state.logLine = r.fold({ (files, bytes) -> "Журнал очищен: удалено файлов $files, ${"%.1f".format(Locale.US, bytes / 1e6)} МБ" },
+                    { "Журнал не очистился: ${it.message}" })
+            }
+        }
     }
 
     /** Saves the journal to Downloads/Hebrew Live, nothing else (the settings, the notification's «Сохранить журнал»). */

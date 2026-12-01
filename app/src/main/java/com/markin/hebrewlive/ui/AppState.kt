@@ -131,7 +131,13 @@ class AppState {
     /** «Память» in Модели (0.19.1.1): which model is in memory now, and the memory of the app and of the phone. */
     var memLine by mutableStateOf("")
     /** A translator is in memory and nothing uses it: «Выгрузить сейчас» can close it. */
-    var canUnload by mutableStateOf(false)
+    /** «Выгрузить все модели» (0.19.3): running now, and what it last said. */
+    var unloading by mutableStateOf(false)
+    var unloadLine by mutableStateOf("")
+    /** The call whose WAV is being saved now. */
+    var savingWav by mutableStateOf<String?>(null)
+    /** Which test the last [benchLine] belongs to: "speed", "parallel" or "prompter" (0.19.3: its result under its button). */
+    var benchWhich by mutableStateOf("")
     var lagLine by mutableStateOf("")
     /** The translator's speed in this session: «MiLMMT-1B 8 бит: 28 ток/с · 36 мс/токен · …» (0.19.0). */
     var speedLine by mutableStateOf("")
@@ -193,8 +199,10 @@ interface AppActions {
     /** Saves the journal to Downloads, no share sheet. */
     fun saveLog() {}
     fun cleanup() {}
-    /** Closes the translator now, when nothing uses it. */
-    fun unloadNow() {}
+    /** «Выгрузить все модели»: stops background work and closes every model (0.19.3). */
+    fun unloadAll() {}
+    /** «Очистить журнал»: the journals and debug WAVs go, a new journal begins (asked first on the screen). */
+    fun clearLog() {}
     fun nameOf(s: History.Session): String? = null
     fun play(id: String, at: Double?) {}
     fun seek(id: String, delta: Double) {}
@@ -206,6 +214,10 @@ interface AppActions {
     fun translateCall(id: String, to: String) {}
     /** The call as a file to share: "txt" or "srt". */
     fun exportCall(id: String, format: String) {}
+    /** What sound call `id` has to save as WAV: "call" (the recording), "asr" (the recognizer's debug WAV). */
+    fun wavKinds(id: String): List<String> = emptyList()
+    /** Saves call `id`'s sound as WAV to Downloads/Hebrew Live: `kind` "call" or "asr". */
+    fun saveWav(id: String, kind: String) {}
     fun deleteCall(id: String) {}
     fun setupDone() {}
     fun leaveCall() {}

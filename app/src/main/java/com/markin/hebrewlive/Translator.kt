@@ -66,6 +66,7 @@ class Translator(model: File, threads: Int) : MtEngine {
 
     init {
         require(handle != 0L) { "Не удалось загрузить модель перевода" }
+        NativeTranslator.open[handle] = model.name
     }
 
     override var threads: Int = threads
@@ -143,7 +144,10 @@ class Translator(model: File, threads: Int) : MtEngine {
         return raw
     }
 
-    override fun close() = NativeTranslator.free(handle)
+    /** Frees the model once; a second close does nothing (a double free would crash the app). */
+    override fun close() {
+        if (NativeTranslator.open.remove(handle) != null) NativeTranslator.free(handle)
+    }
 
     override fun info(): Map<String, Any?> = mapOf("threads" to threads, "output_rows" to outputRows, "guess" to guess)
 
