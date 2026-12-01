@@ -10,7 +10,7 @@ val llamaSrc = rootProject.file("third_party/llama.cpp").absolutePath
 // so it is never in the repository; without it the app runs with an empty list.
 val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
 val vocabularyDir = layout.buildDirectory.dir("generated/vocabulary")
-// Arm KleidiAI micro-kernels (sources from scripts/fetch-deps.sh): the APK carries the translator with and without them.
+// Arm KleidiAI micro-kernels (sources from scripts/fetch-deps.sh): the translator is built with them (only so since 0.19.4).
 val kleidiaiSrc = rootProject.file("third_party/kleidiai").absolutePath
 
 android {
@@ -28,8 +28,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 63
-        versionName = "0.19.3.0-pixel"
+        versionCode = 64
+        versionName = "0.19.4.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
@@ -108,7 +108,13 @@ android {
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // sherpa-onnx's C++ API: nothing loads it (the Kotlin API is the jni library, ForeignAsr opens the C API).
+            excludes += "**/libsherpa-onnx-cxx-api.so"
+        }
+        // BouncyCastle's Picnic tables (1.2 MB): the app signs only the adb key's RSA certificate (adb/Adb.kt).
+        resources { excludes += "org/bouncycastle/pqc/crypto/picnic/**" }
     }
 }
 

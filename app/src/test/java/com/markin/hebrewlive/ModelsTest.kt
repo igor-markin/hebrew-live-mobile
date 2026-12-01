@@ -51,14 +51,19 @@ class ModelsTest {
     }
 
     @Test fun modelOfATask() {
-        assertTrue(LiveSettings.set("model:second", "milmmt-4b-q6k"))
-        assertEquals("milmmt-4b-q6k", LiveSettings.models["second"])
+        assertTrue(LiveSettings.set("model:second", "gemma4-e4b-q4km"))
+        assertEquals("gemma4-e4b-q4km", LiveSettings.models["second"])
+        // 0.19.4: the spare models and «Разбор звонка» are gone from the catalog
+        assertTrue(!LiveSettings.set("model:second", "milmmt-4b-q6k"))
+        assertTrue(!LiveSettings.set("model:summary", "gemma4-e4b-q4km"))
+        assertEquals(listOf("live", "second"), Catalog.TASKS)
+        assertEquals(listOf("milmmt-1b-q8", "milmmt-4b-q4km", "gemma4-e4b-q4km"), Catalog.ALL.map { it.id })
         assertTrue(!LiveSettings.set("model:live", "gemma4-e4b-q4km"))   // not a translator
         assertTrue(!LiveSettings.set("model:other", "milmmt-1b-q8"))
     }
 
     @Test fun speedSums() {
-        var s = Speed(model = "milmmt-1b-q8", kleidiai = true, shortlist = "ru", guess = true)
+        var s = Speed(model = "milmmt-1b-q8", shortlist = "ru", guess = true)
         s += MtStats(20, 100.0, 30, 900.0, 150.0, passes = 20)
         s += MtStats(20, 100.0, 10, 300.0, 250.0, passes = 10)
         assertEquals(2, s.calls)
@@ -67,7 +72,7 @@ class ModelsTest {
         assertEquals(40.0 / 30, s.tokensPerPass, 1e-9)
         assertEquals(200.0, s.firstTokenMs, 1e-9)
         assertTrue(s.line(), s.line().contains("ток/с") && s.line().contains("мс/токен") && s.line().contains("ток/проход"))
-        assertEquals("KleidiAI вкл, шортлист русский, угадывание вкл", s.switches())
+        assertEquals("шортлист русский, угадывание вкл", s.switches())
         val back = Speed.fromJson(org.json.JSONObject(s.toJson().toString()))
         assertNotNull(back)
         assertEquals(s, back)

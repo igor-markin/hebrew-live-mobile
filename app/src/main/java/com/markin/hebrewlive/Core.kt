@@ -320,8 +320,6 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.textSize = prefs.getString("text_size", "large") ?: "large"
         state.finalPass = LiveSettings.finalPass
         state.modelsLine = modelsLine()
-        state.kleidiaiWanted = prefs.getBoolean("kleidiai", true)
-        state.kleidiaiLoaded = NativeTranslator.kleidiaiLoaded
     }
 
     val autostart: Boolean get() = state.autostart
@@ -550,7 +548,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val ms = SystemClock.elapsedRealtime() - t0
                 val sane = Translator.looksRussian(check)
                 Trace.event("mt_loaded", "model" to f.name, "id" to m.id, "bytes" to f.length(), "threads" to THREADS,
-                    "n_ctx" to 2048, "load_ms" to loadMs, "warmup_ms" to ms - loadMs, "kleidiai" to NativeTranslator.kleidiaiLoaded,
+                    "n_ctx" to 2048, "load_ms" to loadMs, "warmup_ms" to ms - loadMs,
                     "check_he" to CHECK_PHRASE, "check_ru" to check, "check_ok" to sane, "warmup_stats" to t.lastStats.toString())
                 Trace.system("mt_loaded")
                 if (!sane) {
@@ -649,21 +647,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
-    // ---------- KleidiAI and the speed test ----------
-
-    /** KleidiAI switch: saved now, the library is chosen at the next start of the app. */
-    override fun setKleidiai(on: Boolean) {
-        prefs.edit().putBoolean("kleidiai", on).apply()
-        state.kleidiaiWanted = on
-        Trace.event("prefs", "changed" to "kleidiai", "to" to on, "loaded" to NativeTranslator.kleidiaiLoaded)
-    }
-
-    /** Restarts the app's process so a new KleidiAI choice takes effect; refused during a call. */
-    override fun restartApp() {
-        if (session != null || passRunning || benchRunning) { state.note = "Сейчас занято, перезапущу после звонка"; return }
-        Trace.event("restart", "kleidiai" to state.kleidiaiWanted)
-        Restart.now(app)
-    }
+    // ---------- The speed test ----------
 
 
     /**
@@ -681,7 +665,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         benchRunning = true
         state.benchRunning = true
         val draftFrom = Catalog.LIVE_DEFAULT.takeIf { LiveSettings.draftGuess && m.id != it.id && store.isReady(it) }
-        val switches = Speed(model = m.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(m.id),
+        val switches = Speed(model = m.id, shortlist = LiveSettings.shortlistOf(m.id),
             guess = LiveSettings.guess, draft = draftFrom != null)
         state.benchLine = "Замер ${m.label}: ${switches.switches()}…"
         // one big model in memory at a time: the live translator goes for the test, the next call loads it again
@@ -1164,7 +1148,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             val t0 = SystemClock.elapsedRealtime()
             var complete = false
             var failed: String? = null
-            var speed = Speed(model = m.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(m.id),
+            var speed = Speed(model = m.id, shortlist = LiveSettings.shortlistOf(m.id),
                 guess = LiveSettings.guess, draft = draft)
             try {
                 val until = SystemClock.elapsedRealtime() + 5000
@@ -1213,7 +1197,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                         cur = next.get() ?: run { lastKept = true; null } ?: break
                         curLines = SecondPass.lines(cur)
                         sNow = cur
-                        speed = Speed(model = m.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(m.id),
+                        speed = Speed(model = m.id, shortlist = LiveSettings.shortlistOf(m.id),
                             guess = LiveSettings.guess, draft = draft)
                         t.forget()
                     }
@@ -1248,94 +1232,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     /**
-     * «1B + 4B одновременно» (0.19.1, Igor 30.11): would the live translation keep up with a 4B translating beside it?
-     * The 1B runs the speed test while the 4B translates the same phrases whole, round and round, until the 1B is done.
-     * Shows the 1B's speed beside the 4B, the 4B's seconds per phrase, and the memory left with both loaded.
-     */
-    override fun benchParallel() {
-        state.benchWhich = "parallel"
-        if (unloadingAll) { state.benchLine = "Подожди: выгружаю модели"; return }
-        releaseHold()
-        val live = liveSpec
-        val big = secondSpec
-        if (!store.isReady(live) || !store.isReady(big)) { state.benchLine = "Нужны обе модели: ${live.label} и ${big.label}"; return }
-        if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
-        benchRunning = true
-        state.benchRunning = true
-        state.benchLine = "Замер ${live.label} + ${big.label} одновременно: загружаю…"
-        unloadTranslator("bench")
-        main.removeCallbacks(idleRunnable)
-        val stop = { session != null || unloadingAll }
-        val am = app.getSystemService(ActivityManager::class.java)
-        fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
-        fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
-        thread(name = "bench-parallel") {
-            val t0 = SystemClock.elapsedRealtime()
-            var line: String? = null
-            var error: String? = null
-            try {
-                Thread.sleep(300)
-                val before = freeMb()
-                Translator(store.file(big), THREADS).use { t4 ->
-                    Translator(store.file(live), THREADS).use { t1 ->
-                        val both = freeMb()
-                        val low = lowMemory()
-                        t1.guess = if (LiveSettings.guess) Translator.GUESS else 0
-                        t4.guess = if (LiveSettings.guess) Translator.GUESS else 0
-                        t4.russianTarget = LiveSettings.targetFor(big.id, "ru")
-                        t4.translate(SpeedTest.PHRASES.first())   // warm-up, not counted
-                        val over = java.util.concurrent.atomic.AtomicBoolean(false)
-                        var bigSpeed = Speed(model = big.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(big.id), guess = LiveSettings.guess)
-                        var phrases = 0
-                        var bigMs = 0L
-                        val worker = thread(name = "bench-4b") {
-                            var i = 0
-                            while (!over.get() && !stop()) {
-                                val a = SystemClock.elapsedRealtime()
-                                t4.forget()
-                                t4.translate(SpeedTest.PHRASES[i % SpeedTest.PHRASES.size])
-                                if (over.get() && phrases > 0) break   // cut by the end: not a whole phrase in the race
-                                bigMs += SystemClock.elapsedRealtime() - a
-                                bigSpeed += t4.lastStats
-                                phrases++
-                                i++
-                            }
-                        }
-                        val switches = Speed(model = live.id, kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(live.id),
-                            guess = LiveSettings.guess)
-                        val small = SpeedTest.run(t1, LiveSettings.targetFor(live.id, "ru"), null, switches, stop) { done, total ->
-                            main.post { state.benchLine = "Замер ${live.label} + ${big.label} одновременно: $done из $total" }
-                        }
-                        over.set(true)
-                        worker.join()
-                        val lowAfter = lowMemory()
-                        val seconds = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                        Trace.event("bench_parallel", "live" to live.id, "second" to big.id, "seconds" to seconds,
-                            "live_speed" to small.toJson().toString(), "second_speed" to bigSpeed.toJson().toString(),
-                            "second_phrases" to phrases, "second_ms" to bigMs, "free_mb_before" to before, "free_mb_both" to both,
-                            "low_memory" to (low || lowAfter), "library" to NativeTranslator.library)
-                        line = SpeedTest.parallelLine(live.label, small, big.label, bigSpeed, phrases, bigMs / 1000.0, before, both, low || lowAfter)
-                    }
-                }
-            } catch (e: Throwable) {
-                Trace.error("bench_parallel", e)
-                error = if (stop()) "начался звонок" else e.message ?: e.javaClass.simpleName
-            }
-            line?.let { l -> runCatching { File(app.getExternalFilesDir(null), "bench.txt").appendText(SimpleDateFormat("dd.MM HH:mm", Locale.US).format(Date()) + " " + l + "\n") } }
-            main.post {
-                benchRunning = false
-                state.benchRunning = false
-                state.benchLine = line ?: "Замер не получился: $error"
-                readBench()
-                if (!LiveSettings.unload && store.isReady(liveSpec)) withTranslator()
-                pendingPasses()
-            }
-        }
-    }
-
-    /**
      * «Замер подсказок» (0.19.2.0, Igor 01.12 «Замерь на Pixel»): the reply-card prototype of the Mac (hebrew-live PR #49) on
-     * the phone. Gemma 4 E4B (the summary's model) writes the cards for a goal (step A), then picks 3 of the Mac's 26 cards for
+     * the phone. Gemma 4 E4B writes the cards for a goal (step A), then picks 3 of the Mac's 26 cards for
      * 15 invented clerk lines (step B); then MiLMMT-1B is loaded beside it, drafts the lines, and Gemma picks again. Writes
      * `bench_prompter` with every answer, the time and the memory; Gemma's cards go to files/prompter-<time>.json.
      */
@@ -1988,7 +1886,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         private const val THREADS = 4
         /** Quiet after a call before the translator is closed (0.19.0). */
         private const val IDLE_MS = 15_000L
-        private val FIXED = setOf("translator", "threads", "alignatt", "recheck", "recheck_split")
+        private val FIXED = setOf("alignatt", "recheck", "recheck_split")
         private const val CHECK_PHRASE = "שלום, אני רוצה לקבוע תור לרופא שיניים ביום שלישי בשעה עשר בבוקר"
 
         fun gb(bytes: Long) = String.format(Locale("ru"), "%.1f ГБ", bytes / 1e9)

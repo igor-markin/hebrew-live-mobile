@@ -59,8 +59,8 @@ class ScreensTest {
     private val actions = object : AppActions {
         override fun nameOf(s: History.Session) = if (s.kind == "mic") "Микрофон" else "Маккаби Дент"
         override fun knob(name: String) = mapOf("deadline" to "3.0", "context" to "1", "pause" to "0.8", "weekdays" to "true",
-            "model:live" to "milmmt-1b-q8", "model:second" to "milmmt-4b-q4km", "model:summary" to "gemma4-e4b-q4km",
-            "shortlist:milmmt-1b-q8" to "ru", "shortlist:milmmt-4b-q4km" to "ru_en", "shortlist:milmmt-4b-q6k" to "off")[name] ?: "true"
+            "model:live" to "milmmt-1b-q8", "model:second" to "milmmt-4b-q4km",
+            "shortlist:milmmt-1b-q8" to "ru", "shortlist:milmmt-4b-q4km" to "ru_en")[name] ?: "true"
     }
 
     private fun ready() = AppState().apply {
@@ -173,9 +173,12 @@ class ScreensTest {
         rule.onNodeWithText("На каком языке говорили?").assertExists()
         rule.onNodeWithText("Русский").performScrollTo().performClick()
         rule.onNodeWithText("Перевести").performScrollTo().performClick()
-        rule.onNodeWithText("На английский").performScrollTo().performClick()
+        // 0.19.4: Russian only (Igor 01.12), as on the desktop
+        rule.onNodeWithText("На английский").assertDoesNotExist()
+        rule.onNodeWithText("На иврит").assertDoesNotExist()
+        rule.onNodeWithText("На русский").performScrollTo().performClick()
         rule.waitForIdle()
-        org.junit.Assert.assertEquals(listOf("transcribe ru", "translate en"), got)
+        org.junit.Assert.assertEquals(listOf("transcribe ru", "translate ru"), got)
     }
     /** 0.19.3 (Igor 01.12: «скачивание wav записи»): «Ещё» has the recording and the recognizer's sound as WAV. */
     @Test fun callWavMenu() {
@@ -239,7 +242,7 @@ class ScreensTest {
             lines += History.Line(2, "other", 6.0, "התור נקבע ליום ראשון", "Очередь назначена на воскресенье.", true, ru2 = "Очередь назначена на воскресенье.")
             second = "milmmt-4b-q4km"; secondDone = true; secondSeconds = 14.0
             secondSpeed = com.markin.hebrewlive.Speed(model = "milmmt-4b-q4km", calls = 2, tokens = 20, genMs = 2000.0, passes = 12, firstMs = 400.0,
-                kleidiai = true, shortlist = "ru", guess = true, draft = true)
+                shortlist = "ru", guess = true, draft = true)
         }
         val st = ready().apply { history.clear(); history += c }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "call:${c.id}") } }
@@ -307,27 +310,26 @@ class ScreensTest {
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
     @Test fun settingsModelsXl() = shot("settings-models-xl", catalog(), SETTINGS_MODELS, font = 2f)
 
-    /** 0.19.0: the catalog with one model downloaded, one downloading; KleidiAI waiting for a restart; a speed test. */
+    /** 0.19.0: the catalog with one model downloaded, one downloading; a speed test. */
     private fun catalog() = ready().apply {
         downloaded += "milmmt-1b-q8"
         models["milmmt-1b-q8"] = ModelUi("Скачана, 1,1 ГБ", "Удалить", null, true)
         models["milmmt-4b-q4km"] = ModelUi("Скачано 1,2 ГБ из 2,5 ГБ (48 %)", "Стоп", .48f, false)
-        models["milmmt-4b-q6k"] = ModelUi("Не скачана, 3,2 ГБ", "Скачать", null, false)
         models["gemma4-e4b-q4km"] = ModelUi("Не скачана, 5,0 ГБ", "Скачать", null, false)
-        kleidiaiWanted = false
-        kleidiaiLoaded = true
-        benchLine = "MiLMMT-1B 8 бит (KleidiAI вкл, шортлист русский, угадывание вкл): 31,2 ток/с · 32 мс/токен · 1,48 ток/проход · первый токен 180 мс · 40 вызовов, 612 токенов, 26 с"
+        benchLine = "MiLMMT-1B 8 бит (шортлист русский, угадывание вкл): 31,2 ток/с · 32 мс/токен · 1,48 ток/проход · первый токен 180 мс · 40 вызовов, 612 токенов, 26 с"
         benchWhich = "speed"
         benchHistory += "30.11 18:40 " + benchLine
     }
 
-    /** The models we use; a spare one (Q6_K, Gemma E2B, Qwen) only once it is on the phone. */
+    /** The models we use; the spare ones and «Разбор звонка» are gone (0.19.4): their files are «Файлы прошлых моделей». */
     @Test fun settingsCatalog() {
         shot("settings-catalog", catalog(), SETTINGS_MODELS)
         rule.onNodeWithText("MiLMMT-4B Q4_K_M").performScrollTo()
         save("settings-catalog-2")
         rule.onNodeWithText("MiLMMT-4B Q6_K").assertDoesNotExist()
         rule.onNodeWithText("Qwen3.5-4B Q4_K_M").assertDoesNotExist()
+        rule.onNodeWithText("Gemma 4 E2B Q4_K_M").assertDoesNotExist()
+        rule.onNodeWithText("Разбор звонка").assertDoesNotExist()
     }
     /** «Память»: what is in memory now, and «Выгрузить все модели» is always there and reaches the actions (0.19.3). */
     @Test fun memoryBlock() {
@@ -338,12 +340,6 @@ class ScreensTest {
         rule.onNodeWithText("Выгрузить все модели").performScrollTo().performClick()
         assertEquals(listOf("unload"), got)
         save("settings-memory")
-    }
-    @Test fun spareModelOnThePhoneShows() {
-        shot("settings-spare", catalog().apply {
-            downloaded += "milmmt-4b-q6k"; models["milmmt-4b-q6k"] = ModelUi("Скачана, 3,2 ГБ", "Удалить", null, true)
-        }, SETTINGS_MODELS)
-        rule.onNodeWithText("MiLMMT-4B Q6_K").performScrollTo().assertExists()
     }
     @Test fun settingsSpeed() {
         shot("settings-speed", catalog(), "settings/speed")
@@ -384,13 +380,15 @@ class ScreensTest {
         val got = mutableListOf<String>()
         val acts = object : AppActions by actions {
             override fun benchSpeed(id: String) { got += "bench $id" }
-            override fun restartApp() { got += "restart" }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/speed") } }
-        rule.onNodeWithText("Перезапустить приложение").performScrollTo().performClick()
+        // 0.19.4: KleidiAI always (Igor 01.12), no switch, no restart; no «Две модели сразу»
+        rule.onNodeWithText("KleidiAI").assertDoesNotExist()
+        rule.onNodeWithText("Перезапустить приложение").assertDoesNotExist()
+        rule.onNodeWithText("Две модели сразу").assertDoesNotExist()
         rule.onAllNodesWithText("Замерить")[0].performScrollTo().performClick()
         rule.waitForIdle()
-        assertEquals(listOf("restart", "bench milmmt-1b-q8"), got)
+        assertEquals(listOf("bench milmmt-1b-q8"), got)
     }
 
     @Test fun liveSpeed() {

@@ -37,9 +37,9 @@ class SecondPassTest {
         SecondPass.begin(s, "milmmt-4b-q4km")
         s.secondDone = true
         assertFalse(SecondPass.needed(s, "milmmt-4b-q4km"))
-        assertTrue(SecondPass.needed(s, "milmmt-4b-q6k"))   // another model: again
+        assertTrue(SecondPass.needed(s, "gemma4-e4b-q4km"))   // another model: again
         s.target = "en"
-        assertFalse(SecondPass.needed(s, "milmmt-4b-q6k"))
+        assertFalse(SecondPass.needed(s, "gemma4-e4b-q4km"))
     }
 
     @Test fun translatesWithTheDraftAsAGuessAndStopsForACall() {
@@ -71,7 +71,7 @@ class SecondPassTest {
     @Test fun anotherModelStartsAgain() {
         val s = session()
         s.lines[0] = s.lines[0].copy(ru2 = "четыре")
-        s.second = "milmmt-4b-q6k"
+        s.second = "gemma4-e4b-q4km"
         s.secondDone = true
         SecondPass.begin(s, "milmmt-4b-q4km")
         assertEquals("milmmt-4b-q4km", s.second)
@@ -107,17 +107,6 @@ class SecondPassTest {
         val old = History.Session.fromJson(org.json.JSONObject(History.Session("x", "call", 1L).toJson().toString()))
         assertEquals("", old.second)
         assertNull(old.secondSpeed)
-    }
-
-    @Test fun parallelLine() {
-        val small = Speed(model = "milmmt-1b-q8", calls = 40, tokens = 450, genMs = 18000.0, passes = 380, firstMs = 3200.0, kleidiai = true, shortlist = "ru", guess = true)
-        val big = Speed(model = "milmmt-4b-q4km", calls = 10, tokens = 150, genMs = 20000.0, passes = 150, firstMs = 2000.0)
-        val line = SpeedTest.parallelLine("MiLMMT-1B 8 бит", small, "MiLMMT-4B 4 бита", big, 10, 21.0, 5200, 2400, false)
-        assertTrue(line, line.contains("1B 25,0 ток/с"))
-        assertTrue(line, line.contains("4B 7,5 ток/с, 10 фраз по 2,1 с"))
-        assertTrue(line, line.contains("свободно 5,1 ГБ, с двумя моделями 2,3 ГБ"))
-        assertTrue(line, line.contains("ток/с"))   // kept in «Прошлые замеры»
-        assertTrue(SpeedTest.parallelLine("a", small, "b", big, 0, 0.0, 1, 1, true).endsWith("нехватке памяти"))
     }
 
     /** 0.19.1.3: Gemma 4 gets the translator's prompt as its chat; the Russian already there starts the model's turn. */

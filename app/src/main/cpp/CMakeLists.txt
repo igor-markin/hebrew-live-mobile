@@ -8,21 +8,10 @@ if(NOT DEFINED LLAMA_SRC)
     message(FATAL_ERROR "LLAMA_SRC is not set; run scripts/fetch-deps.sh")
 endif()
 
-# The translator twice, in one APK (0.19.0): libhebrewlive.so without Arm KleidiAI, libhebrewlive_kleidiai.so with it.
-# The app loads one of them at start (NativeTranslator.kleidiai, the switch in Настройки). ggml's targets can be
-# configured only once per CMake tree, so the KleidiAI build of llama.cpp is a separate build (ExternalProject) of
-# the same sources with the same options, whose static libraries the second translator links.
-
-# 1. Without KleidiAI: llama.cpp in this tree, as before.
-set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
-add_subdirectory(${LLAMA_SRC} build-llama)
-
-add_library(hebrewlive SHARED translator_jni.cpp)
-target_compile_options(hebrewlive PRIVATE -Wno-deprecated-declarations)
-target_include_directories(hebrewlive PRIVATE ${LLAMA_SRC}/include ${LLAMA_SRC}/ggml/include)
-target_link_libraries(hebrewlive llama ggml android log dl)
-
-# 2. With KleidiAI: the same llama.cpp built again with GGML_CPU_KLEIDIAI=ON.
+# The translator: libhebrewlive_kleidiai.so, llama.cpp with Arm KleidiAI. Since 0.19.4 it is the only one (Igor 01.12:
+# «только с KleidiAI»); the plain libhebrewlive.so and its switch are gone. llama.cpp is still built as its own
+# project (ExternalProject) with GGML_CPU_KLEIDIAI=ON, exactly as for 0.19.0–0.19.3, and the translator links its
+# static libraries.
 if(NOT DEFINED KLEIDIAI_SRC)
     message(FATAL_ERROR "KLEIDIAI_SRC is not set; run scripts/fetch-deps.sh")
 endif()

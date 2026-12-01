@@ -427,8 +427,8 @@ private fun RecordsBlock(state: AppState, actions: AppActions) {
 private inline fun watch(state: AppState) { state.tick }
 
 /**
- * The catalog (0.19.0): for each task its model, then the models with their state and button. A spare model shows
- * only once it is on the phone (0.19.1.1); the shortlists moved to «Скорость».
+ * The catalog (0.19.0): for each task its model, then the models with their state and button. Files of models no longer
+ * in the catalog (the spare ones, 0.19.4) are «Файлы прошлых моделей»; the shortlists moved to «Скорость».
  */
 @Composable
 private fun ModelsBlock(state: AppState, actions: AppActions) {
@@ -439,8 +439,7 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
     for (task in Catalog.TASKS) {
         val have = Catalog.forTask(task).filter { it.id in state.downloaded }
         val now = actions.knob("model:$task")
-        val later = Catalog.taskLater(task)
-        ChoiceRow(Catalog.taskTitle(task), later.ifEmpty { null }, now,
+        ChoiceRow(Catalog.taskTitle(task), null, now,
             (have + listOfNotNull(Catalog.byId(now)?.takeIf { it !in have })).map { it.id to it.label + if (it.id in state.downloaded) "" else " (не скачана)" }) {
             actions.chooseModel(task, it)
         }
@@ -459,10 +458,9 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
     SectionTitle("Файлы моделей")
     for (m in Catalog.ALL) {
         val ui = state.models[m.id] ?: ModelUi("", null, null, false)
-        if (m.spare && m.id !in state.downloaded && ui.progress == null) continue
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             T(m.label, 16.sp, p.text, FontWeight.Medium)
-            T(listOf(ui.line, if (m.spare) "Не используется, можно удалить" else m.note).filter { it.isNotBlank() }.joinToString(" · "),
+            T(listOf(ui.line, m.note).filter { it.isNotBlank() }.joinToString(" · "),
                 13.sp, p.muted, line = 18.sp)
             ui.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
             ui.action?.let { label ->
@@ -487,15 +485,10 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
     }
 }
 
-/** KleidiAI, the guesses and «Замер скорости» (0.19.0): the switches to compare, and the numbers to compare them by. */
+/** The guesses and «Замер скорости» (0.19.0): the switches to compare, and the numbers to compare them by. */
 @Composable
 private fun SpeedBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
-    val restartNeeded = state.kleidiaiWanted != state.kleidiaiLoaded
-    SwitchRow("KleidiAI", (if (state.kleidiaiLoaded) "Сейчас включён" else "Сейчас выключен") +
-        if (restartNeeded) ". Изменится после перезапуска приложения" else ". Ускоряет 4-битные модели на процессорах Arm",
-        state.kleidiaiWanted) { actions.setKleidiai(it) }
-    if (restartNeeded) Btn("Перезапустить приложение", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp) { actions.restartApp() }
     watch(state)
     SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
         actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
@@ -519,13 +512,6 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
             // the chosen one is filled and has a check mark: not by colour alone
             for (m in translators) Pill((if (m.id == chosen?.id) "✓ " else "") + m.label, filled = m.id == chosen?.id) { pick = m.id }
         }
-    }
-    val live = Catalog.byId(actions.knob("model:live"))
-    val second = Catalog.byId(actions.knob("model:second"))
-    if (live != null && second != null && live.id in state.downloaded && second.id in state.downloaded && live.id != second.id) {
-        TestCard("Две модели сразу", "${live.label} проходит замер, а ${second.label} в это время переводит те же фразы: " +
-            "насколько замедлится перевод во время звонка и хватит ли памяти",
-            "Замерить", running = busy && state.benchWhich == "parallel", enabled = !busy, result = result("parallel"), onRun = { actions.benchParallel() })
     }
     if ("gemma4-e4b-q4km" in state.downloaded) {
         TestCard("Подсказки в звонке", "Gemma 4 E4B пишет карточки ответов для звонка в Маккаби Дент (2–4 минуты), потом подбирает " +

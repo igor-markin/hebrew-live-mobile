@@ -1,26 +1,19 @@
 package com.markin.hebrewlive
 
 /**
- * JNI bridge to llama.cpp (app/src/main/cpp/translator_jni.cpp). The APK has the translator twice (0.19.0): without
- * Arm KleidiAI (libhebrewlive.so) and with it (libhebrewlive_kleidiai.so). [kleidiai] chooses before the first use;
- * a library once loaded stays for the process, so the switch in Настройки takes effect after a restart.
+ * JNI bridge to llama.cpp (app/src/main/cpp/translator_jni.cpp): libhebrewlive_kleidiai.so, llama.cpp with Arm KleidiAI.
+ * Since 0.19.4 the APK has only this one (Igor 01.12: «только с KleidiAI»); the switch and the plain library are gone.
  */
 object NativeTranslator {
-    /**
-     * Wanted: KleidiAI. Kept in [LibraryChoice], not here: writing a property of this object runs its `init` first,
-     * which loaded the plain library before the saved switch arrived (0.19.0 on the Pixel: wanted on, loaded off).
-     */
-    val kleidiai: Boolean get() = LibraryChoice.kleidiai
-    /** The library actually loaded: "hebrewlive" or "hebrewlive_kleidiai". */
+    /** The library loaded: "hebrewlive_kleidiai", or "hebrewlive" from scripts/host_jni.sh in the host tests. */
     val library: String
 
     init {
-        var name = if (LibraryChoice.kleidiai) "hebrewlive_kleidiai" else "hebrewlive"
+        var name = "hebrewlive_kleidiai"
         try {
             System.loadLibrary(name)
         } catch (e: UnsatisfiedLinkError) {
-            if (name == "hebrewlive") throw e
-            name = "hebrewlive"   // a build without the KleidiAI library: the plain one
+            name = "hebrewlive"   // the host build of the tests (SecondHostTest)
             System.loadLibrary(name)
         }
         library = name
@@ -31,9 +24,6 @@ object NativeTranslator {
      * «Выгрузить все модели» (0.19.3) can check that none is left, also the second translation's and the speed tests'.
      */
     val open = java.util.concurrent.ConcurrentHashMap<Long, String>()
-
-    /** KleidiAI is in the library loaded now. */
-    val kleidiaiLoaded: Boolean get() = library == "hebrewlive_kleidiai"
 
     fun interface TextListener {
         /**
@@ -73,9 +63,4 @@ object NativeTranslator {
     external fun generate(handle: Long, prompt: String, maxTokens: Int, addBos: Boolean, bounds: IntArray?, upto: Int,
                           listener: TextListener): String
     external fun free(handle: Long)
-}
-
-/** The translator library to load, set by the app (App.onCreate) before [NativeTranslator] is first touched. */
-object LibraryChoice {
-    @Volatile var kleidiai = false
 }

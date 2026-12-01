@@ -110,11 +110,6 @@ class LiveEngine(
             return synchronized(callLock) {
                 val t = translator ?: throw IllegalStateException("no translation model")
                 // Switched here, on the translator's thread, between calls: a switch builds a new context.
-                val threads = if (LiveSettings.threads > 0) LiveSettings.threads else LiveSettings.benchThreads
-                if (t is Translator && threads > 0 && t.threads != threads) {
-                    t.threads = threads
-                    Trace.event("threads", "threads" to t.threads)
-                }
                 if (t is Translator && t.attention != LiveSettings.alignAtt) {
                     t.attention = LiveSettings.alignAtt
                     Trace.event("alignatt", "on" to t.attention)
@@ -128,7 +123,7 @@ class LiveEngine(
                 } finally {
                     val s = t.lastStats
                     lastStats = s
-                    speed.add(t.modelId, s, Speed(kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(t.modelId),
+                    speed.add(t.modelId, s, Speed(shortlist = LiveSettings.shortlistOf(t.modelId),
                         guess = LiveSettings.guess))
                     info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
                         "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,

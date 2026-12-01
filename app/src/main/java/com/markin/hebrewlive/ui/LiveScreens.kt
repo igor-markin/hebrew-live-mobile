@@ -537,7 +537,7 @@ private fun TranscriptPanel(state: AppState, actions: AppActions, s: History.Ses
         }
         if (open == "transcribe") Choices("На каком языке говорили?", listOf("auto" to "Определить само", "he" to "Иврит", "ru" to "Русский", "en" to "Английский"),
             if (s.transcript == "recording") s.lang else "") { open = null; actions.transcribeCall(s.id, it) }
-        if (open == "translate") Choices("На какой язык?", listOf("ru" to "На русский", "en" to "На английский", "he" to "На иврит"), s.target) {
+        if (open == "translate") Choices("На какой язык?", listOf("ru" to "На русский"), s.target) {
             open = null; actions.translateCall(s.id, it)
         }
     }

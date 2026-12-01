@@ -75,16 +75,6 @@ object LiveSettings {
      * translations the same, 1.5 tokens per pass.
      */
     @Volatile var guess = true
-    /**
-     * The translator: MiLMMT-1B Q8_0 on llama.cpp on the CPU, the only one since 0.9.4 (Igor, 27.11). The GPU (llama.cpp
-     * Vulkan on the Pixel 10's PowerVR) was dropped: right only with every step in turn, 3.3 tokens/s against 36 on
-     * the CPU; Q4_0 too: worse names, 15 % faster.
-     */
-    @Volatile var translator = "q8_cpu"
-    /** CPU threads of MiLMMT; 0: the count the last speed test (Замер перевода) chose. */
-    @Volatile var threads = 0
-    /** The count the last speed test chose for the MiLMMT file in use (the app's saved value). */
-    @Volatile var benchThreads = 4
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
     /** Whether the translator attached now reports its attention; without it AlignAtt falls back to the word count. */
@@ -93,12 +83,10 @@ object LiveSettings {
     /** AlignAtt as the live screen uses it: switched on, and possible with this translator. */
     val alignAttNow: Boolean get() = alignAtt && attentionAvailable
 
-    val TRANSLATORS = listOf("q8_cpu")
-
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess, "translator" to translator,
-        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass,
+        "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess,
+        "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass,
         "second_context" to secondContext, "second_threads" to secondThreads) +
         com.markin.hebrewlive.Catalog.ALL.filter { it.isTranslator }.associate { "shortlist:${it.id}" to shortlistOf(it.id) } +
         com.markin.hebrewlive.Catalog.TASKS.associate { "model:$it" to models[it] }
@@ -122,8 +110,6 @@ object LiveSettings {
             "second_context" -> secondContext = value.toIntOrNull()?.takeIf { it in 0..4 } ?: return false
             "second_threads" -> secondThreads = value.toIntOrNull()?.takeIf { it in 2..8 } ?: return false
             "guess" -> guess = value.toBooleanStrictOrNull() ?: return false
-            "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
-            "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false
             "pause" -> pause = value.toDoubleOrNull()?.takeIf { it in 0.3..3.0 } ?: return false
             else -> when {
                 name.startsWith("shortlist:") && com.markin.hebrewlive.Catalog.byId(name.substringAfter(':')) != null && value in SHORTLISTS ->

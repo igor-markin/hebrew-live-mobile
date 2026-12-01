@@ -253,7 +253,4 @@ object WeekdayGuard {
         val first = offsets.min()
         return starts.indices.filter { starts[it] <= first }.max()
     }
-
-    /** True when a Russian word names a weekday or a relative day. */
-    fun namesDay(word: String): Boolean = word.lowercase() in RELATIVE || russianDays(word).isNotEmpty()
 }
