@@ -290,10 +290,23 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
         state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
             input, rtf, pss, mem.availMem / 1e9, lags.size)
-        val inMemory = listOfNotNull(translator?.let { Catalog.byFile(it.modelName)?.label ?: it.modelName },
-            state.secondFor?.let { Catalog.byId(LiveSettings.snapshot()["model:second"].toString())?.label ?: "второй перевод" })
-        state.memLine = "Сейчас в памяти: " + (if (inMemory.isEmpty()) "только распознавание" else "распознавание и " + inMemory.joinToString(", ")) +
-            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
+        // 0.19.2.2 (Igor 01.12 «телефон тормозит, хотя написано, что загружена только 1B»): every model actually open,
+        // whoever opened it, and what the processor is busy with now
+        val inMemory = NativeTranslator.open.values.map { Catalog.byFile(it)?.label ?: it }
+        val busy = listOfNotNull(
+            state.session?.let { if (it.kind == "call") "звонок" else "запись с микрофона" },
+            state.secondWhat.takeIf { state.secondFor != null && it.isNotBlank() },
+            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "обработка записи: $it" },
+            // the pass over my side of an old call runs by itself and shows nowhere else
+            "фоновая расшифровка и перевод моей стороны старого звонка".takeIf { passRunning && state.redoing == null && state.secondFor == null },
+            "замер".takeIf { benchRunning },
+            "загрузка модели".takeIf { loading })
+        // 0.19.3: «Выгрузить все модели» closes the recognizer too, so it is named only while it is loaded
+        val all = listOfNotNull("распознавание".takeIf { engine.recognizerLoaded }) + inMemory
+        state.memLine = "Сейчас в памяти: " + (if (all.isEmpty()) "ничего" else all.joinToString(", ")) +
+            ". Сейчас работает: " + (if (busy.isEmpty()) "ничего" else busy.joinToString("; ")) +
+            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9) +
+            (if (holdUnloaded) ". Модели выгружены кнопкой: загрузятся на звонке или по нажатию" else "")
     }
 
     // ---------- settings ----------
