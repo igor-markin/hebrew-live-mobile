@@ -432,6 +432,12 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
                 DropdownMenu(menuOpen, { menuOpen = false }) {
                     DropdownMenuItem(text = { Text("Сохранить текст (.txt)", fontSize = 16.sp) }, onClick = { menuOpen = false; actions.exportCall(id, "txt") })
                     DropdownMenuItem(text = { Text("Сохранить субтитры (.srt)", fontSize = 16.sp) }, onClick = { menuOpen = false; actions.exportCall(id, "srt") })
+                    // 0.19.3 (Igor 01.12: «скачивание wav записи»): the recording as WAV, and the sound the recognizer heard
+                    val wavs = remember(id, menuOpen) { actions.wavKinds(id) }
+                    if ("call" in wavs) DropdownMenuItem(text = { Text("Сохранить запись (.wav)", fontSize = 16.sp) },
+                        enabled = state.savingWav == null, onClick = { menuOpen = false; actions.saveWav(id, "call") })
+                    if ("asr" in wavs) DropdownMenuItem(text = { Text("Сохранить звук распознавания (.wav)", fontSize = 16.sp) },
+                        enabled = state.savingWav == null, onClick = { menuOpen = false; actions.saveWav(id, "asr") })
                     DropdownMenuItem(text = { Text("Удалить звонок", fontSize = 16.sp) }, onClick = { menuOpen = false; confirm = true })
                 }
             }

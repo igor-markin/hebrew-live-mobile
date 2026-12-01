@@ -216,6 +216,22 @@ class LiveEngine(
 
     val isRecording: Boolean get() = recording
 
+    /** The Hebrew recognizer is in memory now. */
+    val recognizerLoaded: Boolean get() = synchronized(this) { builtRecognizer != null }
+
+    /**
+     * «Выгрузить все модели» (0.19.3): closes the Hebrew recognizer; the next session or pass builds it again (about a
+     * second). False while a session runs or its audio thread has not ended: it still uses the recognizer.
+     */
+    fun releaseRecognizer(): Boolean = synchronized(this) {
+        if (recording || audioThread != null) return false
+        val r = builtRecognizer ?: return true
+        builtRecognizer = null
+        r.release()
+        Trace.event("recognizer_released")
+        true
+    }
+
     fun warmUpRecognizer(): Long {
         val t0 = SystemClock.elapsedRealtime()
         recognizer.hashCode()

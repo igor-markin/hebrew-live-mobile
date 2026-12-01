@@ -225,6 +225,55 @@ object Trace {
         return Saved(uri, name) to size
     }
 
+    /**
+     * «Очистить журнал» (0.19.3, Igor 01.12): deletes the journals of earlier launches, the debug sessions' WAVs and
+     * their lines (files/sessions), and starts this launch's journal anew with one `log_cleared` line. The speed tests
+     * (bench.txt), the call recordings and their texts stay. Returns the files deleted and their bytes.
+     */
+    fun clear(sessionsDir: File): Pair<Int, Long> = synchronized(this) {
+        runCatching { out?.close() }
+        out = null
+        var files = 0
+        var bytes = 0L
+        val doomed = dir.listFiles { f -> f.name.endsWith(".jsonl") }.orEmpty().toList() +
+            sessionsDir.listFiles { f -> f.name.endsWith(".wav") || f.name.endsWith(".jsonl") }.orEmpty()
+        for (f in doomed) {
+            val n = f.length()
+            if (f.delete()) { files++; bytes += n }
+        }
+        val name = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        file = File(dir, "$name.jsonl")
+        out = file!!.bufferedWriter()
+        files to bytes
+    }.also { (files, bytes) ->
+        event("log_cleared", "version" to BuildConfig.VERSION_NAME, "version_code" to BuildConfig.VERSION_CODE,
+            "files" to files, "bytes" to bytes)
+        system("log_cleared")
+    }
+
+    /**
+     * A file in Downloads/Hebrew Live written by `write` (a call's WAV, tens of MB: streamed, not held as bytes).
+     * A failed write leaves no half file.
+     */
+    fun downloadStream(name: String, mime: String, write: (java.io.OutputStream) -> Unit): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/" + LOG_FOLDER)
+        }
+        val resolver = app.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("Downloads недоступны")
+        try {
+            resolver.openOutputStream(uri)!!.use { raw -> val b = raw.buffered(1 shl 16); write(b); b.flush() }
+        } catch (e: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        return uri
+    }
+
     /** A file in Downloads with these bytes, as the owner shares a call's text or subtitles. */
     fun download(name: String, mime: String, bytes: ByteArray): Uri {
         val values = ContentValues().apply {

@@ -66,7 +66,7 @@ class Translator(model: File, threads: Int) : MtEngine {
 
     init {
         require(handle != 0L) { "Не удалось загрузить модель перевода" }
-        OPEN[handle] = model.name
+        NativeTranslator.open[handle] = model.name
     }
 
     override var threads: Int = threads
@@ -144,16 +144,14 @@ class Translator(model: File, threads: Int) : MtEngine {
         return raw
     }
 
+    /** Frees the model once; a second close does nothing (a double free would crash the app). */
     override fun close() {
-        if (OPEN.remove(handle) != null) NativeTranslator.free(handle)
+        if (NativeTranslator.open.remove(handle) != null) NativeTranslator.free(handle)
     }
 
     override fun info(): Map<String, Any?> = mapOf("threads" to threads, "output_rows" to outputRows, "guess" to guess)
 
     companion object {
-        /** Every model in memory now, whoever loaded it (live, second translation, benches): handle to file (0.19.2.2). */
-        val OPEN: MutableMap<Long, String> = java.util.concurrent.ConcurrentHashMap()
-
         /** MiLMMT's prompt; earlier (Hebrew, Russian) pairs open both sides, so the model continues its own translation. */
         fun plainPrompt(text: String, pairs: List<Pair<String, String>>): String =
             if (pairs.isEmpty()) "Translate this from Hebrew to Russian:\nHebrew: $text\nRussian:"

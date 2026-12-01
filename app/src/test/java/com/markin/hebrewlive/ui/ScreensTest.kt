@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
@@ -176,6 +177,23 @@ class ScreensTest {
         rule.waitForIdle()
         org.junit.Assert.assertEquals(listOf("transcribe ru", "translate en"), got)
     }
+    /** 0.19.3 (Igor 01.12: «скачивание wav записи»): «Ещё» has the recording and the recognizer's sound as WAV. */
+    @Test fun callWavMenu() {
+        val got = mutableListOf<String>()
+        val st = ready().apply { history.clear(); history += call }
+        val acts = object : AppActions {
+            override fun wavKinds(id: String) = listOf("call", "asr")
+            override fun saveWav(id: String, kind: String) { got += "$id $kind" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${call.id}") } }
+        rule.onNodeWithContentDescription("Ещё").performClick()
+        rule.waitForIdle()
+        save("call-menu-wav")
+        rule.onNodeWithText("Сохранить звук распознавания (.wav)").assertExists()
+        rule.onNodeWithText("Сохранить запись (.wav)").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("${call.id} call"), got)
+    }
     /**
      * 0.14.0 on the Pixel: the transcript was done but the screen kept the old lines, since the same session set
      * again is no change to the list. The new lines must show.
@@ -268,6 +286,24 @@ class ScreensTest {
         rule.onNodeWithText("Сохранить журнал").assertExists()
         rule.onNodeWithText("Отправить").assertExists()
     }
+    /** 0.19.3: «Очистить» asks first; the journal is no longer repeated in «Для отладки». */
+    @Test fun clearJournalAsksFirst() {
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions { override fun clearLog() { got += "clear" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(ready(), acts, "settings/log") } }
+        rule.onNodeWithText("Очистить").performClick()
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), got)
+        save("settings-journal-clear")
+        rule.onNodeWithText("Очистить журнал?").assertExists()
+        rule.onAllNodesWithText("Очистить")[1].performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("clear"), got)
+    }
+    @Test fun debugHasNoJournal() {
+        shot("debug-no-journal", ready(), "debug")
+        rule.onNodeWithText("Сохранить журнал").assertDoesNotExist()
+    }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
     @Test fun settingsModelsXl() = shot("settings-models-xl", catalog(), SETTINGS_MODELS, font = 2f)
 
@@ -281,6 +317,7 @@ class ScreensTest {
         kleidiaiWanted = false
         kleidiaiLoaded = true
         benchLine = "MiLMMT-1B 8 бит (KleidiAI вкл, шортлист русский, угадывание вкл): 31,2 ток/с · 32 мс/токен · 1,48 ток/проход · первый токен 180 мс · 40 вызовов, 612 токенов, 26 с"
+        benchWhich = "speed"
         benchHistory += "30.11 18:40 " + benchLine
     }
 
@@ -292,13 +329,13 @@ class ScreensTest {
         rule.onNodeWithText("MiLMMT-4B Q6_K").assertDoesNotExist()
         rule.onNodeWithText("Qwen3.5-4B Q4_K_M").assertDoesNotExist()
     }
-    /** «Память»: what is in memory now, and «Выгрузить сейчас» reaches the actions. */
+    /** «Память»: what is in memory now, and «Выгрузить все модели» is always there and reaches the actions (0.19.3). */
     @Test fun memoryBlock() {
-        val st = catalog().apply { memLine = "Сейчас в памяти: распознавание и MiLMMT-1B 8 бит. Приложение 1,1 ГБ, свободно на телефоне 5,8 ГБ из 16,0 ГБ"; canUnload = true }
+        val st = catalog().apply { memLine = "Сейчас в памяти: распознавание и MiLMMT-1B 8 бит. Приложение 1,1 ГБ, свободно на телефоне 5,8 ГБ из 16,0 ГБ" }
         val got = mutableListOf<String>()
-        val acts = object : AppActions by actions { override fun unloadNow() { got += "unload" } }
+        val acts = object : AppActions by actions { override fun unloadAll() { got += "unload" } }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
-        rule.onNodeWithText("Выгрузить сейчас").performScrollTo().performClick()
+        rule.onNodeWithText("Выгрузить все модели").performScrollTo().performClick()
         assertEquals(listOf("unload"), got)
         save("settings-memory")
     }
@@ -310,8 +347,20 @@ class ScreensTest {
     }
     @Test fun settingsSpeed() {
         shot("settings-speed", catalog(), "settings/speed")
-        rule.onAllNodesWithText("Замер скорости")[0].assertExists()
+        rule.onNodeWithText("Скорость модели").assertExists()
         rule.onAllNodesWithText("MiLMMT-1B 8 бит")[0].assertExists()   // its shortlist
+    }
+
+    /** 0.19.3 (Igor 01.12): the tests are cards with their own result; the past ones are folded until opened. */
+    @Test fun pastSpeedTestsFolded() {
+        val st = catalog().apply { benchHistory += "29.11 10:00 MiLMMT-1B 8 бит: 28,0 ток/с" }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "settings/speed") } }
+        rule.onNodeWithText("Прошлые замеры: 2").performScrollTo().assertExists()
+        rule.onNodeWithText("29.11 10:00 MiLMMT-1B 8 бит: 28,0 ток/с").assertDoesNotExist()
+        rule.onNodeWithText("Прошлые замеры: 2").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("29.11 10:00 MiLMMT-1B 8 бит: 28,0 ток/с").assertExists()
+        save("settings-speed-open")
     }
 
     /** 0.19.1.1 (Igor 30.11): a menu stays open while the screen is redrawn each second, and its choice reaches the actions. */
@@ -339,7 +388,7 @@ class ScreensTest {
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/speed") } }
         rule.onNodeWithText("Перезапустить приложение").performScrollTo().performClick()
-        rule.onAllNodesWithText("Замер скорости")[1].performScrollTo().performClick()
+        rule.onAllNodesWithText("Замерить")[0].performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf("restart", "bench milmmt-1b-q8"), got)
     }
