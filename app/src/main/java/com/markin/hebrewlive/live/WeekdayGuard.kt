@@ -76,6 +76,13 @@ object WeekdayGuard {
         return null
     }
 
+    /** «בימין» is how the recognizer hears «בימים» («בימין א' עד ה'», Maccabi Dent, 30.11); «ימין» is also «right», so it
+     *  counts only before a letter day with its geresh. */
+    private fun isMisheardDays(token: String): Boolean {
+        val b = bare(token)
+        return (0 until minOf(3, b.length)).any { prefixed(b, PREFIXES, it) && b.substring(it) == "ימין" }
+    }
+
     private fun isDayWord(token: String): Boolean {
         val b = bare(token)
         return (0 until minOf(3, b.length)).any { prefixed(b, PREFIXES, it) && b.substring(it) in HE_DAY_WORD }
@@ -95,7 +102,7 @@ object WeekdayGuard {
         var expect = false
         var lastDay = false
         for ((i, token) in tokens.withIndex()) {
-            if (isDayWord(token)) {
+            if (isDayWord(token) || isMisheardDays(token) && tokens.getOrNull(i + 1)?.let { it != bare(it) && dayOf(it, true) != null } == true) {
                 expect = true; lastDay = false
                 continue
             }

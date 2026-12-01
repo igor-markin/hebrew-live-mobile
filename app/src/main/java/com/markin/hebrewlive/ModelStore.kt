@@ -27,6 +27,8 @@ data class ModelSpec(
     val sha256: String,
     /** One line for the settings: why this one. */
     val note: String = "",
+    /** Measured and not chosen (Igor 30.11: «много лишних моделей»): the settings show it only once it is on the phone. */
+    val spare: Boolean = false,
 ) {
     val url: String get() = "https://huggingface.co/$repo/resolve/$revision/$file"
     val isTranslator: Boolean get() = kind == "mt"
@@ -61,19 +63,19 @@ object Catalog {
         ModelSpec("milmmt-4b-q6k", "MiLMMT-4B Q6_K", "mt", setOf("live", "second"),
             "mradermacher/MiLMMT-46-4B-v1.0-GGUF", "3d05b58ace3d89a89af0574cdc49c84567f33969",
             "MiLMMT-46-4B-v1.0.Q6_K.gguf", 3_190_739_232L, "056d0c29d132a8f77a791720e8032b252c1d4af3c5696a132aaf85416c4fc00b",
-            "61,8 chrF++: не лучше Q4_K_M, файл больше (Mac, 30.11)"),
-        ModelSpec("gemma4-e4b-q4km", "Gemma 4 E4B Q4_K_M", "llm", setOf("summary"),
+            "61,8 chrF++: не лучше Q4_K_M, файл больше (Mac, 30.11)", spare = true),
+        ModelSpec("gemma4-e4b-q4km", "Gemma 4 E4B Q4_K_M", "llm", setOf("summary", "second"),
             "unsloth/gemma-4-E4B-it-GGUF", "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
             "gemma-4-E4B-it-Q4_K_M.gguf", 4_977_171_584L, "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
             "полнота фактов 85 %, 13 с на звонок (Mac, 30.11)"),
         ModelSpec("gemma4-e2b-q4km", "Gemma 4 E2B Q4_K_M", "llm", setOf("summary"),
             "unsloth/gemma-4-E2B-it-GGUF", "0314792d7f1f7e229411f620751375812bb9faf2",
             "gemma-4-E2B-it-Q4_K_M.gguf", 3_106_738_272L, "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
-            "для слабого телефона: 72 %, 7,6 с (Mac, 30.11)"),
+            "для слабого телефона: 72 %, 7,6 с (Mac, 30.11)", spare = true),
         ModelSpec("qwen35-4b-q4km", "Qwen3.5-4B Q4_K_M", "llm", setOf("summary"),
             "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523",
             "Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888L, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
-            "запасная: 80 %, иногда выдумывает адреса (Mac, 30.11)"),
+            "запасная: 80 %, иногда выдумывает адреса (Mac, 30.11)", spare = true),
     )
 
     /** The model each task starts with (the plan of 30.11). */

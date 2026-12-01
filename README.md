@@ -146,6 +146,25 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - The call's screen shows the 4B text, its speed and seconds, and «Сравнить с 1B» puts the live line under each one where it differs.
 - «Замер 1B + 4B одновременно» in Настройки: the 1B runs the speed test while the 4B translates the same phrases beside it; the line shows the 1B's speed, the 4B's seconds per phrase and the memory left with both loaded.
 
+### Settings by section (0.19.1.1)
+
+- Настройки opens on a list of sections, each with an icon and what is in it now: Звонки, Перевод, Записи, Модели, Скорость, Журнал; then Проверить разрешения and Для отладки. A tap opens the section on its own page (`settings/<section>`).
+- A choice (`ChoiceRow`) shows its value in an outlined field with a caret, and its menu stays open while the screen is redrawn each second: the rows read `state.tick` (`watch`) instead of being rebuilt by `key(tick)`, which closed an open menu within a second.
+- Модели has «Память»: which model is in memory now, the app's memory and the phone's free memory, and «Выгрузить сейчас» while a translator is loaded and idle.
+- Модели lists the models we use; a spare one (`ModelSpec.spare`: MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) shows only once it is on the phone, with «Не используется, можно удалить». The shortlists moved to Скорость.
+- Measured 30.11 on the Pixel: MiLMMT-4B as the live translator lags (a word 9.3 s late as a rule, the model busy 90 % of the call, against 2.6 s and 31 % for the 1B), so the 4B stays the second translation.
+
+### KV cache and context (0.19.1.2)
+
+- The translator keeps the longest common start of the last prompt in its context (`translator_jni.cpp`, `reused_tokens` in the journal; the second translation's calls write it too from 0.19.1.2). On the Pixel 30.11, 36 % of the 1B's prompt tokens came from the cache: the open sentence sits before the Russian context, and everything after it is read again.
+- The context as pairs, one «Hebrew/Russian» line per earlier sentence (all of the prompt's start in the cache), was measured on the Mac 30.11 and dropped: chrF++ of the 1B fell from 50.6 to 28–30, the model translated the neighbouring sentence. More context in the present format is worse too (1 sentence 49.6, 2 47.7, 4 45.9); «Контекст: Нет» halves the prompt.
+
+### Second translation: Gemma and no context (0.19.1.3)
+
+- «Второй перевод после звонка» may be Gemma 4 E4B too (the summary's model, already on the phone): `DirectModel` sends the translator's prompt as Gemma 4's chat (`SecondPass.chatPrompt`: `<|turn>user … <turn|>`, the Russian already on the line starts the model's turn; it stops on `<turn|>`, id 106).
+- «Контекст второго перевода» (Для отладки, `second_context`, 0 by default; Igor 30.11): on the Mac one sentence of context cost MiLMMT-4B 5 chrF++ on 376 phrases; on the Maccabi menu of 30.11 21:06 it helped.
+- `SecondHostTest` runs the second translation of a recorded session on this computer through the host JNI build (`-Preplay.events=<session .jsonl> -Preplay.model=<GGUF> -Preplay.lib=<dir> -Preplay.settings=<catalog id>`).
+
 ## Build
 
 ```sh
@@ -183,3 +202,24 @@ These files hold call audio and text: they stay on the phone until shared and mu
 
 Each session also writes `files/sessions/<time>.jsonl` (one line per closed card: Hebrew, Russian, why it
 closed, its audio times, the settings) and `<time>.wav` (16 kHz mono).
+
+## Gemma's system prompt (0.19.1.4)
+
+The second translation by Gemma 4 E4B uses the system prompt the Mac measured it with (chrF++ 62.1): the Hebrew line alone in the user's turn, the owner's words as the start of the model's turn. On the 21:06 call it fixed «позвоните 3» → «нажмите 3».
+
+## Weekdays in the second translation (0.19.1.5)
+
+The second translation goes through the same weekday check as the live one (`WeekdayGuard`), and the check takes «בימין», as the recognizer hears «בימים», before a letter day with its geresh. Call *6300 (30.11): «בימין א' עד ה' … ימי ו'» came out «с понедельника по пятницу … в четверг» from Gemma; now «с воскресенья по четверг … в пятницу».
+
+## Fixes from call *6300 and a smaller APK (0.19.1.6)
+
+- Greeting: «привет» and «приветствие» for a greeting שלום become «здравствуйте», as «мир» did.
+- Heard as: «מכבי דן / דהיית שלום» → «מכבי דנט שלום», «בימין א'» → «בימים א'», «חמיש» → «חמש» (menu and number checks know «חמיש» too).
+- R8 shrinks the release code without renaming (`app/proguard-rules.pro`): code 28 MB → 6 MB, APK 122 MB → 100 MB. The Hebrew recognizer (72 MB) stays inside the APK.
+
+## Gemma faster after the call (0.19.1.7)
+
+- The output shortlist works for Gemma 4 too (`patches/llama-output-rows.patch`: Gemma 4's head takes the shortlist's rows, 18,557 of 262k). Host replay of calls 21:06 and *6300: 20.3 → 17.9 s and 15.4 → 14.8 s, the same text but «нажмите 5».
+- One load for the queue: after a call's second translation the model stays loaded for the next call that waits for one, and is closed after the last.
+- «Потоки второго перевода» (debug screen), 6 by default.
+- The call's button says the chosen model, «Второй перевод: Gemma 4 E4B», and shows again when the call was translated by another model than the chosen one: no need for «Перевести», which translates the whole call again with the live model (for another language).

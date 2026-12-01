@@ -15,7 +15,7 @@ index 9cc17a8..01440fb 100644
      // [n_embd_out, n_batch + n_seq_max] instead of host memory: row r < n_batch is the token at batch index r of the last decode,
      // row n_batch + s is free for the caller, e.g. for seq s (see llama_set_embeddings_nextn_rows()).
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index aa0b930..01511ec 100644
+index aa0b930..474457c 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -1619,6 +1619,82 @@ bool llama_context::h_nextn_dev_alloc() {
@@ -36,7 +36,7 @@ index aa0b930..01511ec 100644
 +    ggml_tensor * src = model.tok_embd;
 +    ggml_tensor * out = model.output;
 +    // a tied output (the token embedding duplicated), no per-tensor scale, no adapters
-+    if (model.arch != LLM_ARCH_GEMMA3 || !src || !out || out->type != src->type || out->ne[0] != src->ne[0] || out->ne[1] != src->ne[1] ||
++    if ((model.arch != LLM_ARCH_GEMMA3 && model.arch != LLM_ARCH_GEMMA4) || !src || !out || out->type != src->type || out->ne[0] != src->ne[0] || out->ne[1] != src->ne[1] ||
 +        model.output_s || (loras && !loras->empty())) {
 +        LLAMA_LOG_WARN("%s: the output shortlist is not supported for this model\n", __func__);
 +        return false;
@@ -213,6 +213,32 @@ index 9520c3f..fe7bc56 100644
      if (hparams.f_final_logit_softcapping) {
          cur = ggml_scale(ctx0, cur, 1.0f / hparams.f_final_logit_softcapping);
 @@ -194,6 +194,10 @@ llama_model_gemma3::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+         cur = ggml_scale(ctx0, cur, hparams.f_final_logit_softcapping);
+     }
+ 
++    if (cparams.out_rows) {
++        cur = build_shortlist_scatter(cur);
++    }
++
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+diff --git a/src/models/gemma4.cpp b/src/models/gemma4.cpp
+index 491ef12..9e301f3 100644
+--- a/src/models/gemma4.cpp
++++ b/src/models/gemma4.cpp
+@@ -496,8 +496,8 @@ llama_model_gemma4::graph::graph(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    // lm_head
+-    cur = build_lora_mm(model.output, cur, model.output_s);
++    // lm_head; with an output shortlist only its rows, the other logits -INFINITY
++    cur = cparams.out_rows ? ggml_mul_mat(ctx0, cparams.out_rows, cur) : build_lora_mm(model.output, cur, model.output_s);
+ 
+     if (hparams.f_final_logit_softcapping) {
+         cur = ggml_scale(ctx0, cur, 1.0f / hparams.f_final_logit_softcapping);
+@@ -505,6 +505,10 @@ llama_model_gemma4::graph::graph(const llm_graph_params & params) :
          cur = ggml_scale(ctx0, cur, hparams.f_final_logit_softcapping);
      }
  

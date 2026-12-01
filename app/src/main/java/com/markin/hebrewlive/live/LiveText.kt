@@ -129,12 +129,17 @@ object LiveText {
         Regex("(?<=ביטול\\s)תואר(?!\\p{L})") to "תור",
         Regex("(?<=(?:^|\\s))בתורין(?!\\p{L})") to "בתורים",
         Regex("(?<=(?:^|\\s))לניתוף(?=\\s+שיחות(?!\\p{L}))") to "לניתוב",
+        // call *6300, 30.11: «מכבי דן שלום», «מכבי דהיית שלום», «בימין א' עד ה'» (on the right), «הקישו חמיש»
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי (?:דן|דהיית)(?=,?\\s+שלום(?!\\p{L}))") to "מכבי דנט",
+        Regex("(?<=(?:^|\\s))בימין(?=\\s+[א-ו]['׳’](?!\\p{L}))") to "בימים",
+        Regex("(?<=(?:^|\\s)[ו]?)חמיש(?!\\p{L})") to "חמש",
     )
 
     fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }
 
-    /** Words the small model writes for a greeting שלום: «мир», and the Kazakh «сәлем» / «салем» of the final pass. */
-    private val PEACE = Regex("^(?:[Мм]ир|[Сс][әа]л[еэа]м)(\\p{P}*)$")
+    /** Words the small model writes for a greeting שלום: «мир», and the Kazakh «сәлем» / «салем» of the final pass;
+     *  «привет» and the noun «приветствие» (call *6300, 30.11: «Маккабидент, привет», «Приветствие и добро пожаловать»). */
+    private val PEACE = Regex("^(?:[Мм]ир|[Сс][әа]л[еэа]м|[Пп]ривет|[Пп]риветствие)(\\p{P}*)$")
     private val GOOD = Regex("^[Дд]о$")
     private val BYE = Regex("^свидания(\\p{P}*)$")
     /** Hebrew that does say goodbye: then «до свидания» is right. */

@@ -168,20 +168,51 @@ fun SwitchRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean
     }
 }
 
-/** A row whose value is picked from a short list. */
+/**
+ * A row whose value is picked from a short list. The value sits in an outlined field with a caret, so it reads as a
+ * list to open; the menu opens under the field and marks the current choice with ✓.
+ */
 @Composable
 fun <V> ChoiceRow(title: String, hint: String?, value: V, choices: List<Pair<V, String>>, onPick: (V) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val p = LocalPalette.current
-    Box {
-        SettingRow(title, hint, onClick = { open = true }) {
-            T(choices.firstOrNull { it.first == value }?.second ?: value.toString(), 14.sp, p.primary, FontWeight.Medium)
+    val current = choices.firstOrNull { it.first == value }?.second ?: value.toString()
+    Column(Modifier.fillMaxWidth().clickable(role = Role.DropdownList) { open = true }
+        .semantics { contentDescription = "$title: $current" }
+        .padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        T(title, 16.sp, line = 22.sp)
+        if (hint != null) T(hint, 14.sp, p.muted, line = 20.sp)
+        Box {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                .border(1.dp, if (open) p.primary else p.outline, RoundedCornerShape(12.dp))
+                .padding(start = 14.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(current, 16.sp, p.text, FontWeight.Medium, modifier = Modifier.weight(1f))
+                Ico(Icons.CaretDown, p.muted, 22.dp)
+            }
+            DropdownMenu(open, { open = false }) {
+                for ((v, label) in choices) DropdownMenuItem(
+                    text = { Text((if (v == value) "✓ " else "") + label, fontSize = 16.sp) },
+                    onClick = { open = false; onPick(v) })
+            }
         }
-        DropdownMenu(open, { open = false }) {
-            for ((v, label) in choices) DropdownMenuItem(
-                text = { Text((if (v == value) "✓ " else "") + label, fontSize = 16.sp) },
-                onClick = { open = false; onPick(v) })
+    }
+}
+
+/** A row of the settings' first page: an icon in a circle, the section's name, what is in it, a chevron. */
+@Composable
+fun SectionRow(icon: ImageVector, title: String, hint: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(p.primaryBox), contentAlignment = Alignment.Center) {
+            Ico(icon, p.onPrimaryBox, 22.dp)
         }
+        Column(Modifier.weight(1f)) {
+            T(title, 17.sp, p.text, FontWeight.Medium, line = 22.sp)
+            T(hint, 14.sp, p.muted, line = 20.sp)
+        }
+        Ico(Icons.Chevron, p.muted, 20.dp)
     }
 }
 

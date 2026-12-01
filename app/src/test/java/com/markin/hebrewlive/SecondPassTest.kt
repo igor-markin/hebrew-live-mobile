@@ -119,4 +119,27 @@ class SecondPassTest {
         assertTrue(line, line.contains("ток/с"))   // kept in «Прошлые замеры»
         assertTrue(SpeedTest.parallelLine("a", small, "b", big, 0, 0.0, 1, 1, true).endsWith("нехватке памяти"))
     }
+
+    /** 0.19.1.3: Gemma 4 gets the translator's prompt as its chat; the Russian already there starts the model's turn. */
+    @Test fun gemmaChat() {
+        assertEquals("<bos><|turn>system\n${SecondPass.GEMMA_SYSTEM}<turn|>\n<|turn>user\nשלום<turn|>\n<|turn>model\n",
+            SecondPass.chatPrompt("Translate this from Hebrew to Russian:\nHebrew: שלום\nRussian:"))
+        assertTrue(SecondPass.chatPrompt("Translate this from Hebrew to Russian:\nHebrew: מכבי דנט. שלום\nRussian: Маккабидент.")
+            .endsWith("<|turn>model\nМаккабидент."))
+        assertTrue(com.markin.hebrewlive.Catalog.forTask("second").any { it.id == "gemma4-e4b-q4km" })
+    }
+
+    /** Call *6300, 30.11: «א' עד ה'» is Sunday to Thursday, «ו'» Friday; Gemma and the 1B both said Monday to Friday. */
+    @Test fun weekdaysOfTheCall() {
+        assertEquals(listOf("sun", "thu", "fri"), com.markin.hebrewlive.live.WeekdayGuard.hebrewDays(
+            "מועדי פעילות המוקד הינם בימין א' עד ה' בין השעות שמונה בבוקר לשמונה בערב, ימי ו', בין השעות").map { it.first })
+        assertTrue(com.markin.hebrewlive.live.WeekdayGuard.hebrewDays("פנה בימין ראשון").isEmpty())
+        val he = "מכבי דנט שלום, המרפאות והמוקד סגורים כעת, מועדי פעילות המוקד הינם בימין א' עד ה' בין השעות שמונה בבוקר לשמונה בערב, ימי ו', בין השעות שמונה בבוקר לאחת בצהריים."
+        val gemma = "Маккабидент. Здравствуйте, клиники и центр сейчас закрыты. Время работы центра: с понедельника по пятницу с 8:00 утра до 20:00, в четверг с 8:00 утра до 13:00."
+        assertEquals("Маккабидент. Здравствуйте, клиники и центр сейчас закрыты. Время работы центра: с воскресенья по четверг с 8:00 утра до 20:00, в пятницу с 8:00 утра до 13:00.",
+            com.markin.hebrewlive.live.WeekdayGuard.fix(he, gemma).first)
+        // four Russian days for three Hebrew ones: no one-to-one pairing, so nothing is replaced (only reported)
+        val small = "рабочие дни — с понедельника по пятницу с 8:00 до 20:00, суббота и воскресенье — с 8:00 до 14:00."
+        assertEquals(small, com.markin.hebrewlive.live.WeekdayGuard.fix(he, small).first)
+    }
 }
