@@ -31,7 +31,7 @@ for p in "$PWD"/patches/llama-*.patch; do
     fi
 done
 
-# KleidiAI: the APK has the translator with and without it (0.19.0), so it is always needed.
+# KleidiAI: the translator is built with it (the only translator since 0.19.4), so it is always needed.
 if [ "$(git -C third_party/kleidiai rev-parse HEAD 2>/dev/null || true)" != "$KLEIDIAI_COMMIT" ]; then
     rm -rf third_party/kleidiai
     git init -q third_party/kleidiai

@@ -112,9 +112,11 @@ revision with its size and SHA-256, and the tasks it may be chosen for. A new mo
 
 | Task | Default | Also | Runs since |
 | --- | --- | --- | --- |
-| Перевод во время звонка | MiLMMT-1B Q8_0 | MiLMMT-4B Q4_K_M, Q6_K | 0.19.0 |
-| Второй перевод после звонка | MiLMMT-4B Q4_K_M | MiLMMT-4B Q6_K, MiLMMT-1B | 0.19.1 (now: download and speed test) |
-| Разбор звонка | Gemma 4 E4B Q4_K_M | Gemma 4 E2B, Qwen3.5-4B | 0.19.2 (now: download only) |
+| Перевод во время звонка | MiLMMT-1B Q8_0 | MiLMMT-4B Q4_K_M | 0.19.0 |
+| Второй перевод после звонка | MiLMMT-4B Q4_K_M | MiLMMT-1B, Gemma 4 E4B Q4_K_M | 0.19.1 |
+
+The spare models (MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) and the task «Разбор звонка» left the catalog in 0.19.4.0;
+a file of theirs on the phone is one of «Файлы прошлых моделей» and goes with its «Удалить».
 
 Models are loaded for a task and closed after it (**Выгружать модели после звонка**, on by default): a session loads
 the live translator when it begins (a model call waits for it up to 30 s), and 15 s after the call, its final passes
@@ -123,10 +125,10 @@ and the pass over my side, the translator is closed (`mt_unloaded` in the journa
 **Шортлист** is per translator: выкл, русский (Russian letters, digits and signs, 18.6 thousand of 262 thousand rows)
 or русский + английский (Latin letters too: LinkedIn, Zoom, addresses; about 60 % of the vocabulary).
 
-**KleidiAI**: the APK has the translator twice, `libhebrewlive.so` without Arm KleidiAI and `libhebrewlive_kleidiai.so`
-with it (CMake builds llama.cpp a second time with `GGML_CPU_KLEIDIAI=ON` as an ExternalProject). The app loads one of
-them at start (`NativeTranslator.kleidiai`), so the switch takes effect after **Перезапустить приложение**. The
-English/Russian recognizer's bridge is its own library, `libhebrewforeign.so`.
+**KleidiAI**: the translator is `libhebrewlive_kleidiai.so`, llama.cpp with Arm KleidiAI (CMake builds llama.cpp with
+`GGML_CPU_KLEIDIAI=ON` as an ExternalProject). From 0.19.0 to 0.19.3 the APK also had `libhebrewlive.so` without it and
+a switch with **Перезапустить приложение**; 0.19.4.0 keeps only KleidiAI (Igor 01.12). The English/Russian
+recognizer's bridge is its own library, `libhebrewforeign.so`.
 
 **Speed**: every model call adds to a counter (`Speed.kt`): tokens per second and milliseconds per token of the
 generation, tokens per forward pass (above 1 when guesses are taken) and the time to the first token. The live screen
@@ -144,14 +146,13 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - With «Угадывать по черновику 1B» the live (1B) translation of each line is given to the 4B as its guess (`hint`): where the two agree the 4B takes several tokens per pass.
 - A call that begins stops it at the next token; the lines done stay (`ru2` in the history), the rest follows after that call. It runs by itself for calls from the first start of 0.19.1 on; older calls have «Второй перевод (4B)» on the call's screen. Switch: «Второй перевод после звонка».
 - The call's screen shows the 4B text, its speed and seconds, and «Сравнить с 1B» puts the live line under each one where it differs.
-- «Замер 1B + 4B одновременно» in Настройки: the 1B runs the speed test while the 4B translates the same phrases beside it; the line shows the 1B's speed, the 4B's seconds per phrase and the memory left with both loaded.
 
 ### Settings by section (0.19.1.1)
 
 - Настройки opens on a list of sections, each with an icon and what is in it now: Звонки, Перевод, Записи, Модели, Скорость, Журнал; then Проверить разрешения and Для отладки. A tap opens the section on its own page (`settings/<section>`).
 - A choice (`ChoiceRow`) shows its value in an outlined field with a caret, and its menu stays open while the screen is redrawn each second: the rows read `state.tick` (`watch`) instead of being rebuilt by `key(tick)`, which closed an open menu within a second.
 - Модели has «Память»: which model is in memory now, the app's memory and the phone's free memory, and «Выгрузить сейчас» while a translator is loaded and idle.
-- Модели lists the models we use; a spare one (`ModelSpec.spare`: MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) shows only once it is on the phone, with «Не используется, можно удалить». The shortlists moved to Скорость.
+- Модели lists the models we use (the spare ones left the catalog in 0.19.4.0). The shortlists moved to Скорость.
 - Measured 30.11 on the Pixel: MiLMMT-4B as the live translator lags (a word 9.3 s late as a rule, the model busy 90 % of the call, against 2.6 s and 31 % for the 1B), so the 4B stays the second translation.
 
 ### KV cache and context (0.19.1.2)
@@ -161,7 +162,7 @@ draft join the earlier calls the guesses are looked up in). The second translati
 
 ### Second translation: Gemma and no context (0.19.1.3)
 
-- «Второй перевод после звонка» may be Gemma 4 E4B too (the summary's model, already on the phone): `DirectModel` sends the translator's prompt as Gemma 4's chat (`SecondPass.chatPrompt`: `<|turn>user … <turn|>`, the Russian already on the line starts the model's turn; it stops on `<turn|>`, id 106).
+- «Второй перевод после звонка» may be Gemma 4 E4B too: `DirectModel` sends the translator's prompt as Gemma 4's chat (`SecondPass.chatPrompt`: `<|turn>user … <turn|>`, the Russian already on the line starts the model's turn; it stops on `<turn|>`, id 106).
 - «Контекст второго перевода» (Для отладки, `second_context`, 0 by default; Igor 30.11): on the Mac one sentence of context cost MiLMMT-4B 5 chrF++ on 376 phrases; on the Maccabi menu of 30.11 21:06 it helped.
 - `SecondHostTest` runs the second translation of a recorded session on this computer through the host JNI build (`-Preplay.events=<session .jsonl> -Preplay.model=<GGUF> -Preplay.lib=<dir> -Preplay.settings=<catalog id>`).
 
@@ -170,6 +171,13 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - **Замер подсказок** (Настройки → Скорость, with Gemma 4 E4B on the phone) measures the reply-card prototype of the desktop repository (`experiments/call-prompter`, hebrew-live PR #49) on the phone: Gemma writes the cards for a call to Maccabi Dent before the call (the Mac's prompt v2, up to 1500 tokens), then picks 3 of the Mac's 26 cards for 15 invented clerk lines, alone and then with MiLMMT-1B loaded beside it (the 1B drafts the lines first).
 - The journal gets `bench_prompter_cards` (Gemma's whole answer, tokens, times, memory), `bench_prompter_pick` (every pick, its time and whether a right card is among the three) and `bench_prompter`; the cards go to `files/prompter-<time>.json`, the line to the screen and `bench.txt`.
 - No real numbers anywhere: the prompts and cards have placeholders ({ТЗ}, {ТЕЛ}, {ДР}, {ИМЯ}) only (`PrompterTest`).
+
+### Removed in 0.19.4.0 (Igor 01.12)
+
+- «Разбор звонка» and the spare models (MiLMMT-4B Q6_K, Gemma 4 E2B, Qwen3.5-4B) are out of the catalog; Gemma 4 E4B stays for the second translation and «Замер подсказок».
+- The translator without KleidiAI, the KleidiAI switch and «Перезапустить приложение» (with the `Restart` activity).
+- The test «Две модели сразу» (1B + 4B), «На английский» and «На иврит» under «Перевести» for recordings (Russian only, as on the desktop), the switches `translator` and `threads` that had no screen (the live translator runs on 4 threads).
+- From the APK: `libsherpa-onnx-cxx-api.so` (nothing loads it) and BouncyCastle's Picnic tables (`org/bouncycastle/pqc/crypto/picnic/`, 1.2 MB; the app signs only the adb key's RSA certificate).
 
 ## Build
 

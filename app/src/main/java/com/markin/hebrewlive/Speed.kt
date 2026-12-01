@@ -19,8 +19,7 @@ data class Speed(
     val firstMs: Double = 0.0,
     val promptTokens: Int = 0,
     val promptMs: Double = 0.0,
-    /** The switches the calls ran with: KleidiAI, the shortlist mode, guessing, the 1B draft. */
-    val kleidiai: Boolean = false,
+    /** The switches the calls ran with: the shortlist mode, guessing, the 1B draft. */
     val shortlist: String = "",
     val guess: Boolean = false,
     val draft: Boolean = false,
@@ -39,14 +38,14 @@ data class Speed(
     fun line(): String = if (isEmpty) "" else String.format(RU, "%.1f ток/с · %.0f мс/токен · %.2f ток/проход · первый токен %.0f мс",
         tokensPerSecond, msPerToken, tokensPerPass, firstTokenMs)
 
-    /** The switches as words: «KleidiAI вкл, шортлист русский, угадывание вкл». */
-    fun switches(): String = listOf("KleidiAI ${if (kleidiai) "вкл" else "выкл"}", "шортлист ${shortlistName(shortlist)}",
+    /** The switches as words: «шортлист русский, угадывание вкл». */
+    fun switches(): String = listOf("шортлист ${shortlistName(shortlist)}",
         "угадывание ${if (guess) "вкл" else "выкл"}").plus(if (draft) listOf("черновик 1B") else emptyList()).joinToString(", ")
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("model", model); put("calls", calls); put("tokens", tokens); put("gen_ms", genMs); put("passes", passes)
         put("first_ms", firstMs); put("prompt_tokens", promptTokens); put("prompt_ms", promptMs)
-        put("kleidiai", kleidiai); put("shortlist", shortlist); put("guess", guess); put("draft", draft)
+        put("shortlist", shortlist); put("guess", guess); put("draft", draft)
         put("tok_per_s", tokensPerSecond); put("ms_per_token", msPerToken); put("tok_per_pass", tokensPerPass); put("first_token_ms", firstTokenMs)
     }
 
@@ -61,7 +60,7 @@ data class Speed(
 
         fun fromJson(o: JSONObject?): Speed? = o?.let {
             Speed(it.optString("model"), it.optInt("calls"), it.optInt("tokens"), it.optDouble("gen_ms", 0.0), it.optInt("passes"),
-                it.optDouble("first_ms", 0.0), it.optInt("prompt_tokens"), it.optDouble("prompt_ms", 0.0), it.optBoolean("kleidiai"),
+                it.optDouble("first_ms", 0.0), it.optInt("prompt_tokens"), it.optDouble("prompt_ms", 0.0),
                 it.optString("shortlist"), it.optBoolean("guess"), it.optBoolean("draft"))
         }
     }

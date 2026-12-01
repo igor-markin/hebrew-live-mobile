@@ -77,9 +77,6 @@ class AppState {
     val models = mutableStateMapOf<String, ModelUi>()
     /** Ids of the models downloaded and checked. */
     val downloaded = mutableStateListOf<String>()
-    /** KleidiAI: the saved switch, and whether the translator's library loaded now has it (they differ until a restart). */
-    var kleidiaiWanted by mutableStateOf(true)
-    var kleidiaiLoaded by mutableStateOf(false)
     /** «Замер скорости»: running, its last line, the last results (newest first). */
     var benchRunning by mutableStateOf(false)
     var benchLine by mutableStateOf("")
@@ -136,7 +133,7 @@ class AppState {
     var unloadLine by mutableStateOf("")
     /** The call whose WAV is being saved now. */
     var savingWav by mutableStateOf<String?>(null)
-    /** Which test the last [benchLine] belongs to: "speed", "parallel" or "prompter" (0.19.3: its result under its button). */
+    /** Which test the last [benchLine] belongs to: "speed" or "prompter" (0.19.3: its result under its button). */
     var benchWhich by mutableStateOf("")
     var lagLine by mutableStateOf("")
     /** The translator's speed in this session: «MiLMMT-1B 8 бит: 28 ток/с · 36 мс/токен · …» (0.19.0). */
@@ -174,16 +171,10 @@ interface AppActions {
     fun modelAction(id: String) {}
     /** Delete one downloaded model (asked first on the screen). */
     fun deleteModel(id: String) {}
-    /** The model of a task: "live", "second", "summary". */
+    /** The model of a task: "live", "second". */
     fun chooseModel(task: String, id: String) {}
-    /** KleidiAI on or off from the next start of the app. */
-    fun setKleidiai(on: Boolean) {}
-    /** Restarts the app so the KleidiAI switch takes effect. */
-    fun restartApp() {}
     /** «Замер скорости» with model `id`. */
     fun benchSpeed(id: String) {}
-    /** «1B + 4B одновременно»: the live model's speed test with the second model translating beside it (0.19.1). */
-    fun benchParallel() {}
     /** «Замер подсказок»: Gemma writes reply cards for a goal and picks cards for clerk lines, alone and beside the 1B (0.19.2.0). */
     fun benchPrompter() {}
     /** The second translation (4B) of call `id`, now or when the processor is free. */
