@@ -78,10 +78,21 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun isIdle() = session == null && !passRunning && !benchRunning && !loading && afterLoad.isEmpty()
 
     override fun unloadNow() {
-        if (translator == null) return
-        if (!isIdle()) { state.note = "Модель сейчас переводит: выгружу, когда закончит"; return }
-        unloadTranslator("button")
-        state.canUnload = false
+        if (session != null) { state.note = "Идёт звонок или запись: модели нужны"; return }
+        halted = true
+        prompterWanted = false
+        Trace.event("halt_all", "open" to Translator.OPEN.values.joinToString(), "pass_running" to passRunning, "bench_running" to benchRunning)
+        state.note = "Останавливаю фоновую работу и выгружаю модели…"
+        fun finish(tries: Int) {
+            if ((passRunning || benchRunning || loading) && tries < 120) { main.postDelayed({ finish(tries + 1) }, 250); return }
+            unloadTranslator("button")
+            main.postDelayed({
+                state.note = if (Translator.OPEN.isEmpty()) "Все модели выгружены, фоновая работа остановлена до следующего звонка"
+                    else "Ещё в памяти: " + Translator.OPEN.values.joinToString { Catalog.byFile(it)?.label ?: it }
+                metrics()
+            }, 1500)
+        }
+        finish(0)
     }
 
     private val idleRunnable = Runnable {
@@ -101,6 +112,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private var session: History.Session? = null
     /** «Замер подсказок» pressed while old calls were being finished: it runs as soon as they are (0.19.2.1). */
     @Volatile private var prompterWanted = false
+    /**
+     * «Остановить всё и выгрузить» (0.19.2.2, Igor 01.12): every background job (my side of old calls, the second
+     * translation, benches) stops at its next token and nothing new starts until the next call or a press that asks for work.
+     */
+    @Volatile private var halted = false
     /** The session whose cards the engine is still writing (it may have stopped already). */
     @Volatile private var cardsOwner: History.Session? = null
     private var recorder: Recorder? = null
@@ -215,11 +231,22 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
         state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
             input, rtf, pss, mem.availMem / 1e9, lags.size)
-        val inMemory = listOfNotNull(translator?.let { Catalog.byFile(it.modelName)?.label ?: it.modelName },
-            state.secondFor?.let { Catalog.byId(LiveSettings.snapshot()["model:second"].toString())?.label ?: "второй перевод" })
+        // 0.19.2.2 (Igor 01.12 «телефон тормозит, хотя написано, что загружена только 1B»): every model actually open,
+        // whoever opened it, and what the processor is busy with now
+        val inMemory = Translator.OPEN.values.map { Catalog.byFile(it)?.label ?: it }
+        val busy = listOfNotNull(
+            state.session?.let { if (it.kind == "call") "звонок" else "запись с микрофона" },
+            state.secondWhat.takeIf { state.secondFor != null && it.isNotBlank() },
+            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "обработка записи: $it" },
+            // the pass over my side of an old call runs by itself and shows nowhere else
+            "фоновая расшифровка и перевод моей стороны старого звонка".takeIf { passRunning && state.redoing == null && state.secondFor == null },
+            "замер".takeIf { benchRunning },
+            "загрузка модели".takeIf { loading })
         state.memLine = "Сейчас в памяти: " + (if (inMemory.isEmpty()) "только распознавание" else "распознавание и " + inMemory.joinToString(", ")) +
-            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
-        state.canUnload = translator != null && isIdle()
+            ". Сейчас работает: " + (if (busy.isEmpty()) "ничего" else busy.joinToString("; ")) +
+            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9) +
+            (if (halted) ". Фоновая работа остановлена до следующего звонка" else "")
+        state.canUnload = session == null && (inMemory.isNotEmpty() || passRunning || benchRunning)
     }
 
     // ---------- settings ----------
@@ -566,6 +593,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * than the 1B, the 1B translates the phrases first and its drafts are the guesses of the measured model.
      */
     override fun benchSpeed(id: String) {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val m = Catalog.byId(id)?.takeIf { it.isTranslator } ?: return
         if (!store.isReady(m)) { state.benchLine = "${m.label} не скачана"; return }
         if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
@@ -578,7 +606,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         // one big model in memory at a time: the live translator goes for the test, the next call loads it again
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { halted || session != null }
         thread(name = "bench") {
             val t0 = SystemClock.elapsedRealtime()
             var result: Speed? = null
@@ -757,6 +785,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val s = History.Session(id, kind, System.currentTimeMillis())
         session = s
+        halted = false
         cardsOwner = s
         startedAt = SystemClock.elapsedRealtime()
         menu.reset()
@@ -1003,7 +1032,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** After a call: my side with the live translator, then the second translation with its own model, then idle. */
     private fun pendingPasses() {
-        if (passRunning || benchRunning || session != null || loading) return
+        if (passRunning || benchRunning || session != null || loading || halted) return
         if (prompterWanted) { benchPrompter(); return }
         val mine = if (state.asrReady) nextPending() else null
         if (mine != null) {
@@ -1017,6 +1046,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** «Второй перевод» on the call's screen: this call next, whenever it was. */
     override fun secondPass(id: String) {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val s = history.get(id) ?: return
         val m = secondSpec
         if (!store.isReady(m)) { state.note = "${m.label} не скачана: Настройки → Модели"; return }
@@ -1044,7 +1074,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.secondWhat = "Второй перевод: загружаю ${m.label}…"
         main.removeCallbacks(idleRunnable)
         unloadTranslator("second")
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         val draft = LiveSettings.draftGuess
         var sNow = s
         var lastKept = false   // the last call's result is kept already (by the queue step)
@@ -1141,6 +1171,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * Shows the 1B's speed beside the 4B, the 4B's seconds per phrase, and the memory left with both loaded.
      */
     override fun benchParallel() {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val live = liveSpec
         val big = secondSpec
         if (!store.isReady(live) || !store.isReady(big)) { state.benchLine = "Нужны обе модели: ${live.label} и ${big.label}"; return }
@@ -1150,7 +1181,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.benchLine = "Замер ${live.label} + ${big.label} одновременно: загружаю…"
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { halted || session != null }
         val am = app.getSystemService(ActivityManager::class.java)
         fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
         fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
@@ -1225,6 +1256,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * `bench_prompter` with every answer, the time and the memory; Gemma's cards go to files/prompter-<time>.json.
      */
     override fun benchPrompter() {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val gemma = Catalog.byId("gemma4-e4b-q4km")
         val live = liveSpec
         if (gemma == null || !store.isReady(gemma) || !store.isReady(live)) {
@@ -1247,7 +1279,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.benchLine = "Замер подсказок: загружаю Gemma…"
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { halted || session != null }
         val am = app.getSystemService(ActivityManager::class.java)
         fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
         fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
@@ -1346,6 +1378,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     override fun redo(id: String) {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val s = history.get(id) ?: return
         if (s.recording == null) { state.note = "Записи нет: переводить нечего"; return }
         if (passRunning || benchRunning || session != null) { state.note = "Сейчас занято, попробуй после звонка"; return }
@@ -1356,6 +1389,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     // ---------- a recorded call: its language, transcript and translation, each on the owner's press ----------
 
     private fun busyWith(id: String, what: String): Boolean {
+        halted = false
         if (passRunning || benchRunning || session != null || engine.isRecording) { state.note = "Сейчас занято, попробуй после звонка"; return true }
         passRunning = true
         state.redoing = id
@@ -1383,7 +1417,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             return
         }
         if (busyWith(id, "Расшифровываю${if (lang == "auto") "" else " (" + CallText.langName(lang) + ")"}…")) return
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         thread(name = "transcribe") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1485,7 +1519,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             return
         }
         if (busyWith(id, "Перевожу ${CallText.intoName(to)}…")) return
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         thread(name = "translate") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1542,7 +1576,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun runPass(s: History.Session, mine: Boolean) {
         passRunning = true
         state.redoing = if (mine) null else s.id
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         thread(name = "second-pass") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
