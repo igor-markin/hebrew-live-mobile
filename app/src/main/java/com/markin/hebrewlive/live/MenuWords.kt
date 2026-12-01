@@ -11,7 +11,7 @@ package com.markin.hebrewlive.live
 object MenuWords {
     private const val EDGE = ".,?!…:;\""
     private val DIGITS: Map<String, String> = buildMap {
-        listOf("אפס", "אחת אחד", "שתיים שתים שניים", "שלוש שלושה", "ארבע ארבעה", "חמש חמישה", "שש שישה",
+        listOf("אפס", "אחת אחד", "שתיים שתים שניים", "שלוש שלושה", "ארבע ארבעה", "חמש חמישה חמיש", "שש שישה",
             "שבע שבעה", "שמונה", "תשע תשעה").forEachIndexed { digit, words ->
             for (word in words.split(" ")) put(word, digit.toString())
         }
