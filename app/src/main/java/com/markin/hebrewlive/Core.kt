@@ -99,6 +99,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     // the session
     private var session: History.Session? = null
+    /** «Замер подсказок» pressed while old calls were being finished: it runs as soon as they are (0.19.2.1). */
+    @Volatile private var prompterWanted = false
     /** The session whose cards the engine is still writing (it may have stopped already). */
     @Volatile private var cardsOwner: History.Session? = null
     private var recorder: Recorder? = null
@@ -1002,6 +1004,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** After a call: my side with the live translator, then the second translation with its own model, then idle. */
     private fun pendingPasses() {
         if (passRunning || benchRunning || session != null || loading) return
+        if (prompterWanted) { benchPrompter(); return }
         val mine = if (state.asrReady) nextPending() else null
         if (mine != null) {
             if (translator == null) { withTranslator { pendingPasses() }; return }
@@ -1227,7 +1230,18 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (gemma == null || !store.isReady(gemma) || !store.isReady(live)) {
             state.benchLine = "Нужны обе модели: Gemma 4 E4B и ${live.label}"; return
         }
-        if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
+        // 0.19.2.1 (Igor 01.12 «Сейчас занято… я звонил очень давно»): after an update the app finishes old calls in the
+        // background (my side, the second translation), and the bench refused. Now it says what is busy and waits its turn.
+        if (benchRunning) { state.benchLine = "Замер уже идёт"; return }
+        if (session != null) { state.benchLine = "Замер подсказок: сейчас идёт ${if (state.session?.kind == "call") "звонок" else "запись с микрофона"}, останови её и нажми ещё раз"; return }
+        if (passRunning || loading) {
+            prompterWanted = true
+            val what = state.secondWhat.ifBlank { state.redoWhat }.ifBlank { "фоновый перевод старых звонков" }
+            state.benchLine = "Замер подсказок начнётся сам, когда закончится: $what"
+            Trace.event("bench_prompter_queued", "pass_running" to passRunning, "loading" to loading, "what" to what)
+            return
+        }
+        prompterWanted = false
         benchRunning = true
         state.benchRunning = true
         state.benchLine = "Замер подсказок: загружаю Gemma…"
