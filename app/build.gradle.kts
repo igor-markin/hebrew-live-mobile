@@ -28,8 +28,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 57
-        versionName = "0.19.1.5-pixel"
+        versionCode = 58
+        versionName = "0.19.1.6-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
@@ -59,7 +59,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrinking without renaming (0.19.1.6): the APK was 122 MB, 28 MB of it unshrunk code.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Trial build for one phone: signed with the debug key so adb can install it.
             signingConfig = signingConfigs.getByName("debug")
         }

@@ -210,3 +210,9 @@ The second translation by Gemma 4 E4B uses the system prompt the Mac measured it
 ## Weekdays in the second translation (0.19.1.5)
 
 The second translation goes through the same weekday check as the live one (`WeekdayGuard`), and the check takes «בימין», as the recognizer hears «בימים», before a letter day with its geresh. Call *6300 (30.11): «בימין א' עד ה' … ימי ו'» came out «с понедельника по пятницу … в четверг» from Gemma; now «с воскресенья по четверг … в пятницу».
+
+## Fixes from call *6300 and a smaller APK (0.19.1.6)
+
+- Greeting: «привет» and «приветствие» for a greeting שלום become «здравствуйте», as «мир» did.
+- Heard as: «מכבי דן / דהיית שלום» → «מכבי דנט שלום», «בימין א'» → «בימים א'», «חמיש» → «חמש» (menu and number checks know «חמיש» too).
+- R8 shrinks the release code without renaming (`app/proguard-rules.pro`): code 28 MB → 6 MB, APK 122 MB → 100 MB. The Hebrew recognizer (72 MB) stays inside the APK.
