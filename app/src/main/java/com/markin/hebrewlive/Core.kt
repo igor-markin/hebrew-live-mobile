@@ -1215,6 +1215,122 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /**
+     * «Замер подсказок» (0.19.2.0, Igor 01.12 «Замерь на Pixel»): the reply-card prototype of the Mac (hebrew-live PR #49) on
+     * the phone. Gemma 4 E4B (the summary's model) writes the cards for a goal (step A), then picks 3 of the Mac's 26 cards for
+     * 15 invented clerk lines (step B); then MiLMMT-1B is loaded beside it, drafts the lines, and Gemma picks again. Writes
+     * `bench_prompter` with every answer, the time and the memory; Gemma's cards go to files/prompter-<time>.json.
+     */
+    override fun benchPrompter() {
+        val gemma = Catalog.byId("gemma4-e4b-q4km")
+        val live = liveSpec
+        if (gemma == null || !store.isReady(gemma) || !store.isReady(live)) {
+            state.benchLine = "Нужны обе модели: Gemma 4 E4B и ${live.label}"; return
+        }
+        if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
+        benchRunning = true
+        state.benchRunning = true
+        state.benchLine = "Замер подсказок: загружаю Gemma…"
+        unloadTranslator("bench")
+        main.removeCallbacks(idleRunnable)
+        val stop = { session != null }
+        val am = app.getSystemService(ActivityManager::class.java)
+        fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
+        fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
+        fun show(text: String) = main.post { state.benchLine = "Замер подсказок: $text" }
+        thread(name = "bench-prompter") {
+            var line: String? = null
+            var error: String? = null
+            try {
+                Thread.sleep(300)
+                val freeBefore = freeMb()
+                var low = lowMemory()
+                val a = SystemClock.elapsedRealtime()
+                Translator(store.file(gemma), LiveSettings.secondThreads).use { g ->
+                    val loadMs = SystemClock.elapsedRealtime() - a
+                    val freeGemma = freeMb()
+                    g.guess = if (LiveSettings.guess) Translator.GUESS else 0
+                    g.target("")   // Hebrew and Russian both: no shortlist
+                    // Step A: the cards before the call
+                    show("Gemma пишет карточки (2–4 мин)…")
+                    var chars = 0
+                    val b = SystemClock.elapsedRealtime()
+                    val raw = g.generateRaw(Prompter.preparePrompt(), 1500, null, -1) { text, _ ->
+                        if (text.length - chars > 200) { chars = text.length; show("Gemma пишет карточки, ${text.length} знаков…") }
+                        !stop()
+                    }
+                    val prepMs = SystemClock.elapsedRealtime() - b
+                    val prep = g.lastStats
+                    val cards = Prompter.cardsIn(raw)
+                    if (stop()) throw IllegalStateException("начался звонок")
+                    runCatching { File(app.filesDir, "prompter-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".json").writeText(raw) }
+                    Trace.event("bench_prompter_cards", "ms" to prepMs, "prompt_tokens" to prep.promptTokens, "prompt_ms" to prep.promptMs,
+                        "first_token_ms" to prep.firstTokenMs, "tokens" to prep.tokens, "gen_ms" to prep.genMs, "stop" to prep.stop,
+                        "cards" to cards, "text" to raw, "threads" to LiveSettings.secondThreads, "free_mb" to freeMb(), "pss_mb" to android.os.Debug.getPss() / 1024)
+                    // Step B: Gemma alone, the Mac's 1B drafts
+                    fun pick(id: String, he: String, draft: String): Prompter.Pick {
+                        val c = SystemClock.elapsedRealtime()
+                        val out = g.generateRaw(Prompter.pickPrompt(he, draft), 24, null, -1) { _, _ -> !stop() }
+                        val st = g.lastStats
+                        return Prompter.Pick(id, SystemClock.elapsedRealtime() - c, st.promptTokens, st.reusedTokens, st.tokens, out, Prompter.picked(out))
+                    }
+                    val alone = Prompter.LINES.mapIndexed { k, (id, he, draft) ->
+                        if (stop()) throw IllegalStateException("начался звонок")
+                        show("подбор карточек ${k + 1} из ${Prompter.LINES.size}")
+                        pick(id, he, draft)
+                    }
+                    Trace.event("bench_prompter_pick", "with_1b" to false, "picks" to org.json.JSONArray(alone.map { org.json.JSONObject(mapOf(
+                        "id" to it.id, "ms" to it.ms, "prompt_tokens" to it.promptTokens, "reused" to it.reused, "tokens" to it.tokens,
+                        "text" to it.text, "hit" to it.hit)) }).toString())
+                    // With MiLMMT-1B beside it: its drafts, then Gemma picks again
+                    show("загружаю ${live.label} рядом с Gemma…")
+                    val d = SystemClock.elapsedRealtime()
+                    Translator(store.file(live), THREADS).use { t1 ->
+                        val oneLoadMs = SystemClock.elapsedRealtime() - d
+                        val freeBoth = freeMb()
+                        val pssBoth = android.os.Debug.getPss() / 1024
+                        low = low || lowMemory()
+                        t1.guess = if (LiveSettings.guess) Translator.GUESS else 0
+                        t1.russianTarget = LiveSettings.targetFor(live.id, "ru")
+                        val oneMs = ArrayList<Long>()
+                        val drafts = Prompter.LINES.map { (_, he, _) ->
+                            val e = SystemClock.elapsedRealtime()
+                            val ru = t1.translate(he)
+                            oneMs += SystemClock.elapsedRealtime() - e
+                            ru
+                        }
+                        val both = Prompter.LINES.mapIndexed { k, (id, he, _) ->
+                            if (stop()) throw IllegalStateException("начался звонок")
+                            show("подбор с 1B в памяти ${k + 1} из ${Prompter.LINES.size}")
+                            pick(id, he, drafts[k])
+                        }
+                        low = low || lowMemory()
+                        Trace.event("bench_prompter_pick", "with_1b" to true, "drafts" to org.json.JSONArray(drafts).toString(),
+                            "one_ms" to org.json.JSONArray(oneMs).toString(), "one_load_ms" to oneLoadMs,
+                            "picks" to org.json.JSONArray(both.map { org.json.JSONObject(mapOf(
+                                "id" to it.id, "ms" to it.ms, "prompt_tokens" to it.promptTokens, "reused" to it.reused, "tokens" to it.tokens,
+                                "text" to it.text, "hit" to it.hit)) }).toString(),
+                            "free_mb_before" to freeBefore, "free_mb_gemma" to freeGemma, "free_mb_both" to freeBoth, "pss_mb_both" to pssBoth, "low_memory" to low)
+                        line = Prompter.resultLine(loadMs, prep, prepMs, cards, alone, oneLoadMs, oneMs, both, freeBefore, freeGemma, freeBoth, pssBoth, low)
+                    }
+                }
+                Trace.event("bench_prompter", "line" to line, "library" to NativeTranslator.library)
+            } catch (e: Throwable) {
+                Trace.error("bench_prompter", e)
+                error = if (stop()) "начался звонок" else e.message ?: e.javaClass.simpleName
+            }
+            line?.let { l -> runCatching { File(app.getExternalFilesDir(null), "bench.txt").appendText(SimpleDateFormat("dd.MM HH:mm", Locale.US).format(Date()) + " " + l + "\n") } }
+            main.post {
+                benchRunning = false
+                state.benchRunning = false
+                state.benchLine = line ?: "Замер подсказок не получился: $error"
+                readBench()
+                if (!LiveSettings.unload && store.isReady(liveSpec)) withTranslator()
+                pendingPasses()
+            }
+        }
+    }
+
     override fun redo(id: String) {
         val s = history.get(id) ?: return
         if (s.recording == null) { state.note = "Записи нет: переводить нечего"; return }
