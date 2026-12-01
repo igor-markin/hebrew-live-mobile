@@ -3,7 +3,9 @@ package com.markin.hebrewlive
 import com.markin.hebrewlive.live.ClauseMt
 import com.markin.hebrewlive.live.LiveText
 import com.markin.hebrewlive.live.MenuWords
+import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.RawModel
+import com.markin.hebrewlive.live.WeekdayGuard
 
 /**
  * The second translation after a call (0.19.1): the «second» model (MiLMMT-4B) translates each Hebrew line of the call
@@ -72,6 +74,8 @@ object SecondPass {
                     val r = mt.generate(he, "", pairs.toList(), close = true, why = "second_4b")
                     if (stop()) return false   // cut by a call: not a translation
                     ru = LiveText.balanceQuotes(r.words).joinToString(" ")
+                    // 0.19.1.5 (Igor 01.12): the live translation's weekday check, here too («א' עד ה'» is Sun–Thu)
+                    if (LiveSettings.weekdays && ru.isNotBlank()) ru = WeekdayGuard.fix(he, ru).first
                     // nothing came back: the live translation stays the line's text (an empty ru2 would be tried again)
                     done(l, ru.ifBlank { l.ru.ifBlank { "…" } })
                 }

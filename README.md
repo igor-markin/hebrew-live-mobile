@@ -206,3 +206,7 @@ closed, its audio times, the settings) and `<time>.wav` (16 kHz mono).
 ## Gemma's system prompt (0.19.1.4)
 
 The second translation by Gemma 4 E4B uses the system prompt the Mac measured it with (chrF++ 62.1): the Hebrew line alone in the user's turn, the owner's words as the start of the model's turn. On the 21:06 call it fixed «позвоните 3» → «нажмите 3».
+
+## Weekdays in the second translation (0.19.1.5)
+
+The second translation goes through the same weekday check as the live one (`WeekdayGuard`), and the check takes «בימין», as the recognizer hears «בימים», before a letter day with its geresh. Call *6300 (30.11): «בימין א' עד ה' … ימי ו'» came out «с понедельника по пятницу … в четверг» from Gemma; now «с воскресенья по четверг … в пятницу».
