@@ -178,6 +178,8 @@ interface AppActions {
     fun benchSpeed(id: String) {}
     /** «1B + 4B одновременно»: the live model's speed test with the second model translating beside it (0.19.1). */
     fun benchParallel() {}
+    /** «Замер подсказок»: Gemma writes reply cards for a goal and picks cards for clerk lines, alone and beside the 1B (0.19.2.0). */
+    fun benchPrompter() {}
     /** The second translation (4B) of call `id`, now or when the processor is free. */
     fun secondPass(id: String) {}
     /** Download, stop or delete the language pack. */
