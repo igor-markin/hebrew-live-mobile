@@ -29,14 +29,14 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
 | Checks | weekday_guard, number_guard, menu_words, vocabulary | `live/WeekdayGuard.kt`, `NumberGuard.kt`, `MenuWords.kt`, `Vocabulary.kt` |
 | Audio | microphone, phone call via scrcpy | microphone; during a phone call the other side's voice via the app's own shell process (Wireless debugging) |
 
-The translation model is not in the APK. The app downloads it once from the pinned Hugging Face
-revision (`ModelStore.kt`, SHA-256 checked), or it can be copied over adb:
+The translation models are not in the APK. The app downloads them from pinned Hugging Face
+revisions (`ModelStore.kt`, SHA-256 checked), or they can be copied over adb:
 
 ```sh
 adb push MiLMMT-46-1B-v1.0.Q8_0.gguf /sdcard/Android/data/com.markin.hebrewlive/files/models/
 ```
 
-Then press **Проверить** in the app (it checks the SHA-256 once).
+Then press **Проверить** under the model in Настройки → Модели (it checks the SHA-256 once).
 
 ## Install, privacy, licences
 
@@ -105,14 +105,51 @@ until the phone restarts; it outlives the adb session and Wireless debugging bei
 `adb_enabled`: Android 17 on Pixel shows it as 0 to every app (that is Shizuku's «USB debugging is not enabled»).
 Every start goes to the journal as `shell_link`.
 
-## Test builds
+## Models, speed and KleidiAI (0.19.0)
 
-`-Pkleidiai=true` builds the app with Arm KleidiAI kernels in llama.cpp (`./scripts/fetch-deps.sh --kleidiai` first).
+**Модели** in Настройки is a catalog (`ModelStore.kt`, `Catalog.ALL`): each model is a GGUF at a pinned Hugging Face
+revision with its size and SHA-256, and the tasks it may be chosen for. A new model is a new line there.
+
+| Task | Default | Also | Runs since |
+| --- | --- | --- | --- |
+| Перевод во время звонка | MiLMMT-1B Q8_0 | MiLMMT-4B Q4_K_M, Q6_K | 0.19.0 |
+| Второй перевод после звонка | MiLMMT-4B Q4_K_M | MiLMMT-4B Q6_K, MiLMMT-1B | 0.19.1 (now: download and speed test) |
+| Разбор звонка | Gemma 4 E4B Q4_K_M | Gemma 4 E2B, Qwen3.5-4B | 0.19.2 (now: download only) |
+
+Models are loaded for a task and closed after it (**Выгружать модели после звонка**, on by default): a session loads
+the live translator when it begins (a model call waits for it up to 30 s), and 15 s after the call, its final passes
+and the pass over my side, the translator is closed (`mt_unloaded` in the journal). Off: loaded at start, as before.
+
+**Шортлист** is per translator: выкл, русский (Russian letters, digits and signs, 18.6 thousand of 262 thousand rows)
+or русский + английский (Latin letters too: LinkedIn, Zoom, addresses; about 60 % of the vocabulary).
+
+**KleidiAI**: the APK has the translator twice, `libhebrewlive.so` without Arm KleidiAI and `libhebrewlive_kleidiai.so`
+with it (CMake builds llama.cpp a second time with `GGML_CPU_KLEIDIAI=ON` as an ExternalProject). The app loads one of
+them at start (`NativeTranslator.kleidiai`), so the switch takes effect after **Перезапустить приложение**. The
+English/Russian recognizer's bridge is its own library, `libhebrewforeign.so`.
+
+**Speed**: every model call adds to a counter (`Speed.kt`): tokens per second and milliseconds per token of the
+generation, tokens per forward pass (above 1 when guesses are taken) and the time to the first token. The live screen
+shows it under the chips, each call of the history keeps it, and **Замер скорости** runs the same 20 phrases
+(`SpeedTest.kt`, each first half, then whole) through a chosen translator with the switches as they are; the result
+goes to the screen, the journal (`bench_speed`) and `bench.txt`.
+
+**Угадывать по черновику 1B**: with it, a speed test of a model other than the 1B first translates the phrases with the
+1B and gives each draft to the measured model as its guess (`NativeTranslator.hint`: the tokens of the prompt and the
+draft join the earlier calls the guesses are looked up in). The second translation after a call uses it from 0.19.1.
+
+### Second translation after the call (0.19.1)
+
+- After a call, once my side is done, the «second» model (MiLMMT-4B Q4_K_M by default) translates every Hebrew line again, whole sentence, with the sentence before it on the same side as context. The live translator is closed first: one big model in memory at a time.
+- With «Угадывать по черновику 1B» the live (1B) translation of each line is given to the 4B as its guess (`hint`): where the two agree the 4B takes several tokens per pass.
+- A call that begins stops it at the next token; the lines done stay (`ru2` in the history), the rest follows after that call. It runs by itself for calls from the first start of 0.19.1 on; older calls have «Второй перевод (4B)» on the call's screen. Switch: «Второй перевод после звонка».
+- The call's screen shows the 4B text, its speed and seconds, and «Сравнить с 1B» puts the live line under each one where it differs.
+- «Замер 1B + 4B одновременно» in Настройки: the 1B runs the speed test while the 4B translates the same phrases beside it; the line shows the 1B's speed, the 4B's seconds per phrase and the memory left with both loaded.
 
 ## Build
 
 ```sh
-./scripts/fetch-deps.sh     # llama.cpp at a pinned commit, sherpa-onnx AAR, recognizer files; all SHA-256 checked
+./scripts/fetch-deps.sh     # llama.cpp and KleidiAI at pinned commits, sherpa-onnx AAR, recognizer files; all SHA-256 checked
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleRelease -Pvocabulary=/path/to/vocabulary.json   # JDK 17+, Android SDK 36, NDK 28.2.13676358, CMake 3.31.6
 adb install -r app/build/outputs/apk/release/app-release.apk

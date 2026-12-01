@@ -48,7 +48,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import com.markin.hebrewlive.Catalog
+import com.markin.hebrewlive.Core
 import com.markin.hebrewlive.History
+import com.markin.hebrewlive.ModelSpec
+import com.markin.hebrewlive.Speed
+import com.markin.hebrewlive.live.LiveSettings
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -337,18 +345,16 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
                 listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
 
             SectionTitle("Модели")
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T("Перевод с иврита", 16.sp, p.text, FontWeight.Medium)
-                T(state.model.line, 14.sp, p.muted, line = 20.sp)
-                state.model.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
-                state.model.action?.let { Btn(it, minHeight = 48.dp) { actions.modelAction() } }
-            }
+            ModelsBlock(state, actions)
             PackBlock(state, actions)
             SettingRow("Занято на телефоне", state.modelsLine)
             if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 T(state.oldLine, 14.sp, p.muted)
                 Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
             }
+
+            SectionTitle("Скорость")
+            SpeedBlock(state, actions)
 
             SectionTitle("Журнал")
             LogBlock(state, actions)
@@ -359,6 +365,105 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
         }
         BottomNav("settings", go)
+    }
+}
+
+/**
+ * The catalog (0.19.0): for each task its model, then every model with its state, button and, for a translator, its
+ * shortlist. Models are loaded for a task and closed after it.
+ */
+@Composable
+private fun ModelsBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    var deleting by remember { mutableStateOf<ModelSpec?>(null) }
+    key(state.tick) {
+        for (task in Catalog.TASKS) {
+            val have = Catalog.forTask(task).filter { it.id in state.downloaded }
+            val now = actions.knob("model:$task")
+            val later = Catalog.taskLater(task)
+            ChoiceRow(Catalog.taskTitle(task), later.ifEmpty { null }, now,
+                (have + listOfNotNull(Catalog.byId(now)?.takeIf { it !in have })).map { it.id to it.label + if (it.id in state.downloaded) "" else " (не скачана)" }) {
+                actions.chooseModel(task, it)
+            }
+        }
+        SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
+            actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
+        SwitchRow("Второй перевод после звонка", "После звонка модель второго перевода переводит его иврит заново, точнее. " +
+            "Пока она работает, первая модель выгружена; новый звонок её останавливает",
+            actions.knob("second_pass") == "true") { actions.setKnob("second_pass", it.toString()) }
+    }
+    for (m in Catalog.ALL) {
+        val ui = state.models[m.id] ?: ModelUi("", null, null, false)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            T(m.label, 16.sp, p.text, FontWeight.Medium)
+            T(listOf(ui.line, m.note).filter { it.isNotBlank() }.joinToString(" · "), 13.sp, p.muted, line = 18.sp)
+            ui.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
+            ui.action?.let { label ->
+                if (label == "Удалить") Btn(label, icon = Icons.Trash, minHeight = 44.dp, container = p.secondaryBox, content = p.onSecondaryBox) { deleting = m }
+                else Btn(label, minHeight = 44.dp) { actions.modelAction(m.id) }
+            }
+        }
+        if (m.isTranslator) key(state.tick) {
+            ChoiceRow("Шортлист", "Выходной слой только для букв перевода: быстрее", actions.knob("shortlist:${m.id}"),
+                LiveSettings.SHORTLISTS.map { it to Speed.shortlistName(it).replaceFirstChar { c -> c.uppercase() } }) {
+                actions.setKnob("shortlist:${m.id}", it)
+            }
+        }
+    }
+    deleting?.let { m ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("Удалить ${m.label}?") },
+            text = { Text("Файл модели удалится с телефона (${Core.gb(m.size)}). Скачать его можно снова.") },
+            confirmButton = { TextButton({ deleting = null; actions.deleteModel(m.id) }) { Text("Удалить") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Оставить") } })
+    }
+}
+
+/** KleidiAI, the guesses and «Замер скорости» (0.19.0): the switches to compare, and the numbers to compare them by. */
+@Composable
+private fun SpeedBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    val restartNeeded = state.kleidiaiWanted != state.kleidiaiLoaded
+    SwitchRow("KleidiAI", (if (state.kleidiaiLoaded) "Сейчас включён" else "Сейчас выключен") +
+        if (restartNeeded) ". Изменится после перезапуска приложения" else ". Ускоряет 4-битные модели на процессорах Arm",
+        state.kleidiaiWanted) { actions.setKleidiai(it) }
+    if (restartNeeded) Btn("Перезапустить приложение", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp) { actions.restartApp() }
+    key(state.tick) {
+        SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
+            actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
+        SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку: быстрее, где они совпадают",
+            actions.knob("draft_guess") == "true") { actions.setKnob("draft_guess", it.toString()) }
+    }
+    val translators = Catalog.ALL.filter { it.isTranslator && it.id in state.downloaded }
+    var pick by rememberSaveable { mutableStateOf("") }
+    val chosen = translators.firstOrNull { it.id == pick } ?: translators.firstOrNull()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Замер скорости", 16.sp, p.text, FontWeight.Medium)
+        T("20 одних и тех же фраз (сначала половина, потом целиком) на выбранной модели с переключателями как сейчас. " +
+            "Итог здесь и в журнале.", 13.sp, p.muted, line = 18.sp)
+    }
+    if (chosen == null) T("Нет скачанной модели перевода", 14.sp, p.muted, modifier = Modifier.padding(horizontal = 16.dp))
+    else {
+        ChoiceRow("Модель для замера", null, chosen.id, translators.map { it.id to it.label }) { pick = it }
+        Btn(if (state.benchRunning) "Замеряю…" else "Замер скорости", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 48.dp,
+            enabled = !state.benchRunning) { actions.benchSpeed(chosen.id) }
+    }
+    val live = Catalog.byId(actions.knob("model:live"))
+    val second = Catalog.byId(actions.knob("model:second"))
+    if (live != null && second != null && live.id in state.downloaded && second.id in state.downloaded && live.id != second.id) {
+        T("Две модели сразу: ${live.label} проходит замер, а ${second.label} в это время переводит те же фразы. " +
+            "Видно, насколько замедлится перевод во время звонка и хватит ли памяти.", 13.sp, p.muted, line = 18.sp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Btn(if (state.benchRunning) "Замеряю…" else "Замер 1B + 4B одновременно", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            minHeight = 48.dp, enabled = !state.benchRunning) { actions.benchParallel() }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (state.benchLine.isNotEmpty()) T(state.benchLine, 14.sp, p.text, line = 20.sp)
+        if (state.speedLine.isNotEmpty()) T("В этом звонке: ${state.speedLine}", 13.sp, p.muted, line = 18.sp)
+        if (state.benchHistory.isNotEmpty()) {
+            T("Прошлые замеры", 13.sp, p.muted, FontWeight.Medium)
+            for (line in state.benchHistory) T(line, 12.sp, p.muted, line = 17.sp)
+        }
     }
 }
 
@@ -524,7 +629,8 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             SectionTitle("Сейчас")
             if (state.status.isNotEmpty()) T(state.status, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
-            Text(state.metrics + if (state.lagLine.isNotEmpty()) "\n" + state.lagLine else "", Modifier.padding(horizontal = 16.dp),
+            Text(state.metrics + (if (state.lagLine.isNotEmpty()) "\n" + state.lagLine else "") +
+                (if (state.speedLine.isNotEmpty()) "\n" + state.speedLine else ""), Modifier.padding(horizontal = 16.dp),
                 color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
             SectionTitle("Время")
             ChoiceRow("Ждать слово", "Сколько непереведённое слово ждёт перевода", actions.knob("deadline"),
@@ -542,11 +648,6 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             )) {
                 val on = actions.knob(name) == "true"
                 key(state.tick) { SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) } }
-            }
-            SectionTitle("Переводчик")
-            key(state.tick) {
-                SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
-                    actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
             }
             SectionTitle("Журнал")
             LogBlock(state, actions)

@@ -3,6 +3,7 @@ package com.markin.hebrewlive.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.markin.hebrewlive.History
@@ -72,6 +73,20 @@ class AppState {
     var asrReady by mutableStateOf(false)
     var translatorReady by mutableStateOf(false)
     var model by mutableStateOf(ModelUi("Модель перевода не найдена", "Скачать", null, false))
+    /** Every model of the catalog: its line and button, by id (0.19.0). */
+    val models = mutableStateMapOf<String, ModelUi>()
+    /** Ids of the models downloaded and checked. */
+    val downloaded = mutableStateListOf<String>()
+    /** KleidiAI: the saved switch, and whether the translator's library loaded now has it (they differ until a restart). */
+    var kleidiaiWanted by mutableStateOf(true)
+    var kleidiaiLoaded by mutableStateOf(false)
+    /** «Замер скорости»: running, its last line, the last results (newest first). */
+    var benchRunning by mutableStateOf(false)
+    var benchLine by mutableStateOf("")
+    val benchHistory = mutableStateListOf<String>()
+    /** The call whose second translation (0.19.1, 4B) runs now, and how far it is. */
+    var secondFor by mutableStateOf<String?>(null)
+    var secondWhat by mutableStateOf("")
     /** The language pack: English and Russian in calls. */
     var speechPack by mutableStateOf(ModelUi("Не скачаны", "Скачать", null, false))
     /** Result of the test call: null before one, else whether the other side was heard. */
@@ -114,6 +129,8 @@ class AppState {
     var status by mutableStateOf("")
     var metrics by mutableStateOf("")
     var lagLine by mutableStateOf("")
+    /** The translator's speed in this session: «MiLMMT-1B 8 бит: 28 ток/с · 36 мс/токен · …» (0.19.0). */
+    var speedLine by mutableStateOf("")
     var oldLine by mutableStateOf("")
     var oldBytes by mutableStateOf(0L)
     var sharing by mutableStateOf(false)
@@ -143,6 +160,22 @@ interface AppActions {
     fun requestNotifications() {}
     fun armTest() {}
     fun modelAction() {}
+    /** Download, check or stop one model of the catalog. */
+    fun modelAction(id: String) {}
+    /** Delete one downloaded model (asked first on the screen). */
+    fun deleteModel(id: String) {}
+    /** The model of a task: "live", "second", "summary". */
+    fun chooseModel(task: String, id: String) {}
+    /** KleidiAI on or off from the next start of the app. */
+    fun setKleidiai(on: Boolean) {}
+    /** Restarts the app so the KleidiAI switch takes effect. */
+    fun restartApp() {}
+    /** «Замер скорости» with model `id`. */
+    fun benchSpeed(id: String) {}
+    /** «1B + 4B одновременно»: the live model's speed test with the second model translating beside it (0.19.1). */
+    fun benchParallel() {}
+    /** The second translation (4B) of call `id`, now or when the processor is free. */
+    fun secondPass(id: String) {}
     /** Download, stop or delete the language pack. */
     fun speechAction(delete: Boolean = false) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */

@@ -85,20 +85,22 @@ uint32_t code_point(const std::string &s, size_t i, int &len) {
 }
 
 // A character a translation into `lang` may hold: its letters, and digits, punctuation, spaces, «», №, ₪.
+// "ru+en": Russian with the Latin letters too (LinkedIn, Zoom, site addresses in a Russian translation).
 bool fits(uint32_t c, const std::string &lang) {
-    if (c < 0x80) return !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+    const bool latin = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    if (c < 0x80) return !latin || lang == "ru+en";
     if ((c >= 0xA0 && c <= 0xBF) || c == 0xD7 || c == 0xF7) return true;
     if ((c >= 0x2000 && c <= 0x206F) || (c >= 0x20A0 && c <= 0x20CF) || c == 0x2116 || c == 0x2581) return true;
-    if (lang == "ru") return c >= 0x400 && c <= 0x52F;
+    if (lang == "ru" || lang == "ru+en") return c >= 0x400 && c <= 0x52F;
     if (lang == "he") return c >= 0x590 && c <= 0x5FF;
     return false;
 }
 
-// The tokens a translation into `lang` ("ru", "he") can be written with: those made of its characters, the
+// The tokens a translation into `lang` ("ru", "ru+en", "he") can be written with: those made of its characters, the
 // end-of-generation tokens and the byte tokens. Empty for other languages (English needs most of the vocabulary).
 std::vector<llama_token> shortlist_of(const llama_vocab *vocab, const std::string &lang) {
     std::vector<llama_token> ids;
-    if (lang != "ru" && lang != "he") return ids;
+    if (lang != "ru" && lang != "he" && lang != "ru+en") return ids;
     const int n_vocab = llama_vocab_n_tokens(vocab);
     for (llama_token id = 0; id < n_vocab; ++id) {
         const auto attr = llama_vocab_get_attr(vocab, id);
@@ -605,6 +607,32 @@ Java_com_markin_hebrewlive_NativeTranslator_generate(JNIEnv *env, jobject, jlong
     });
     env->DeleteLocalRef(listener_class);
     return to_jstring(env, out);
+}
+
+// A draft of the next call (the prompt and another model's translation of it, 0.19.0: the 1B draft for the 4B): its
+// tokens join the earlier calls the guesses are looked up in, so the call can take the draft's runs several tokens a
+// pass while greedy agrees with them. The text written is still the model's own, token by token.
+JNIEXPORT void JNICALL
+Java_com_markin_hebrewlive_NativeTranslator_hint(JNIEnv *env, jobject, jlong handle, jstring jtext) {
+    auto *t = reinterpret_cast<Translator *>(handle);
+    if (!t) return;
+    const std::string text = from_jstring(env, jtext);
+    int n = -llama_tokenize(t->vocab, text.c_str(), static_cast<int32_t>(text.size()), nullptr, 0, false, true);
+    if (n <= 0) return;
+    std::vector<llama_token> tokens(static_cast<size_t>(n));
+    llama_tokenize(t->vocab, text.c_str(), static_cast<int32_t>(text.size()), tokens.data(), n, false, true);
+    t->history.push_back(std::move(tokens));
+    while (static_cast<int>(t->history.size()) > HISTORY) t->history.pop_front();
+}
+
+// Forgets the earlier calls the guesses come from (the speed test starts each run from the same state).
+JNIEXPORT void JNICALL
+Java_com_markin_hebrewlive_NativeTranslator_forget(JNIEnv *, jobject, jlong handle) {
+    auto *t = reinterpret_cast<Translator *>(handle);
+    if (!t) return;
+    t->history.clear();
+    t->cached.clear();
+    llama_memory_clear(llama_get_memory(t->ctx), true);
 }
 
 // Tokens guessed from earlier calls per forward pass; 0 turns guessing off.

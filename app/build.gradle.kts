@@ -10,8 +10,7 @@ val llamaSrc = rootProject.file("third_party/llama.cpp").absolutePath
 // so it is never in the repository; without it the app runs with an empty list.
 val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
 val vocabularyDir = layout.buildDirectory.dir("generated/vocabulary")
-// -Pkleidiai=true: Arm KleidiAI micro-kernels for Q4_0/Q8_0 (sources from scripts/fetch-deps.sh --kleidiai).
-val kleidiai = (project.findProperty("kleidiai") as String?) == "true"
+// Arm KleidiAI micro-kernels (sources from scripts/fetch-deps.sh): the APK carries the translator with and without them.
 val kleidiaiSrc = rootProject.file("third_party/kleidiai").absolutePath
 
 android {
@@ -29,10 +28,9 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.18.3-pixel" + if (kleidiai) "-kleidiai" else ""
+        versionCode = 52
+        versionName = "0.19.1-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
-        buildConfigField("boolean", "KLEIDIAI", kleidiai.toString())
         externalNativeBuild {
             cmake {
                 arguments += listOf(
@@ -49,7 +47,7 @@ android {
                     "-DGGML_NATIVE=OFF",
                     "-DGGML_OPENMP=OFF",
                     "-DGGML_LLAMAFILE=OFF",
-                    "-DGGML_CPU_KLEIDIAI=" + if (kleidiai) "ON" else "OFF",
+                    "-DKLEIDIAI_SRC=$kleidiaiSrc",
                     "-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=$kleidiaiSrc",
                     // Tensor G5 cores are Armv9.2; NEON dotprod/i8mm kernels (no SVE) are the well-tested path.
                     "-DGGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm+fp16",

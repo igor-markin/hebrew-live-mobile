@@ -12,10 +12,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import com.markin.hebrewlive.History
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +55,9 @@ class ScreensTest {
 
     private val actions = object : AppActions {
         override fun nameOf(s: History.Session) = if (s.kind == "mic") "Микрофон" else "Маккаби Дент"
-        override fun knob(name: String) = mapOf("deadline" to "3.0", "context" to "1", "pause" to "0.8", "weekdays" to "true")[name] ?: "true"
+        override fun knob(name: String) = mapOf("deadline" to "3.0", "context" to "1", "pause" to "0.8", "weekdays" to "true",
+            "model:live" to "milmmt-1b-q8", "model:second" to "milmmt-4b-q4km", "model:summary" to "gemma4-e4b-q4km",
+            "shortlist:milmmt-1b-q8" to "ru", "shortlist:milmmt-4b-q4km" to "ru_en", "shortlist:milmmt-4b-q6k" to "off")[name] ?: "true"
     }
 
     private fun ready() = AppState().apply {
@@ -208,13 +212,43 @@ class ScreensTest {
         rule.onNodeWithText("Перевод: нет").assertExists()
         rule.onNodeWithText("Привет, это я, звоню насчёт субботы.").assertExists()
     }
+    /** 0.19.1: the second translation (4B) is shown, its speed, and «Сравнить с 1B» puts the live line under it. */
+    @Test fun callSecondTranslation() {
+        val c = History.Session("20261130-190500", "call", now - 600_000, now - 600_000 + 60_000).apply {
+            lines += History.Line(1, "other", 2.0, "מכבי דנט, שלום", "«Маккаби Дент», привет.", true, ru2 = "«Маккаби Дент», здравствуйте.")
+            lines += History.Line(2, "other", 6.0, "התור נקבע ליום ראשון", "Очередь назначена на воскресенье.", true, ru2 = "Очередь назначена на воскресенье.")
+            second = "milmmt-4b-q4km"; secondDone = true; secondSeconds = 14.0
+            secondSpeed = com.markin.hebrewlive.Speed(model = "milmmt-4b-q4km", calls = 2, tokens = 20, genMs = 2000.0, passes = 12, firstMs = 400.0,
+                kleidiai = true, shortlist = "ru", guess = true, draft = true)
+        }
+        val st = ready().apply { history.clear(); history += c }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "call:${c.id}") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("«Маккаби Дент», здравствуйте.").assertExists()
+        rule.onNodeWithText("1B: «Маккаби Дент», привет.").assertDoesNotExist()
+        rule.onNodeWithText("Сравнить с 1B").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("1B: «Маккаби Дент», привет.").assertExists()
+        rule.onNodeWithText("1B: Очередь назначена на воскресенье.").assertDoesNotExist()   // the same: nothing to compare
+        save("call-second")
+    }
+    /** A call without it: «Второй перевод (4B)» reaches the actions. */
+    @Test fun callSecondButton() {
+        val got = mutableListOf<String>()
+        val st = ready().apply { history.clear(); history += mic }
+        val acts = object : AppActions { override fun secondPass(id: String) { got += "second $id" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${mic.id}") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Второй перевод (4B)").performScrollTo().performClick()
+        assertEquals(listOf("second ${mic.id}"), got)
+    }
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
     @Test fun settings() = shot("settings", ready(), "settings")
 
     /** The lower half: models, the journal (one tap to Downloads), checks. */
     @Test fun settingsJournal() {
         shot("settings-models", ready().apply { modelsLine = "Модели: 1,4 ГБ"; logLine = "" }, "settings")
-        rule.onNodeWithText("Перевод с иврита").performScrollTo()
+        rule.onNodeWithText("Перевод во время звонка").performScrollTo()
         save("settings-models")
         rule.onNodeWithText("Сохранить журнал").performScrollTo()
         rule.onNodeWithText("Отправить").assertExists()
@@ -222,6 +256,49 @@ class ScreensTest {
         save("settings-journal")
     }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
+
+    /** 0.19.0: the catalog with one model downloaded, one downloading; KleidiAI waiting for a restart; a speed test. */
+    private fun catalog() = ready().apply {
+        downloaded += "milmmt-1b-q8"
+        models["milmmt-1b-q8"] = ModelUi("Скачана, 1,1 ГБ", "Удалить", null, true)
+        models["milmmt-4b-q4km"] = ModelUi("Скачано 1,2 ГБ из 2,5 ГБ (48 %)", "Стоп", .48f, false)
+        models["milmmt-4b-q6k"] = ModelUi("Не скачана, 3,2 ГБ", "Скачать", null, false)
+        models["gemma4-e4b-q4km"] = ModelUi("Не скачана, 5,0 ГБ", "Скачать", null, false)
+        kleidiaiWanted = false
+        kleidiaiLoaded = true
+        benchLine = "MiLMMT-1B 8 бит (KleidiAI вкл, шортлист русский, угадывание вкл): 31,2 ток/с · 32 мс/токен · 1,48 ток/проход · первый токен 180 мс · 40 вызовов, 612 токенов, 26 с"
+        benchHistory += "30.11 18:40 " + benchLine
+    }
+
+    @Test fun settingsCatalog() {
+        shot("settings-catalog", catalog(), "settings")
+        rule.onNodeWithText("Перевод во время звонка").performScrollTo()
+        save("settings-catalog")
+        rule.onNodeWithText("MiLMMT-4B Q6_K").performScrollTo()
+        save("settings-catalog-2")
+        rule.onNodeWithText("Перезапустить приложение").performScrollTo()
+        save("settings-speed")
+        rule.onAllNodesWithText("Замер скорости")[0].assertExists()
+    }
+
+    @Test fun speedTestReachesTheActions() {
+        val st = catalog()
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions {
+            override fun benchSpeed(id: String) { got += "bench $id" }
+            override fun restartApp() { got += "restart" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings") } }
+        rule.onNodeWithText("Перезапустить приложение").performScrollTo().performClick()
+        rule.onAllNodesWithText("Замер скорости")[1].performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("restart", "bench milmmt-1b-q8"), got)
+    }
+
+    @Test fun liveSpeed() {
+        shot("live-speed", inCall().apply { speedLine = "MiLMMT-1B 8 бит: 30,5 ток/с · 33 мс/токен · 1,52 ток/проход · первый токен 210 мс" }, "live")
+        rule.onNodeWithText("MiLMMT-1B 8 бит: 30,5 ток/с · 33 мс/токен · 1,52 ток/проход · первый токен 210 мс").assertExists()
+    }
     @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists() }
     @Test fun setupDark() = shot("setup-dark", firstRun(), "setup", dark = true)
     @Test fun debug() = shot("debug", ready().apply { metrics = "ввод выключен\nраспознавание 0.150 с на 1 с звука"; oldLine = "Других файлов моделей нет" }, "debug")

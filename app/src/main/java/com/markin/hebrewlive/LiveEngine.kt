@@ -105,8 +105,9 @@ class LiveEngine(
             this.lang = lang
         }
 
-        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String =
-            synchronized(callLock) {
+        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
+            awaitTranslator()
+            return synchronized(callLock) {
                 val t = translator ?: throw IllegalStateException("no translation model")
                 // Switched here, on the translator's thread, between calls: a switch builds a new context.
                 val threads = if (LiveSettings.threads > 0) LiveSettings.threads else LiveSettings.benchThreads
@@ -120,13 +121,15 @@ class LiveEngine(
                     if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
                 }
                 // the output layer for the target language's tokens only (Igor 28.11); the switch off: all of it
-                t.target(if (LiveSettings.shortlist) lang else "")
+                t.target(LiveSettings.targetFor(t.modelId, lang))
                 if (t is Translator) t.guess = if (LiveSettings.guess) Translator.GUESS else 0
                 try {
                     t.generateRaw(prompt, maxTokens, bounds, upto, onText)
                 } finally {
                     val s = t.lastStats
                     lastStats = s
+                    speed.add(t.modelId, s, Speed(kleidiai = NativeTranslator.kleidiaiLoaded, shortlist = LiveSettings.shortlistOf(t.modelId),
+                        guess = LiveSettings.guess))
                     info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
                         "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
                         "tok_per_s" to s.tokensPerSecond, "model" to t.modelName, "budget" to t.lastBudget,
@@ -135,9 +138,27 @@ class LiveEngine(
                         "taken" to s.taken) + t.info()
                 }
             }
+        }
 
         override fun lastCallInfo(): Map<String, Any?> = info
     }
+
+    /**
+     * The translator is being loaded for a session that has begun (0.19.0: models are loaded for a task): a call waits
+     * for it up to [LOAD_WAIT_MS] instead of failing at once.
+     */
+    @Volatile var translatorLoading = false
+
+    private fun awaitTranslator() {
+        val until = SystemClock.elapsedRealtime() + LOAD_WAIT_MS
+        while (translator == null && translatorLoading && SystemClock.elapsedRealtime() < until) Thread.sleep(50)
+    }
+
+    /** The translator attached now, if any. */
+    val attached: MtEngine? get() = translator
+
+    /** Speed of the model calls since the session began (0.19.0): the live screen's counter and the call's history. */
+    val speed = SpeedMeter()
 
     /** Stats of the last model call, for the screen. */
     @Volatile var lastStats: MtStats? = null
@@ -578,6 +599,8 @@ class LiveEngine(
     companion object {
         const val RATE = 16000
         private const val TAG = "HebrewLive"
+        /** How long a model call waits for a translator still loading (a call's start: about 2 s on the Pixel). */
+        const val LOAD_WAIT_MS = 30_000L
     }
 }
 

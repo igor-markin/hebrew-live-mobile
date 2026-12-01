@@ -27,7 +27,11 @@ object MenuWords {
         "שו" to setOf("כי", "קי", "הקי"),
         "ישו" to setOf("הענק", "ענק", "אנהג"),
         "ישוע" to setOf("הענק", "ענק", "אנהג"),
+        // Maccabi Dent, Pixel 29.11: «ה-K שהוא 0», «ענקי שהוא אחת», «אנארקי שהוא שמונה».
+        "שהוא" to setOf("ה-K", "ענקי", "הענקי", "אנארקי", "הענק", "ענק"),
     )
+    /** «אנא הקישו» and the number heard as two words: «הענק ישועת» (Maccabi Dent, Pixel 29.11). */
+    private val SPLIT_GLUED = mapOf("ישועת" to "אחת", "ישוחת" to "אחת")
     // «הקישו» and the other ways menus say it: «לחצו», «בחרו» (Igor 29.11), and the singular («לחץ», «בחר»).
     // Not «הקש»: it also dictates a phone number («הקש אפס חמש ארבע», desktop cases).
     private val VERBS = setOf("הקישו", "להקיש", "הקישי", "לחצו", "לחץ", "לחצי", "בחרו", "בחר", "בחרי")
@@ -74,6 +78,9 @@ object MenuWords {
             } else if (beforeNumber && i > 0 && core(words[i - 1]) in (SPLIT[core] ?: emptySet())) {
                 out[i - 1] = "אנא"
                 out[i] = "הקישו"
+            } else if (core in SPLIT_GLUED && i > 0 && core(words[i - 1]) in SPLIT.getValue("ישו")) {
+                out[i - 1] = "אנא"
+                out[i] = "הקישו-" + SPLIT_GLUED.getValue(core) + tail(word)
             }
             FOR[core]?.let { (to, next) ->
                 if (i + 1 < words.size && core(words[i + 1]) == next) out[i] = word.replace(core, to)

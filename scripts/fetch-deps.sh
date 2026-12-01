@@ -31,14 +31,13 @@ for p in "$PWD"/patches/llama-*.patch; do
     fi
 done
 
-if [ "${1:-}" = "--kleidiai" ]; then
-    if [ "$(git -C third_party/kleidiai rev-parse HEAD 2>/dev/null || true)" != "$KLEIDIAI_COMMIT" ]; then
-        rm -rf third_party/kleidiai
-        git init -q third_party/kleidiai
-        git -C third_party/kleidiai remote add origin https://github.com/ARM-software/kleidiai
-        git -C third_party/kleidiai fetch -q --depth 1 origin "$KLEIDIAI_COMMIT"
-        git -C third_party/kleidiai checkout -q FETCH_HEAD
-    fi
+# KleidiAI: the APK has the translator with and without it (0.19.0), so it is always needed.
+if [ "$(git -C third_party/kleidiai rev-parse HEAD 2>/dev/null || true)" != "$KLEIDIAI_COMMIT" ]; then
+    rm -rf third_party/kleidiai
+    git init -q third_party/kleidiai
+    git -C third_party/kleidiai remote add origin https://github.com/ARM-software/kleidiai
+    git -C third_party/kleidiai fetch -q --depth 1 origin "$KLEIDIAI_COMMIT"
+    git -C third_party/kleidiai checkout -q FETCH_HEAD
 fi
 
 mkdir -p app/libs

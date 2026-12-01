@@ -33,8 +33,34 @@ object LiveSettings {
     /**
      * The translator's output layer only for the tokens of the language it writes (Igor 28.11, «обрезать выходной
      * слой»): 18.6 thousand rows of 262 thousand for Russian; the same translations on 416 prompts of the journals.
+     * Per model since 0.19.0 (model id → mode): "off", "ru" (Russian letters, digits, signs) or "ru_en" (and Latin
+     * letters: LinkedIn, Zoom, site addresses; about 60 % of the vocabulary, so a smaller gain).
      */
-    @Volatile var shortlist = true
+    val shortlists: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+    val SHORTLISTS = listOf("off", "ru", "ru_en")
+
+    fun shortlistOf(model: String): String = shortlists[model] ?: "ru"
+
+    /** The shortlist the native translator takes for a call into `lang` with `model` (a catalog id): "" for none. */
+    fun targetFor(model: String, lang: String): String = when {
+        lang.isEmpty() -> ""
+        shortlistOf(model) == "off" -> ""
+        lang == "ru" && shortlistOf(model) == "ru_en" -> "ru+en"
+        else -> lang
+    }
+
+    /** The model of each task (catalog ids, [com.markin.hebrewlive.Catalog.TASKS]). */
+    val models: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap(com.markin.hebrewlive.Catalog.DEFAULTS)
+    val liveModel: String get() = models["live"] ?: com.markin.hebrewlive.Catalog.DEFAULTS.getValue("live")
+    /**
+     * The 1B draft as the guess of the 4B (Igor 30.11, «угадывать по черновику 1B»): the second translation decodes the
+     * runs of the live translation's text together with its next token and keeps them while greedy picks the same.
+     */
+    @Volatile var draftGuess = true
+    /** The second translation after a call (0.19.1): the «second» model translates the call's Hebrew again. */
+    @Volatile var secondPass = true
+    /** Models are loaded for a task and closed after it: during a call only the recognizers and the live translator. */
+    @Volatile var unload = true
     /**
      * Guessing from earlier calls (Igor 29.11, «угадывать по прошлому переводу»): the live screen translates a sentence
      * several times while it grows; the translator decodes what followed the same tokens in its last calls together
@@ -64,7 +90,10 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
         "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlist, "guess" to guess, "translator" to translator, "threads" to threads, "pause" to pause)
+        "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess, "translator" to translator,
+        "threads" to threads, "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass) +
+        com.markin.hebrewlive.Catalog.ALL.filter { it.isTranslator }.associate { "shortlist:${it.id}" to shortlistOf(it.id) } +
+        com.markin.hebrewlive.Catalog.TASKS.associate { "model:$it" to models[it] }
 
     /** Sets one switch by its journal name; false for an unknown name or value. */
     fun set(name: String, value: String): Boolean {
@@ -77,12 +106,23 @@ object LiveSettings {
             "numbers" -> numbers = value.toBooleanStrictOrNull() ?: return false
             "menu" -> menu = value.toBooleanStrictOrNull() ?: return false
             "vocabulary" -> vocabulary = value.toBooleanStrictOrNull() ?: return false
-            "shortlist" -> shortlist = value.toBooleanStrictOrNull() ?: return false
+            // before 0.19.0 one switch for the one translator: on is "ru"
+            "shortlist" -> shortlists[liveModel] = when (value) { "true" -> "ru"; "false" -> "off"; in SHORTLISTS -> value; else -> return false }
+            "draft_guess" -> draftGuess = value.toBooleanStrictOrNull() ?: return false
+            "unload" -> unload = value.toBooleanStrictOrNull() ?: return false
+            "second_pass" -> secondPass = value.toBooleanStrictOrNull() ?: return false
             "guess" -> guess = value.toBooleanStrictOrNull() ?: return false
             "translator" -> translator = value.takeIf { it in TRANSLATORS } ?: return false
             "threads" -> threads = value.toIntOrNull()?.takeIf { it in 0..8 } ?: return false
             "pause" -> pause = value.toDoubleOrNull()?.takeIf { it in 0.3..3.0 } ?: return false
-            else -> return false
+            else -> when {
+                name.startsWith("shortlist:") && com.markin.hebrewlive.Catalog.byId(name.substringAfter(':')) != null && value in SHORTLISTS ->
+                    shortlists[name.substringAfter(':')] = value
+                name.startsWith("model:") && name.substringAfter(':') in com.markin.hebrewlive.Catalog.TASKS &&
+                    com.markin.hebrewlive.Catalog.byId(value)?.tasks?.contains(name.substringAfter(':')) == true ->
+                    models[name.substringAfter(':')] = value
+                else -> return false
+            }
         }
         return true
     }

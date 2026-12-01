@@ -35,6 +35,8 @@ data class MtStats(
  */
 interface MtEngine : AutoCloseable {
     val modelName: String
+    /** The catalog id of the model ([Catalog]), or the file name for a file outside it. */
+    val modelId: String get() = Catalog.byFile(modelName)?.id ?: modelName
     /** CPU threads, where the engine has them (0: not a CPU engine). */
     var threads: Int
     /** AlignAtt: false where the engine cannot report its attention; setting it then keeps false. */
@@ -45,6 +47,10 @@ interface MtEngine : AutoCloseable {
     fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String
     /** The language the next translations are in ("ru", "he", "en"; "" for any): the engine may narrow its output to it. */
     fun target(lang: String) {}
+    /** A draft of the next call (its prompt and another model's translation) to guess from; engines without guessing ignore it. */
+    fun hint(text: String) {}
+    /** Forgets earlier calls: the next call starts as after a load. */
+    fun forget() {}
     /** Extra fields for the journal's `mt` line. */
     fun info(): Map<String, Any?> = emptyMap()
 }
@@ -99,6 +105,13 @@ class Translator(model: File, threads: Int) : MtEngine {
         outputRows = NativeTranslator.setTarget(handle, lang)
     }
 
+    /** The shortlist [translate] uses for its Russian ("ru", "ru+en"; "" for none), as the caller's switches say. */
+    var russianTarget: String = "ru"
+
+    override fun hint(text: String) = NativeTranslator.hint(handle, text)
+
+    override fun forget() = NativeTranslator.forget(handle)
+
     private fun stats(): MtStats {
         val s = NativeTranslator.lastStats(handle)
         return MtStats(s[0].toInt(), s[1], s[2].toInt(), s[3], s[4], STOPS.getOrElse(s[5].toInt()) { "?" }, s[6].toInt(),
@@ -111,7 +124,7 @@ class Translator(model: File, threads: Int) : MtEngine {
      */
     override fun translate(text: String, pairs: List<Pair<String, String>>, onText: (String) -> Boolean): String {
         val prompt = plainPrompt(text, pairs)
-        if (outputRows > 0) target("ru")   // this prompt is always Hebrew to Russian; a shortlist left from Hebrew output would garble it
+        target(russianTarget)   // this prompt is always Hebrew to Russian; a shortlist left from Hebrew output would garble it
         // Desktop budget: 4 x source tokens + 32, between 96 and 512 (source tokens ~ chars / 3).
         val budget = (4 * (text.length / 3 + 1) + 32).coerceIn(96, 512)
         lastPrompt = prompt
