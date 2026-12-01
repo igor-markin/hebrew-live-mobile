@@ -78,10 +78,21 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun isIdle() = session == null && !passRunning && !benchRunning && !loading && afterLoad.isEmpty()
 
     override fun unloadNow() {
-        if (translator == null) return
-        if (!isIdle()) { state.note = "Модель сейчас переводит: выгружу, когда закончит"; return }
-        unloadTranslator("button")
-        state.canUnload = false
+        if (session != null) { state.note = "Идёт звонок или запись: модели нужны"; return }
+        halted = true
+        prompterWanted = false
+        Trace.event("halt_all", "open" to Translator.OPEN.values.joinToString(), "pass_running" to passRunning, "bench_running" to benchRunning)
+        state.note = "Останавливаю фоновую работу и выгружаю модели…"
+        fun finish(tries: Int) {
+            if ((passRunning || benchRunning || loading) && tries < 120) { main.postDelayed({ finish(tries + 1) }, 250); return }
+            unloadTranslator("button")
+            main.postDelayed({
+                state.note = if (Translator.OPEN.isEmpty()) "Все модели выгружены, фоновая работа остановлена до следующего звонка"
+                    else "Ещё в памяти: " + Translator.OPEN.values.joinToString { Catalog.byFile(it)?.label ?: it }
+                metrics()
+            }, 1500)
+        }
+        finish(0)
     }
 
     private val idleRunnable = Runnable {
@@ -99,6 +110,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     // the session
     private var session: History.Session? = null
+    /** «Замер подсказок» pressed while old calls were being finished: it runs as soon as they are (0.19.2.1). */
+    @Volatile private var prompterWanted = false
+    /**
+     * «Остановить всё и выгрузить» (0.19.2.2, Igor 01.12): every background job (my side of old calls, the second
+     * translation, benches) stops at its next token and nothing new starts until the next call or a press that asks for work.
+     */
+    @Volatile private var halted = false
     /** The session whose cards the engine is still writing (it may have stopped already). */
     @Volatile private var cardsOwner: History.Session? = null
     private var recorder: Recorder? = null
@@ -213,11 +231,22 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
         state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
             input, rtf, pss, mem.availMem / 1e9, lags.size)
-        val inMemory = listOfNotNull(translator?.let { Catalog.byFile(it.modelName)?.label ?: it.modelName },
-            state.secondFor?.let { Catalog.byId(LiveSettings.snapshot()["model:second"].toString())?.label ?: "второй перевод" })
+        // 0.19.2.2 (Igor 01.12 «телефон тормозит, хотя написано, что загружена только 1B»): every model actually open,
+        // whoever opened it, and what the processor is busy with now
+        val inMemory = Translator.OPEN.values.map { Catalog.byFile(it)?.label ?: it }
+        val busy = listOfNotNull(
+            state.session?.let { if (it.kind == "call") "звонок" else "запись с микрофона" },
+            state.secondWhat.takeIf { state.secondFor != null && it.isNotBlank() },
+            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "обработка записи: $it" },
+            // the pass over my side of an old call runs by itself and shows nowhere else
+            "фоновая расшифровка и перевод моей стороны старого звонка".takeIf { passRunning && state.redoing == null && state.secondFor == null },
+            "замер".takeIf { benchRunning },
+            "загрузка модели".takeIf { loading })
         state.memLine = "Сейчас в памяти: " + (if (inMemory.isEmpty()) "только распознавание" else "распознавание и " + inMemory.joinToString(", ")) +
-            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
-        state.canUnload = translator != null && isIdle()
+            ". Сейчас работает: " + (if (busy.isEmpty()) "ничего" else busy.joinToString("; ")) +
+            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9) +
+            (if (halted) ". Фоновая работа остановлена до следующего звонка" else "")
+        state.canUnload = session == null && (inMemory.isNotEmpty() || passRunning || benchRunning)
     }
 
     // ---------- settings ----------
@@ -564,6 +593,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * than the 1B, the 1B translates the phrases first and its drafts are the guesses of the measured model.
      */
     override fun benchSpeed(id: String) {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val m = Catalog.byId(id)?.takeIf { it.isTranslator } ?: return
         if (!store.isReady(m)) { state.benchLine = "${m.label} не скачана"; return }
         if (session != null || passRunning || benchRunning) { state.benchLine = "Сейчас занято, попробуй после звонка"; return }
@@ -576,7 +606,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         // one big model in memory at a time: the live translator goes for the test, the next call loads it again
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { halted || session != null }
         thread(name = "bench") {
             val t0 = SystemClock.elapsedRealtime()
             var result: Speed? = null
@@ -755,6 +785,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val s = History.Session(id, kind, System.currentTimeMillis())
         session = s
+        halted = false
         cardsOwner = s
         startedAt = SystemClock.elapsedRealtime()
         menu.reset()
@@ -1001,7 +1032,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** After a call: my side with the live translator, then the second translation with its own model, then idle. */
     private fun pendingPasses() {
-        if (passRunning || benchRunning || session != null || loading) return
+        if (passRunning || benchRunning || session != null || loading || halted) return
+        if (prompterWanted) { benchPrompter(); return }
         val mine = if (state.asrReady) nextPending() else null
         if (mine != null) {
             if (translator == null) { withTranslator { pendingPasses() }; return }
@@ -1014,6 +1046,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** «Второй перевод» on the call's screen: this call next, whenever it was. */
     override fun secondPass(id: String) {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val s = history.get(id) ?: return
         val m = secondSpec
         if (!store.isReady(m)) { state.note = "${m.label} не скачана: Настройки → Модели"; return }
@@ -1041,7 +1074,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.secondWhat = "Второй перевод: загружаю ${m.label}…"
         main.removeCallbacks(idleRunnable)
         unloadTranslator("second")
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         val draft = LiveSettings.draftGuess
         var sNow = s
         var lastKept = false   // the last call's result is kept already (by the queue step)
@@ -1138,6 +1171,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * Shows the 1B's speed beside the 4B, the 4B's seconds per phrase, and the memory left with both loaded.
      */
     override fun benchParallel() {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val live = liveSpec
         val big = secondSpec
         if (!store.isReady(live) || !store.isReady(big)) { state.benchLine = "Нужны обе модели: ${live.label} и ${big.label}"; return }
@@ -1147,7 +1181,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.benchLine = "Замер ${live.label} + ${big.label} одновременно: загружаю…"
         unloadTranslator("bench")
         main.removeCallbacks(idleRunnable)
-        val stop = { session != null }
+        val stop = { halted || session != null }
         val am = app.getSystemService(ActivityManager::class.java)
         fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
         fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
@@ -1215,7 +1249,136 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /**
+     * «Замер подсказок» (0.19.2.0, Igor 01.12 «Замерь на Pixel»): the reply-card prototype of the Mac (hebrew-live PR #49) on
+     * the phone. Gemma 4 E4B (the summary's model) writes the cards for a goal (step A), then picks 3 of the Mac's 26 cards for
+     * 15 invented clerk lines (step B); then MiLMMT-1B is loaded beside it, drafts the lines, and Gemma picks again. Writes
+     * `bench_prompter` with every answer, the time and the memory; Gemma's cards go to files/prompter-<time>.json.
+     */
+    override fun benchPrompter() {
+        halted = false   // a press that asks for work lifts «Остановить всё»
+        val gemma = Catalog.byId("gemma4-e4b-q4km")
+        val live = liveSpec
+        if (gemma == null || !store.isReady(gemma) || !store.isReady(live)) {
+            state.benchLine = "Нужны обе модели: Gemma 4 E4B и ${live.label}"; return
+        }
+        // 0.19.2.1 (Igor 01.12 «Сейчас занято… я звонил очень давно»): after an update the app finishes old calls in the
+        // background (my side, the second translation), and the bench refused. Now it says what is busy and waits its turn.
+        if (benchRunning) { state.benchLine = "Замер уже идёт"; return }
+        if (session != null) { state.benchLine = "Замер подсказок: сейчас идёт ${if (state.session?.kind == "call") "звонок" else "запись с микрофона"}, останови её и нажми ещё раз"; return }
+        if (passRunning || loading) {
+            prompterWanted = true
+            val what = state.secondWhat.ifBlank { state.redoWhat }.ifBlank { "фоновый перевод старых звонков" }
+            state.benchLine = "Замер подсказок начнётся сам, когда закончится: $what"
+            Trace.event("bench_prompter_queued", "pass_running" to passRunning, "loading" to loading, "what" to what)
+            return
+        }
+        prompterWanted = false
+        benchRunning = true
+        state.benchRunning = true
+        state.benchLine = "Замер подсказок: загружаю Gemma…"
+        unloadTranslator("bench")
+        main.removeCallbacks(idleRunnable)
+        val stop = { halted || session != null }
+        val am = app.getSystemService(ActivityManager::class.java)
+        fun freeMb(): Long = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1 shl 20)
+        fun lowMemory(): Boolean = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.lowMemory
+        fun show(text: String) = main.post { state.benchLine = "Замер подсказок: $text" }
+        thread(name = "bench-prompter") {
+            var line: String? = null
+            var error: String? = null
+            try {
+                Thread.sleep(300)
+                val freeBefore = freeMb()
+                var low = lowMemory()
+                val a = SystemClock.elapsedRealtime()
+                Translator(store.file(gemma), LiveSettings.secondThreads).use { g ->
+                    val loadMs = SystemClock.elapsedRealtime() - a
+                    val freeGemma = freeMb()
+                    g.guess = if (LiveSettings.guess) Translator.GUESS else 0
+                    g.target("")   // Hebrew and Russian both: no shortlist
+                    // Step A: the cards before the call
+                    show("Gemma пишет карточки (2–4 мин)…")
+                    var chars = 0
+                    val b = SystemClock.elapsedRealtime()
+                    val raw = g.generateRaw(Prompter.preparePrompt(), 1500, null, -1) { text, _ ->
+                        if (text.length - chars > 200) { chars = text.length; show("Gemma пишет карточки, ${text.length} знаков…") }
+                        !stop()
+                    }
+                    val prepMs = SystemClock.elapsedRealtime() - b
+                    val prep = g.lastStats
+                    val cards = Prompter.cardsIn(raw)
+                    if (stop()) throw IllegalStateException("начался звонок")
+                    runCatching { File(app.filesDir, "prompter-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".json").writeText(raw) }
+                    Trace.event("bench_prompter_cards", "ms" to prepMs, "prompt_tokens" to prep.promptTokens, "prompt_ms" to prep.promptMs,
+                        "first_token_ms" to prep.firstTokenMs, "tokens" to prep.tokens, "gen_ms" to prep.genMs, "stop" to prep.stop,
+                        "cards" to cards, "text" to raw, "threads" to LiveSettings.secondThreads, "free_mb" to freeMb(), "pss_mb" to android.os.Debug.getPss() / 1024)
+                    // Step B: Gemma alone, the Mac's 1B drafts
+                    fun pick(id: String, he: String, draft: String): Prompter.Pick {
+                        val c = SystemClock.elapsedRealtime()
+                        val out = g.generateRaw(Prompter.pickPrompt(he, draft), 24, null, -1) { _, _ -> !stop() }
+                        val st = g.lastStats
+                        return Prompter.Pick(id, SystemClock.elapsedRealtime() - c, st.promptTokens, st.reusedTokens, st.tokens, out, Prompter.picked(out))
+                    }
+                    val alone = Prompter.LINES.mapIndexed { k, (id, he, draft) ->
+                        if (stop()) throw IllegalStateException("начался звонок")
+                        show("подбор карточек ${k + 1} из ${Prompter.LINES.size}")
+                        pick(id, he, draft)
+                    }
+                    Trace.event("bench_prompter_pick", "with_1b" to false, "picks" to org.json.JSONArray(alone.map { org.json.JSONObject(mapOf(
+                        "id" to it.id, "ms" to it.ms, "prompt_tokens" to it.promptTokens, "reused" to it.reused, "tokens" to it.tokens,
+                        "text" to it.text, "hit" to it.hit)) }).toString())
+                    // With MiLMMT-1B beside it: its drafts, then Gemma picks again
+                    show("загружаю ${live.label} рядом с Gemma…")
+                    val d = SystemClock.elapsedRealtime()
+                    Translator(store.file(live), THREADS).use { t1 ->
+                        val oneLoadMs = SystemClock.elapsedRealtime() - d
+                        val freeBoth = freeMb()
+                        val pssBoth = android.os.Debug.getPss() / 1024
+                        low = low || lowMemory()
+                        t1.guess = if (LiveSettings.guess) Translator.GUESS else 0
+                        t1.russianTarget = LiveSettings.targetFor(live.id, "ru")
+                        val oneMs = ArrayList<Long>()
+                        val drafts = Prompter.LINES.map { (_, he, _) ->
+                            val e = SystemClock.elapsedRealtime()
+                            val ru = t1.translate(he)
+                            oneMs += SystemClock.elapsedRealtime() - e
+                            ru
+                        }
+                        val both = Prompter.LINES.mapIndexed { k, (id, he, _) ->
+                            if (stop()) throw IllegalStateException("начался звонок")
+                            show("подбор с 1B в памяти ${k + 1} из ${Prompter.LINES.size}")
+                            pick(id, he, drafts[k])
+                        }
+                        low = low || lowMemory()
+                        Trace.event("bench_prompter_pick", "with_1b" to true, "drafts" to org.json.JSONArray(drafts).toString(),
+                            "one_ms" to org.json.JSONArray(oneMs).toString(), "one_load_ms" to oneLoadMs,
+                            "picks" to org.json.JSONArray(both.map { org.json.JSONObject(mapOf(
+                                "id" to it.id, "ms" to it.ms, "prompt_tokens" to it.promptTokens, "reused" to it.reused, "tokens" to it.tokens,
+                                "text" to it.text, "hit" to it.hit)) }).toString(),
+                            "free_mb_before" to freeBefore, "free_mb_gemma" to freeGemma, "free_mb_both" to freeBoth, "pss_mb_both" to pssBoth, "low_memory" to low)
+                        line = Prompter.resultLine(loadMs, prep, prepMs, cards, alone, oneLoadMs, oneMs, both, freeBefore, freeGemma, freeBoth, pssBoth, low)
+                    }
+                }
+                Trace.event("bench_prompter", "line" to line, "library" to NativeTranslator.library)
+            } catch (e: Throwable) {
+                Trace.error("bench_prompter", e)
+                error = if (stop()) "начался звонок" else e.message ?: e.javaClass.simpleName
+            }
+            line?.let { l -> runCatching { File(app.getExternalFilesDir(null), "bench.txt").appendText(SimpleDateFormat("dd.MM HH:mm", Locale.US).format(Date()) + " " + l + "\n") } }
+            main.post {
+                benchRunning = false
+                state.benchRunning = false
+                state.benchLine = line ?: "Замер подсказок не получился: $error"
+                readBench()
+                if (!LiveSettings.unload && store.isReady(liveSpec)) withTranslator()
+                pendingPasses()
+            }
+        }
+    }
+
     override fun redo(id: String) {
+        halted = false   // a press that asks for work lifts «Остановить всё»
         val s = history.get(id) ?: return
         if (s.recording == null) { state.note = "Записи нет: переводить нечего"; return }
         if (passRunning || benchRunning || session != null) { state.note = "Сейчас занято, попробуй после звонка"; return }
@@ -1226,6 +1389,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     // ---------- a recorded call: its language, transcript and translation, each on the owner's press ----------
 
     private fun busyWith(id: String, what: String): Boolean {
+        halted = false
         if (passRunning || benchRunning || session != null || engine.isRecording) { state.note = "Сейчас занято, попробуй после звонка"; return true }
         passRunning = true
         state.redoing = id
@@ -1253,7 +1417,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             return
         }
         if (busyWith(id, "Расшифровываю${if (lang == "auto") "" else " (" + CallText.langName(lang) + ")"}…")) return
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         thread(name = "transcribe") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1355,7 +1519,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             return
         }
         if (busyWith(id, "Перевожу ${CallText.intoName(to)}…")) return
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         thread(name = "translate") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false
@@ -1412,7 +1576,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun runPass(s: History.Session, mine: Boolean) {
         passRunning = true
         state.redoing = if (mine) null else s.id
-        val stop = { session != null || engine.isRecording }
+        val stop = { halted || session != null || engine.isRecording }
         thread(name = "second-pass") {
             val t0 = SystemClock.elapsedRealtime()
             var ok = false

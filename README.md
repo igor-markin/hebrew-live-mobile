@@ -165,6 +165,12 @@ draft join the earlier calls the guesses are looked up in). The second translati
 - «Контекст второго перевода» (Для отладки, `second_context`, 0 by default; Igor 30.11): on the Mac one sentence of context cost MiLMMT-4B 5 chrF++ on 376 phrases; on the Maccabi menu of 30.11 21:06 it helped.
 - `SecondHostTest` runs the second translation of a recorded session on this computer through the host JNI build (`-Preplay.events=<session .jsonl> -Preplay.model=<GGUF> -Preplay.lib=<dir> -Preplay.settings=<catalog id>`).
 
+### Reply cards in a call: the phone measurement (0.19.2.0)
+
+- **Замер подсказок** (Настройки → Скорость, with Gemma 4 E4B on the phone) measures the reply-card prototype of the desktop repository (`experiments/call-prompter`, hebrew-live PR #49) on the phone: Gemma writes the cards for a call to Maccabi Dent before the call (the Mac's prompt v2, up to 1500 tokens), then picks 3 of the Mac's 26 cards for 15 invented clerk lines, alone and then with MiLMMT-1B loaded beside it (the 1B drafts the lines first).
+- The journal gets `bench_prompter_cards` (Gemma's whole answer, tokens, times, memory), `bench_prompter_pick` (every pick, its time and whether a right card is among the three) and `bench_prompter`; the cards go to `files/prompter-<time>.json`, the line to the screen and `bench.txt`.
+- No real numbers anywhere: the prompts and cards have placeholders ({ТЗ}, {ТЕЛ}, {ДР}, {ИМЯ}) only (`PrompterTest`).
+
 ## Build
 
 ```sh

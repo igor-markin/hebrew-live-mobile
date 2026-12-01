@@ -447,7 +447,7 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
     if (state.memLine.isNotEmpty()) T(state.memLine, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
         actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
-    if (state.canUnload) Btn("Выгрузить сейчас", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp,
+    if (state.canUnload) Btn("Остановить всё и выгрузить модели", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), minHeight = 44.dp,
         container = p.secondaryBox, content = p.onSecondaryBox) { actions.unloadNow() }
     SectionTitle("Файлы моделей")
     for (m in Catalog.ALL) {
@@ -522,6 +522,13 @@ private fun SpeedBlock(state: AppState, actions: AppActions) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         Btn(if (state.benchRunning) "Замеряю…" else "Замер 1B + 4B одновременно", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             minHeight = 48.dp, enabled = !state.benchRunning) { actions.benchParallel() }
+    }
+    if ("gemma4-e4b-q4km" in state.downloaded) {
+        T("Подсказки в звонке: Gemma 4 E4B пишет карточки ответов для звонка в Маккаби Дент (2–4 минуты), потом подбирает " +
+            "карточки к 15 репликам регистратуры, сначала одна, потом с моделью перевода в памяти. Видно время и хватит ли памяти.",
+            13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Btn(if (state.benchRunning) "Замеряю…" else "Замер подсказок", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            minHeight = 48.dp, enabled = !state.benchRunning) { actions.benchPrompter() }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.benchLine.isNotEmpty()) T(state.benchLine, 14.sp, p.text, line = 20.sp)
