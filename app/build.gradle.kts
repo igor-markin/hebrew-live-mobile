@@ -10,6 +10,10 @@ val llamaSrc = rootProject.file("third_party/llama.cpp").absolutePath
 // so it is never in the repository; without it the app runs with an empty list.
 val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
 val vocabularyDir = layout.buildDirectory.dir("generated/vocabulary")
+// -Pbergamot=true (trial 05.12.2026): the APK «Hebrew Live B» (com.markin.hebrewlive.bergamot, beside the main app) with
+// Firefox's translator: libbergamot_jni.so and Mozilla's he→en, en→ru models from scripts/build-bergamot.sh (not committed).
+val bergamot = (project.findProperty("bergamot") as String?) == "true"
+val bergamotOut = rootProject.file("third_party/bergamot-out")
 // Arm KleidiAI micro-kernels (sources from scripts/fetch-deps.sh): the translator is built with them (only so since 0.19.4).
 val kleidiaiSrc = rootProject.file("third_party/kleidiai").absolutePath
 
@@ -31,6 +35,14 @@ android {
         versionCode = 64
         versionName = "0.19.4.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
+        buildConfigField("boolean", "BERGAMOT", bergamot.toString())
+        if (bergamot) {
+            applicationIdSuffix = ".bergamot"
+            versionNameSuffix = "-bergamot"
+            manifestPlaceholders["appLabel"] = "Hebrew Live B"
+        } else {
+            manifestPlaceholders["appLabel"] = "Hebrew Live"
+        }
         externalNativeBuild {
             cmake {
                 arguments += listOf(
@@ -80,6 +92,10 @@ android {
     }
 
     sourceSets["main"].assets.srcDir(vocabularyDir)
+    if (bergamot) {
+        sourceSets["main"].assets.srcDir(File(bergamotOut, "assets"))
+        sourceSets["main"].jniLibs.srcDir(File(bergamotOut, "jniLibs"))
+    }
 
     testOptions {
         unitTests.isReturnDefaultValues = true
@@ -100,7 +116,7 @@ android {
 
     androidResources {
         // Keep the recognizer files uncompressed so sherpa-onnx can read them from assets quickly.
-        noCompress += listOf("onnx", "txt")
+        noCompress += listOf("onnx", "txt", "bin", "spm")
     }
 
     lint {

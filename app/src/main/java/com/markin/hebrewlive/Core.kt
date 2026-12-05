@@ -403,6 +403,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** The line and button of one model of the catalog. */
     private fun catalogUi(m: ModelSpec): ModelUi = when {
         m.id in busyModels -> state.models[m.id] ?: ModelUi("…", "Стоп", null, false)
+        m.kind == "bergamot" -> ModelUi("В приложении" + if (translator?.modelId == m.id) ", загружена" else "", null, null, true)
         store.isReady(m) -> ModelUi("Скачана, ${gb(m.size)}" + if (translator?.modelId == m.id) ", загружена" else "", "Удалить", null, true)
         store.needsCheck(m) -> ModelUi("Скопирована, нужна проверка", "Проверить", null, false)
         else -> {
@@ -413,9 +414,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     private fun refreshCatalog() {
-        for (m in Catalog.ALL) if (m.id !in busyModels) state.models[m.id] = catalogUi(m)
+        val all = Catalog.forTask("live") + Catalog.ALL
+        for (m in all) if (m.id !in busyModels) state.models[m.id] = catalogUi(m)
         state.downloaded.clear()
-        state.downloaded.addAll(Catalog.ALL.filter { store.isReady(it) }.map { it.id })
+        state.downloaded.addAll(all.filter { store.isReady(it) }.map { it.id }.distinct())
     }
 
     /** The live translator's button on the first-run screen. */
@@ -471,7 +473,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** Deletes one model's files on the owner's press (the settings ask first). The live translator in use is closed first. */
     override fun deleteModel(id: String) {
-        val m = Catalog.byId(id) ?: return
+        val m = Catalog.byId(id)?.takeIf { it.kind != "bergamot" } ?: return
         if (m.id in busyModels) return
         if (translator?.modelId == m.id) {
             if (session != null || passRunning || benchRunning) { state.note = "Сейчас модель занята, удалю после звонка"; return }
@@ -540,14 +542,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             val t0 = SystemClock.elapsedRealtime()
             try {
                 val f = store.file(m)
-                val t = Translator(f, THREADS)
+                val t: MtEngine = if (m.kind == "bergamot") BergamotEngine(app) else Translator(f, THREADS)
                 if (gen != loadGen) { t.close(); main.post { superseded(gen) }; return@thread }
-                t.russianTarget = LiveSettings.targetFor(m.id, "ru")
+                if (t is Translator) t.russianTarget = LiveSettings.targetFor(m.id, "ru")
                 val loadMs = SystemClock.elapsedRealtime() - t0
                 val check = t.translate(CHECK_PHRASE)
                 val ms = SystemClock.elapsedRealtime() - t0
                 val sane = Translator.looksRussian(check)
-                Trace.event("mt_loaded", "model" to f.name, "id" to m.id, "bytes" to f.length(), "threads" to THREADS,
+                Trace.event("mt_loaded", "model" to t.modelName, "id" to m.id, "bytes" to f.length(), "threads" to THREADS,
                     "n_ctx" to 2048, "load_ms" to loadMs, "warmup_ms" to ms - loadMs,
                     "check_he" to CHECK_PHRASE, "check_ru" to check, "check_ok" to sane, "warmup_stats" to t.lastStats.toString())
                 Trace.system("mt_loaded")
@@ -575,7 +577,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     loading = false
                     engine.translatorLoading = false
                     loadFailed = null
-                    val speed = String.format(Locale.US, "%.0f ток/с", t.lastStats.tokensPerSecond)
+                    val speed = if (t is BergamotEngine) String.format(Locale.US, "%.0f мс на фразу", t.lastStats.genMs)
+                        else String.format(Locale.US, "%.0f ток/с", t.lastStats.tokensPerSecond)
                     state.status = "${m.label} загружена за ${"%.1f".format(Locale.US, ms / 1000.0)} с, $speed: «$check»"
                     refreshModel()
                     val waiting = afterLoad.toList()

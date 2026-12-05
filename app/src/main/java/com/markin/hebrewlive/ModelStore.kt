@@ -57,12 +57,18 @@ object Catalog {
             "полнота фактов 85 %, 13 с на звонок (Mac, 30.11)"),
     )
 
-    /** The model each task starts with (the plan of 30.11). */
-    val DEFAULTS = mapOf("live" to "milmmt-1b-q8", "second" to "milmmt-4b-q4km")
+    /** Firefox's translator (bergamot-translator), built into the APK of the Bergamot trial (-Pbergamot=true, 05.12). */
+    const val BERGAMOT = "bergamot-he-ru"
+    private val BERGAMOT_SPEC = ModelSpec(BERGAMOT, "Bergamot (Firefox) иврит→англ→рус", "bergamot", setOf("live"),
+        "", "", "", 57_000_000L, "", "в приложении; 55,2 chrF++ на 20 фразах (облако, 05.12)")
 
-    fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
+    /** The model each task starts with (the plan of 30.11; the Bergamot trial starts with Bergamot). */
+    val DEFAULTS = mapOf("live" to if (BuildConfig.BERGAMOT) BERGAMOT else "milmmt-1b-q8", "second" to "milmmt-4b-q4km")
+
+    fun byId(id: String): ModelSpec? = if (id == BERGAMOT && BuildConfig.BERGAMOT) BERGAMOT_SPEC else ALL.firstOrNull { it.id == id }
     fun byFile(name: String): ModelSpec? = ALL.firstOrNull { it.file == name }
-    fun forTask(task: String): List<ModelSpec> = ALL.filter { task in it.tasks }
+    fun forTask(task: String): List<ModelSpec> =
+        (if (BuildConfig.BERGAMOT && task == "live") listOf(BERGAMOT_SPEC) else emptyList()) + ALL.filter { task in it.tasks }
     val LIVE_DEFAULT: ModelSpec get() = byId(DEFAULTS.getValue("live"))!!
 }
 
@@ -80,10 +86,10 @@ class ModelStore(context: Context) {
     private fun part(m: ModelSpec) = File(folder, m.file + ".part")
     private fun verified(m: ModelSpec) = File(folder, m.file + ".verified")
 
-    fun isReady(m: ModelSpec): Boolean = file(m).let { it.isFile && it.length() == m.size } && verified(m).isFile
+    fun isReady(m: ModelSpec): Boolean = m.kind == "bergamot" || file(m).let { it.isFile && it.length() == m.size } && verified(m).isFile
 
     /** A copied file of the right size that has not been checked yet. */
-    fun needsCheck(m: ModelSpec): Boolean = file(m).let { it.isFile && it.length() == m.size } && !verified(m).isFile
+    fun needsCheck(m: ModelSpec): Boolean = m.kind != "bergamot" && file(m).let { it.isFile && it.length() == m.size } && !verified(m).isFile
 
     fun partialBytes(m: ModelSpec): Long = part(m).let { if (it.isFile) it.length() else 0L }
 
@@ -103,6 +109,7 @@ class ModelStore(context: Context) {
 
     /** Deletes the model's files (and an unfinished download); returns the bytes freed. Only on the owner's press. */
     fun delete(m: ModelSpec): Long {
+        if (m.kind == "bergamot") return 0L   // in the APK
         var freed = 0L
         for (f in listOf(file(m), part(m), verified(m))) {
             val bytes = f.length()

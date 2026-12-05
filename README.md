@@ -38,6 +38,17 @@ adb push MiLMMT-46-1B-v1.0.Q8_0.gguf /sdcard/Android/data/com.markin.hebrewlive/
 
 Then press **Проверить** under the model in Настройки → Модели (it checks the SHA-256 once).
 
+## Bergamot trial (Hebrew Live B)
+
+`scripts/build-bergamot.sh`, then `./gradlew assembleRelease -Pbergamot=true`: a second app, «Hebrew Live B»
+(`com.markin.hebrewlive.bergamot`), installed beside the main one, whose live translator is Firefox's
+(bergamot-translator, Mozilla's tiny he→en and en→ru models, through English as Firefox does; 57 MB in the APK).
+It has no prompt, forced prefix or attention: each call of the live screen translates only the Hebrew words no
+earlier call of the sentence translated (`BergamotEngine.chunk`), so the screen still only adds words. Not done
+there: the owner's word list, the context sentences, Hebrew as a target (the prompter). The second translation after
+a call stays MiLMMT. On 20 phrases of 23.11 (cloud, 05.12): chrF++ 55.2 against 52.6 for the 1B, 0.06 s a phrase on
+an x86 server; not measured on the phone.
+
 ## Install, privacy, licences
 
 - [INSTALL.ru.md](INSTALL.ru.md): how to install the APK, the restricted-settings step and the one-time Wireless debugging pairing (in Russian).

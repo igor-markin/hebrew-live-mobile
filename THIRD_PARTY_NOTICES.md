@@ -9,6 +9,7 @@ Checked on 2026-11-29 against the licence published by each project.
 | Hebrew streaming recognizer zipformer2-66m | [ivrit-ai/zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) (ivrit.ai, from Zengwei's icefall zipformer) | CC BY 4.0 | yes, `assets/asr` | credit ivrit.ai, link the licence, say if changed (not changed) |
 | Translator MiLMMT-46-1B-v1.0, Q8_0 GGUF | [xiaomi-research/MiLMMT-46-1B-v1.0](https://huggingface.co/xiaomi-research/MiLMMT-46-1B-v1.0), GGUF by [mradermacher](https://huggingface.co/mradermacher/MiLMMT-46-1B-v1.0-GGUF) | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | no, downloaded on first start | keep the `NOTICE` file, pass on the Gemma terms and the [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy) to users, mark modified files. Commercial use is allowed |
 | English/Russian recognizer NeMo Parakeet TDT 0.6B v3 (int8) | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), ONNX by [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8) | CC BY 4.0 | no, downloaded on press | credit NVIDIA, link the licence |
+| Bergamot trial only (`-Pbergamot=true`): Mozilla Firefox Translations models he→en 1.0 and en→ru 2.1 (tiny, int8) | [Firefox Remote Settings](https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records), [mozilla/firefox-translations-models](https://github.com/mozilla/firefox-translations-models) | MPL 2.0 (repository licence) | yes, `assets/bergamot` | keep the licence notice; changes to MPL files stay MPL (not changed) |
 
 ## Data
 
@@ -27,6 +28,7 @@ Checked on 2026-11-29 against the licence published by each project.
 | [libadb-android](https://github.com/MuntashirAkon/libadb-android) 3.1.1 (on-device adb client) | GPL-3.0-or-later OR Apache-2.0; used under Apache 2.0 |
 | [spake2-java](https://github.com/MuntashirAkon/spake2-java) 2.2.1 (adb pairing, a separate native library) | LGPL-3.0 |
 | [Conscrypt](https://github.com/google/conscrypt) 2.5.3 (TLS 1.3 for adb pairing) | Apache 2.0 |
+| [bergamot-translator](https://github.com/browsermt/bergamot-translator) with Marian, SentencePiece, ruy, ssplit, PCRE2 (Bergamot trial only) | MPL 2.0 (Marian MIT, SentencePiece and ruy Apache 2.0, PCRE2 BSD) |
 | [Bouncy Castle](https://www.bouncycastle.org/) bcprov 1.81 (the adb key's certificate) | MIT |
 | AndroidX, Jetpack Compose, Kotlin coroutines | Apache 2.0 |
 

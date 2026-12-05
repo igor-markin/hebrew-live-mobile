@@ -135,6 +135,18 @@ class LiveEngine(
             }
         }
 
+        override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? {
+            awaitTranslator()
+            return synchronized(callLock) {
+                val t = translator as? BergamotEngine ?: return@synchronized null
+                val out = t.chunk(text, forced, close, upto, from, to)
+                val s = t.lastStats
+                lastStats = s
+                info = mapOf("stop" to s.stop, "tokens" to s.tokens, "gen_ms" to s.genMs, "model" to t.modelName) + t.info()
+                out
+            }
+        }
+
         override fun lastCallInfo(): Map<String, Any?> = info
     }
 
@@ -199,7 +211,7 @@ class LiveEngine(
         val old = synchronized(callLock) {
             val old = translator
             translator = t
-            if (t != null) LiveSettings.attentionAvailable = t is Translator
+            if (t != null) LiveSettings.attentionAvailable = t is Translator || t is BergamotEngine
             Trace.event("translator", "model" to t?.modelName, "attention" to LiveSettings.attentionAvailable, "info" to t?.info())
             old
         }

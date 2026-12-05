@@ -25,8 +25,8 @@ class ModelsTest {
             assertTrue(m.id, m.tasks.all { it in Catalog.TASKS })
         }
         for ((task, id) in Catalog.DEFAULTS) assertTrue(task, task in Catalog.byId(id)!!.tasks)
-        // the 1B of 0.18 keeps its file, so a phone that has it does not download it again
-        assertEquals("MiLMMT-46-1B-v1.0.Q8_0.gguf", Catalog.LIVE_DEFAULT.file)
+        // the 1B of 0.18 keeps its file, so a phone that has it does not download it again (the Bergamot trial starts with Bergamot)
+        if (!BuildConfig.BERGAMOT) assertEquals("MiLMMT-46-1B-v1.0.Q8_0.gguf", Catalog.LIVE_DEFAULT.file)
     }
 
     @Test fun shortlistPerModel() {
@@ -43,6 +43,7 @@ class ModelsTest {
     }
 
     @Test fun oldShortlistSwitchIsTheLiveModels() {
+        org.junit.Assume.assumeFalse("the Bergamot trial's live model has no shortlist", BuildConfig.BERGAMOT)
         assertTrue(LiveSettings.set("shortlist", "false"))
         assertEquals("off", LiveSettings.shortlistOf("milmmt-1b-q8"))
         assertTrue(LiveSettings.set("shortlist", "true"))

@@ -13,6 +13,11 @@ interface RawModel {
     fun lastCallInfo(): Map<String, Any?>
     /** The language of the next calls' output, "ru", "he" or "en": the model may compute only that language's tokens. */
     fun target(lang: String) {}
+    /**
+     * A translator that is not a language model (Bergamot, trial 05.12): the new words of the open sentence for this
+     * call, given its Hebrew, the translation shown and how many words the call may cover; null: ask [generateRaw].
+     */
+    fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? = null
 }
 
 class ClauseResult(val words: List<String>, val stop: String, val endMark: String? = null, val tokens: Int = 0)
@@ -139,6 +144,15 @@ class ClauseMt(private val model: RawModel, private val vocabulary: () -> Vocabu
     private fun run(text: String, forced: String, pairs: List<Pair<String, String>>, close: Boolean, maxNew: Int?,
                     terms: List<Pair<String, String>>, why: String, frontier: Int? = null, upto: Int? = null,
                     from: String = "Hebrew", to: String = "Russian"): ClauseResult {
+        val began0 = System.nanoTime()
+        val code = { name: String -> NAMES.entries.firstOrNull { it.value == name }?.key ?: "" }
+        model.chunk(text, forced, close, upto, code(from), code(to))?.let { out ->
+            val result = ClauseResult(words(out), if (close || upto == null) "end" else "frontier", null, 0)
+            trace(mapOf("ev" to "mt", "why" to why, "close" to close, "he" to text, "forced" to forced, "out" to out,
+                "words" to result.words.joinToString(" "), "stop" to result.stop, "from" to from, "to" to to, "upto" to upto,
+                "ms" to (System.nanoTime() - began0) / 1e6) + model.lastCallInfo())
+            return result
+        }
         val (head, tail) = parts(text, forced, pairs, terms, from, to)
         val prompt = head + text + tail
         model.target(NAMES.entries.firstOrNull { it.value == to }?.key ?: "")
