@@ -230,6 +230,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.keepDays = prefs.getInt("keep_days", 30)
         state.showHebrew = prefs.getBoolean("show_hebrew", true)
         state.textSize = prefs.getString("text_size", "large") ?: "large"
+        state.heVoice = prefs.getString("voice_he", "") ?: ""
+        state.ruVoice = prefs.getString("voice_ru", "") ?: ""
         state.modelsLine = modelsLine()
     }
 
@@ -250,6 +252,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "show_hebrew" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.showHebrew = value.toBoolean() }
             "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
             "debug_wav" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); engine.keepWav = value.toBoolean() }
+            "voice_he" -> { prefs.edit().putString(name, value).apply(); state.heVoice = value; myVoice.voiceName = value }
+            "voice_ru" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value }
         }
         state.tick++
     }
@@ -507,16 +511,19 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "start" -> callVoice.start {
                 main.post {
                     state.voiceLine = callVoice.line
-                    state.heVoices = callVoice.voices("he").map { it.name }
-                    state.ruVoices = callVoice.voices("ru").map { it.name }
+                    state.heVoices = callVoice.choices("he")
+                    state.ruVoices = callVoice.choices("ru")
+                    // the saved choice stays; only one the phone no longer has gives way to the first
                     if (state.heVoice !in state.heVoices) state.heVoice = state.heVoices.firstOrNull().orEmpty()
                     if (state.ruVoice !in state.ruVoices) state.ruVoice = state.ruVoices.firstOrNull().orEmpty()
                 }
             }
-            "he" -> state.heVoice = arg
-            "ru" -> state.ruVoice = arg
+            "he" -> setPref("voice_he", arg)
+            "ru" -> setPref("voice_ru", arg)
             "hear_he" -> callVoice.hear(CallVoice.PROBE_HE, state.heVoice)
             "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
+            "sample_he" -> callVoice.hear(CallVoice.SAMPLE_HE, state.heVoice)
+            "sample_ru" -> callVoice.hear(CallVoice.SAMPLE_RU, state.ruVoice)
             "call0" -> busy("В звонок, способ 1") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 0) }
             "call1" -> busy("В звонок, способ 2") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 1) }
             "mute_on" -> busy("Микрофон выключен") { callVoice.micMute(true) }

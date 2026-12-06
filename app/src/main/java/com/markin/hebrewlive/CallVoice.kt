@@ -53,6 +53,12 @@ class CallVoice(private val context: Context) {
         }.sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
     }.getOrDefault(emptyList())
 
+    /**
+     * The voices to choose from in the settings (0.22.5, Igor 06.12: «надо выбирать голос TTS мною в настройках»): on
+     * the phone only (a network voice is late in a call), named «he-il-x-heb-local» and the like.
+     */
+    fun choices(lang: String): List<String> = voices(lang).filter { !it.isNetworkConnectionRequired && "-x-" in it.name }.map { it.name }
+
     private fun summary(): String {
         val he = voices("he")
         val ru = voices("ru")
@@ -197,6 +203,16 @@ class CallVoice(private val context: Context) {
         /** «Hello, this is a test of the translation. Do you hear me well?» */
         const val PROBE_HE = "שלום, זו בדיקה של התרגום. אתה שומע אותי טוב?"
         const val PROBE_RU = "Здравствуйте, это проверка голоса. Вы меня хорошо слышите?"
+        /** What the voice says when Igor presses «Послушать» in the settings. */
+        const val SAMPLE_HE = "שלום, אני מדבר דרך עוזר שמתרגם את השיחה. מה שלומך היום?"
+        const val SAMPLE_RU = "Здравствуй, так ты будешь слышать собеседника по-русски."
+
+        /** «Голос 2 · heb» for «he-il-x-heb-local», the second of `all`. */
+        fun label(name: String, all: List<String>): String {
+            val code = name.substringAfter("-x-", name).substringBefore("-local")
+            val n = all.indexOf(name)
+            return if (n < 0) code else "Голос ${n + 1} · $code"
+        }
 
         /** (data offset, sample rate) of a 16-bit mono PCM WAV, or null. */
         fun wavHeader(file: File): Pair<Int, Int>? = runCatching {

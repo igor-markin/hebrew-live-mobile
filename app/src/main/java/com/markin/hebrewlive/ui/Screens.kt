@@ -33,6 +33,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import com.markin.hebrewlive.CallVoice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -317,6 +318,7 @@ fun HistoryScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 private val SECTIONS = listOf(
     Triple("calls", Icons.Phone, "Звонки"),
     Triple("translation", Icons.Translate, "Перевод"),
+    Triple("voices", Icons.Ears, "Голоса"),
     Triple("records", Icons.Mic, "Записи"),
     Triple("languages", Icons.Layers, "Языки"),
     Triple("log", Icons.Doc, "Журнал"),
@@ -347,6 +349,8 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
         CallAccessUi.OFF -> "выключен"
     }
     "translation" -> "Иврит и размер текста"
+    "voices" -> if (state.heVoice.isEmpty()) "Каким голосом тебя слышат на иврите и ты собеседника по-русски"
+        else "Тебя слышат: " + CallVoice.label(state.heVoice, state.heVoices) + " · ты слышишь: " + CallVoice.label(state.ruVoice, state.ruVoices)
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
     "languages" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
@@ -364,6 +368,7 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
             when (route) {
                 "calls" -> CallsBlock(state, actions, go)
                 "translation" -> TranslationBlock(state, actions)
+                "voices" -> VoicesBlock(state, actions)
                 "records" -> RecordsBlock(state, actions)
                 "languages" -> LanguagesBlock(state, actions)
                 "log" -> LogBlock(state, actions)
@@ -398,6 +403,35 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
         listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
 }
+
+/**
+ * The voices in a call (0.22.5, Igor 06.12: «для собеседника я тоже хочу выбирать голос», «надо выбирать голос TTS
+ * мною в настройках»): the Hebrew one the other side hears instead of me, the Russian one I hear the other side in.
+ * Only the phone's own voices; which is a man's is heard, not written in their names.
+ */
+@Composable
+private fun VoicesBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    LaunchedEffect(Unit) { actions.voice("start") }
+    if (state.heVoices.isEmpty() && state.ruVoices.isEmpty()) {
+        T(state.voiceLine.ifEmpty { "Загружаю голоса телефона…" }, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(16.dp))
+        return
+    }
+    T("Голоса телефона, работают без интернета. Мужской или женский, по названию не видно: нажми «Послушать».",
+        13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    for ((lang, title, hint, list, value) in listOf(
+        VoiceSlot("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice),
+        VoiceSlot("ru", "Ты слышишь собеседника по-русски", "Этим голосом тебе звучит перевод собеседника", state.ruVoices, state.ruVoice),
+    )) {
+        if (list.isEmpty()) continue
+        ChoiceRow(title, hint, value, list.map { it to CallVoice.label(it, list) }) { actions.voice(lang, it) }
+        Btn("Послушать", Modifier.fillMaxWidth().padding(horizontal = 16.dp), icon = Icons.Play, minHeight = 44.dp,
+            container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("sample_$lang") }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+private data class VoiceSlot(val lang: String, val title: String, val hint: String, val list: List<String>, val value: String)
 
 @Composable
 private fun RecordsBlock(state: AppState, actions: AppActions) {

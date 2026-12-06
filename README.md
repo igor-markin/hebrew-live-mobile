@@ -91,6 +91,10 @@ confirmation.
 
 ## My voice in Hebrew (0.22)
 
+Since 0.22.5 both voices of a call are chosen in Настройки → Голоса (Igor 06.12: «надо выбирать голос TTS мною в
+настройках»): the Hebrew one the other side hears instead of me and the Russian one I hear the other side in, each with
+«Послушать». Only the phone's own voices (no network); the choice is kept.
+
 The call screen has three modes (Igor 06.12: «переключатель или режим рации», «типа голосовые сообщения делаю»):
 «Говорю сам» (the call as usual), «Перевожу» (every phrase after a 0.8 s pause) and «Рация» (only what is said while
 the button is held, sent on release). In the last two the call goes through the app, relayed to the loudspeaker (the

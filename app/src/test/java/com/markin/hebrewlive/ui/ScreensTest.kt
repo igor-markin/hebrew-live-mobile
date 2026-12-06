@@ -267,7 +267,7 @@ class ScreensTest {
     /** 0.19.1.1: the first page is a list of sections with icons; a tap opens the section. */
     @Test fun settings() {
         shot("settings", ready(), "settings")
-        for (t in listOf("Звонки", "Перевод", "Записи", "Языки", "Журнал")) rule.onNodeWithText(t).assertExists()
+        for (t in listOf("Звонки", "Перевод", "Голоса", "Записи", "Языки", "Журнал")) rule.onNodeWithText(t).assertExists()
         rule.onNodeWithText("Модели").assertDoesNotExist()
         rule.onNodeWithText("Скорость").assertDoesNotExist()
         rule.onNodeWithText("Языки").performClick()
@@ -279,6 +279,29 @@ class ScreensTest {
     @Test fun settingsCalls() { shot("settings-calls", ready(), "settings/calls"); rule.onNodeWithText("Автозапуск на звонке").assertExists() }
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
+
+    /** 0.22.5 (Igor 06.12): both voices of a call are chosen in the settings, each heard first. */
+    @Test fun settingsVoices() {
+        val asked = mutableListOf<String>()
+        val st = ready().apply {
+            heVoices = listOf("he-il-x-heb-local", "he-il-x-hec-local"); heVoice = "he-il-x-heb-local"
+            ruVoices = listOf("ru-ru-x-dfc-local", "ru-ru-x-rud-local"); ruVoice = "ru-ru-x-rud-local"
+        }
+        val acts = object : AppActions {
+            override fun voice(action: String, arg: String) { asked += if (arg.isEmpty()) action else "$action=$arg" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/voices") } }
+        rule.waitForIdle()
+        save("settings-voices")
+        rule.onNodeWithText("Голос 1 · heb").assertExists()
+        rule.onNodeWithText("Голос 2 · rud").assertExists()
+        rule.onAllNodesWithText("Послушать")[1].performClick()
+        rule.onNodeWithText("Голос 1 · heb").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Голос 2 · hec").performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("start", "sample_ru", "he=he-il-x-hec-local"), asked)
+    }
 
     /** The journal: one tap to Downloads. */
     @Test fun settingsJournal() {
