@@ -136,6 +136,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         readPrefs()
         state.history.addAll(history.all())
         engine.keepWav = prefs.getBoolean("debug_wav", true)
+        // 0.24.5: the balance as kept, and the call's mute as the dialer sets it
+        applyBalance(prefs.getInt("balance", 50))
+        CallWatch.onMuted = { m -> main.post { if (state.micOff != m) { state.micOff = m; myVoice.muted = m; changed() } } }
         // 0.24.4: are the two sides of a recording kept apart on this phone? (at 16 kbit/s they were one)
         thread(name = "recorder-check") {
             Trace.event("recorder_check", "bit_rate" to Recorder.BIT_RATE, "result" to runCatching { Recorder.stereoCheck() }.getOrElse { "ошибка: $it" })
@@ -741,6 +744,35 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender, "menu" to say.digit?.toString())
     }
 
+    override fun micToggle() {
+        val off = !state.micOff
+        state.micOff = off
+        myVoice.muted = off
+        thread(name = "mic-toggle") {
+            // the call's own mute, as the dialer's button; without Telecom, the phone's microphone mute
+            val telecom = runCatching { CallWatch.setMuted(off) }.getOrDefault(false)
+            val how = if (telecom) "telecom" else callVoice.micMute(off)
+            Trace.event("mic_toggle", "off" to off, "how" to how, "mode" to myVoice.mode.name)
+        }
+        changed()
+    }
+
+    override fun balance(value: Int) {
+        prefs.edit().putInt("balance", value).apply()
+        applyBalance(value)
+        thread(name = "balance") { Trace.event("balance", "value" to value, "other" to callVoice.relayGain, "translator" to meVoice.localVolume,
+            "result" to callVoice.relayVolume(callVoice.relayGain)) }
+    }
+
+    /** 50: both full; towards 0 the translator quieter, towards 100 the other side quieter (down to [BALANCE_FLOOR]). */
+    private fun applyBalance(value: Int) {
+        val v = value.coerceIn(0, 100)
+        state.balance = v
+        val (other, translator) = balanceGains(v)
+        callVoice.relayGain = other
+        meVoice.localVolume = translator
+    }
+
     /** «Рация» or «Перевожу» was pressed and has not started yet. Main thread only. */
     private var mineStarting = false
     /** The other side's cards that finished meanwhile: said once it has started, or dropped if it has not. */
@@ -935,6 +967,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         saidToMe.clear()
         heldForMe.clear()
         startingForMe.clear()
+        // a new call begins with my microphone on, as the dialer's does
+        state.micOff = false
+        myVoice.muted = false
         mineStarting = false
         myVoice.newCall()
         begin("call")
@@ -1769,6 +1804,15 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     companion object {
+        const val BALANCE_FLOOR = 0.15f
+
+        /** (the other side, the translator) at a balance of 0..100. */
+        fun balanceGains(v: Int): Pair<Float, Float> = when {
+            v < 50 -> 1f to BALANCE_FLOOR + (1 - BALANCE_FLOOR) * v / 50f
+            v > 50 -> BALANCE_FLOOR + (1 - BALANCE_FLOOR) * (100 - v) / 50f to 1f
+            else -> 1f to 1f
+        }
+
         /** Ids of my phrases in a call's history (0.24.4), above the cards' and the second pass's. */
         const val MINE_ID = 1_000_000
         /** My phrases with numbers, translated once at load (0.24.3): the journal's «mt_numbers_check». */

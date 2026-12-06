@@ -188,7 +188,8 @@ class CallVoice(private val context: Context) {
         })
         val id = "local-${System.nanoTime()}"
         byId[id] = l
-        if (t.speak(l.text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) finished(id, "speak failed")
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, localVolume) }
+        if (t.speak(l.text, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) finished(id, "speak failed")
     }
 
     private fun finished(id: String, how: String) {
@@ -209,6 +210,17 @@ class CallVoice(private val context: Context) {
             speaking
         }
         if (next != null && how != "stopped") tts?.let { speakNow(it, next) }
+    }
+
+    /** The loudness of [sayLocal], 0..1 (0.24.5: the balance against the other side); from the next phrase on. */
+    @Volatile var localVolume = 1f
+    /** The other side's loudness in the redirect, 0..1 (0.24.5); sent to the shell now and at every redirect. */
+    @Volatile var relayGain = 1f
+
+    fun relayVolume(gain: Float): String {
+        relayGain = gain
+        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        return runCatching { s.relayVolume(gain) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
     }
 
     /** A [sayLocal] phrase began to sound (0.24.4: the call's history and the recording of what I heard). */
@@ -272,7 +284,10 @@ class CallVoice(private val context: Context) {
         val t0 = System.nanoTime()
         val res = runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
         Trace.event("call_voice_redirect", "on" to on, "out" to out, "result" to res, "ms" to (System.nanoTime() - t0) / 1_000_000)
-        if (on && res.startsWith("вкл")) keepAlive = Thread({ confirmCall(out) }, "call-redirect-alive").also { it.start() }
+        if (on && res.startsWith("вкл")) {
+            keepAlive = Thread({ confirmCall(out) }, "call-redirect-alive").also { it.start() }
+            if (relayGain < 1f) Trace.event("call_voice_balance", "result" to runCatching { s.relayVolume(relayGain) }.getOrElse { it.toString() })
+        }
         return res
     }
 

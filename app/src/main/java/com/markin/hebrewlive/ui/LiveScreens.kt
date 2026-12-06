@@ -203,6 +203,11 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             }
             GenderChip(state, actions)
         }
+        // own row: in the header row the label was cut to «Микроф…», and the state must be read in words
+        if (s != null && s.kind == "call")
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) { MicChip(state) { actions.micToggle() } }
+        if (s != null && s.kind == "call" && state.mineMode != "off")
+            BalanceRow(state, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) { actions.balance(it) }
         if (s != null && s.kind != "call") FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.recording) Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).background(p.warn).padding(horizontal = 12.dp),
@@ -261,6 +266,44 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 }
             }
         }
+    }
+}
+
+/**
+ * My microphone in the call (0.24.5, Igor 06.12 «вкл/выкл микрофон»): the state in words and a crossed sign, not
+ * only a colour (Igor does not tell colours apart).
+ */
+@Composable
+fun MicChip(state: AppState, small: Boolean = false, toggle: () -> Unit) {
+    val p = LocalPalette.current
+    val off = state.micOff
+    Row(Modifier.heightIn(min = if (small) 36.dp else 32.dp).clip(RoundedCornerShape(8.dp))
+        .background(if (off) p.warn else p.bg).border(1.dp, if (off) p.onWarn else p.outlineSoft, RoundedCornerShape(8.dp))
+        .clickable(role = Role.Switch, onClickLabel = if (off) "Включить микрофон" else "Выключить микрофон", onClick = toggle)
+        .semantics { contentDescription = if (off) "Микрофон выключен" else "Микрофон включён" }
+        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Ico(Icons.Mic, if (off) p.onWarn else p.text, 18.dp)
+        T(if (off) "✕ Микрофон выкл" else "Микрофон вкл", 14.sp, if (off) p.onWarn else p.text, FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/**
+ * The other side against the Russian said to me (0.24.5, Igor 06.12 «регулировка громкости собеседника относительно
+ * голоса переводчика»): the slider and both loudnesses in words.
+ */
+@Composable
+fun BalanceRow(state: AppState, modifier: Modifier = Modifier, set: (Int) -> Unit) {
+    val p = LocalPalette.current
+    var v by remember(state.balance) { mutableStateOf(state.balance.toFloat()) }
+    val (other, translator) = com.markin.hebrewlive.Core.balanceGains(v.toInt())
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("Собеседник ${(other * 100).toInt()} %", 13.sp, p.muted, modifier = Modifier.weight(1f), maxLines = 1)
+            T("Переводчик ${(translator * 100).toInt()} %", 13.sp, p.muted, maxLines = 1)
+        }
+        androidx.compose.material3.Slider(value = v, onValueChange = { v = it }, onValueChangeFinished = { set(v.toInt()) },
+            valueRange = 0f..100f, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                .semantics { contentDescription = "Громкость: собеседник ${(other * 100).toInt()} %, переводчик ${(translator * 100).toInt()} %" })
     }
 }
 
@@ -396,7 +439,8 @@ fun MenuScreen(state: AppState, actions: AppActions, back: () -> Unit) {
 // ---------------------------------------------------------------- the panel over the dialer
 
 @Composable
-fun OverlayPanel(state: AppState, collapsed: Boolean, onCollapse: () -> Unit, onExpand: () -> Unit, onOpenApp: () -> Unit, onDrag: (Int) -> Unit) {
+fun OverlayPanel(state: AppState, collapsed: Boolean, onCollapse: () -> Unit, onExpand: () -> Unit, onOpenApp: () -> Unit, onDrag: (Int) -> Unit,
+                 actions: AppActions? = null) {
     HebrewLiveTheme(state.textSize) {
         val p = LocalPalette.current
         val scale = LocalTextScale.current
@@ -450,6 +494,13 @@ fun OverlayPanel(state: AppState, collapsed: Boolean, onCollapse: () -> Unit, on
                 }
             }
             state.note?.let { T(it, 13.sp, p.muted, line = 18.sp) }
+            // 0.24.5 (Igor 06.12, «в звонилке»): my microphone, and the balance while a translation mode is on
+            if (actions != null && s?.kind == "call") {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MicChip(state, small = true) { actions.micToggle() }
+                }
+                if (state.mineMode != "off") BalanceRow(state) { actions.balance(it) }
+            }
         }
     }
 }

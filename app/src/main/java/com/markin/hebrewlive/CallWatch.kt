@@ -12,6 +12,28 @@ import java.util.concurrent.CopyOnWriteArrayList
  * ([CallAudio.allowCallControl]). Without it [dtmf] answers false and the key goes to the dialer as before.
  */
 class CallWatch : InCallService() {
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    // 0.24.5: the call's mute, as the dialer's button sets it (here or there)
+    override fun onCallAudioStateChanged(audioState: android.telecom.CallAudioState?) {
+        runCatching {
+            val m = audioState?.isMuted ?: return
+            if (m != muted) {
+                muted = m
+                Trace.event("call_watch", "muted" to m)
+                onMuted?.invoke(m)
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? {
         bound = true
         Trace.event("call_watch", "bound" to true)
@@ -40,6 +62,20 @@ class CallWatch : InCallService() {
     companion object {
         @Volatile var bound = false
             private set
+        @Volatile private var instance: CallWatch? = null
+        /** The call's microphone is muted (Telecom's state, the dialer's button). */
+        @Volatile var muted = false
+            private set
+        /** Told when the mute changes, from here or from the dialer. */
+        @Volatile var onMuted: ((Boolean) -> Unit)? = null
+
+        /** Mutes the call's microphone as the dialer's button does; false when Telecom has not bound us. */
+        fun setMuted(on: Boolean): Boolean {
+            val i = instance ?: return false
+            if (!bound) return false
+            i.setMuted(on)
+            return true
+        }
         // Not `calls`: inside the service that name is InCallService.getCalls(), an unmodifiable list (Pixel 28.11 crash).
         private val followed = CopyOnWriteArrayList<Call>()
 

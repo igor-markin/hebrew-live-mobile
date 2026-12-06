@@ -282,6 +282,17 @@ class CallAudioService() : ICallAudio.Stub() {
     @Volatile private var relayTo = ""
     @Volatile private var relayLine = ""
     @Volatile private var relayRecord: AudioRecord? = null
+    /** The other side's loudness in the redirect (0.24.5), and the track it plays on. */
+    @Volatile private var relayGain = 1f
+    @Volatile private var relayTrack: AudioTrack? = null
+
+    override fun relayVolume(gain: Float): String {
+        relayGain = gain.coerceIn(0f, 1f)
+        val t = relayTrack
+        val r = t?.let { runCatching { it.setVolume(relayGain) }.fold({ c -> "setVolume $c" }, { e -> describe(e) }) } ?: "нет перевода звонка"
+        return "громкость собеседника ${"%.2f".format(java.util.Locale.US, relayGain)}: $r"
+    }
+
     /** When the app last said the call goes on (each `redirect(true)`); the watchdog ends the redirect without it. */
     @Volatile private var relayAlive = 0L
 
@@ -413,6 +424,8 @@ class CallAudioService() : ICallAudio.Stub() {
         try {
             record.startRecording()
             track.play()
+            relayTrack = track
+            runCatching { track.setVolume(relayGain) }
             relayLine = "downlink ${record.recordingState == AudioRecord.RECORDSTATE_RECORDING}, выход ${track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?"}"
             while (relayOn) {
                 val got = record.read(buf, 0, buf.size)
@@ -439,6 +452,7 @@ class CallAudioService() : ICallAudio.Stub() {
         } catch (e: Throwable) {
             why = "relay: ${describe(e)}"
         } finally {
+            relayTrack = null
             runCatching { record.stop() }
             record.release()
             runCatching { track.stop() }

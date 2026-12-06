@@ -60,7 +60,8 @@ class Overlay(private val context: Context, private val core: Core) : LifecycleO
                     onCollapse = { collapsed = true; relayout() },
                     onExpand = { collapsed = false; relayout() },
                     onOpenApp = { openApp() },
-                    onDrag = { dy -> bubbleY = (bubbleY + dy).coerceIn(0, 2400); relayout() })
+                    onDrag = { dy -> bubbleY = (bubbleY + dy).coerceIn(0, 2400); relayout() },
+                    actions = core)
             }
         }
         try {

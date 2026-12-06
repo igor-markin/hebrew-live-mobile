@@ -141,6 +141,10 @@ class AppState {
     /** My voice in the call (0.22): "off" «Говорю сам», "auto" «Перевожу», "hold" «Рация»; what it does now. */
     var mineMode by mutableStateOf("off")
     var mineLine by mutableStateOf("")
+    /** My microphone is off in the call (0.24.5): the call's mute, and nothing of mine is recognized or sent. */
+    var micOff by mutableStateOf(false)
+    /** The other side against the Russian said to me, 0..100: 0 only the other side loud, 100 only the translator (0.24.5). */
+    var balance by mutableStateOf(50)
     var minePartial by mutableStateOf<String?>(null)
     val mineLines = mutableStateListOf<MineUi>()
     /** The Russian recognizer for my own speech (Vosk small). */
@@ -199,6 +203,10 @@ interface AppActions {
     fun ruPackAction(delete: Boolean = false) {}
     /** My voice in the call: "off", "auto", "hold". */
     fun mine(mode: String) {}
+    /** «Микрофон» on or off in the call (0.24.5). */
+    fun micToggle() {}
+    /** The balance «Собеседник ↔ Переводчик», 0..100 (0.24.5); kept. */
+    fun balance(value: Int) {}
     /** The «Рация» button is pressed (true) or released. */
     fun mineHold(down: Boolean) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */

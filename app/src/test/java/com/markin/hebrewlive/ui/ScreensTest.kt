@@ -136,6 +136,52 @@ class ScreensTest {
         rule.onNodeWithText("Я: На следующую неделю, если можно · сказано").assertExists()
         rule.onNodeWithText("Я: Здравствуйте", substring = true).assertDoesNotExist()
     }
+    /** 0.24.5: my microphone on and off from the call screen; the state in words, not only a colour. */
+    @Test fun micChipToggles() {
+        val got = mutableListOf<String>()
+        val st = inCall()
+        val acts = object : AppActions by actions { override fun micToggle() { got += "mic"; st.micOff = !st.micOff } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Микрофон вкл").assertExists().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("mic"), got)
+        rule.onNodeWithText("✕ Микрофон выкл").assertExists()
+        rule.onNodeWithContentDescription("Микрофон выключен").assertExists()
+        save("live-mic-off")
+    }
+    /** 0.24.5: the balance shows only in a translation mode, both loudnesses in words, and reaches the actions. */
+    @Test fun balanceInTranslationMode() {
+        val got = mutableListOf<Int>()
+        val st = inCall().apply { mineMode = "auto"; balance = 25 }
+        val acts = object : AppActions by actions { override fun balance(value: Int) { got += value } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Собеседник 100 %").assertExists()
+        rule.onNodeWithText("Переводчик 57 %").assertExists()
+        save("live-balance")
+    }
+    @Test fun noBalanceWithoutTranslation() {
+        shot("live-plain", inCall(), "live")
+        rule.onNodeWithText("Собеседник 100 %").assertDoesNotExist()
+    }
+    @Test fun balanceGains() {
+        assertEquals(1f to 1f, com.markin.hebrewlive.Core.balanceGains(50))
+        assertEquals(1f to 0.15f, com.markin.hebrewlive.Core.balanceGains(0))
+        assertEquals(0.15f to 1f, com.markin.hebrewlive.Core.balanceGains(100))
+    }
+    @Test fun overlayMicAndBalance() {
+        val got = mutableListOf<String>()
+        val st = inCall().apply { mineMode = "ptt" }
+        val acts = object : AppActions by actions { override fun micToggle() { got += "mic" } }
+        rule.setContent { Frame(false, 1f) { Box(Modifier.fillMaxSize().background(Color(0xFF1B1C20))) { OverlayPanel(st, false, {}, {}, {}, {}, acts) } } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Микрофон вкл").assertExists().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("mic"), got)
+        rule.onNodeWithText("Переводчик 100 %").assertExists()
+        save("overlay-mic")
+    }
     @Test fun liveDark() = shot("live-dark", inCall(), "live", dark = true)
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)
     /** 0.13: a menu with Russian and English in it, and a card in Russian. */

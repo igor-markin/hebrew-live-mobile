@@ -52,6 +52,10 @@ class MyVoice(
     @Volatile var held = false
     /** True while the phone speaks to me (the other side in Russian): my microphone is not listened to then. */
     @Volatile var quiet: () -> Boolean = { false }
+    /**
+     * My microphone is off (0.24.5, Igor 06.12 «вкл/выкл микрофон»): nothing is heard, recognized or sent into the call.
+     */
+    @Volatile var muted = false
     /** Every block of my microphone as read (0.24.4: the call's recording of my side). */
     @Volatile var onMic: ((ShortArray, Int) -> Unit)? = null
     /** The Hebrew voice for the other side: BlueTTS's «blue:…» or the phone's ([CallVoice.voices]); empty: the phone's first. */
@@ -110,7 +114,11 @@ class MyVoice(
         val id = ids.getAndIncrement()
         listener.onLine(Line(id, ru, he, "говорю…"))
         speaker.execute {
-            val (name, out) = if (mode == Mode.OFF) voiceName to "звонок уже не через приложение" else toCall(he, LiveSettings.otherGender())
+            val (name, out) = when {
+                mode == Mode.OFF -> voiceName to "звонок уже не через приложение"
+                muted -> voiceName to "микрофон выключен"
+                else -> toCall(he, LiveSettings.otherGender())
+            }
             val ok = out.contains("; ok: ")
             listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))
             Trace.event("my_voice_said", "ru" to ru, "he" to he, "voice" to name, "result" to out, "ready" to true)
@@ -274,6 +282,18 @@ class MyVoice(
                     continue
                 }
                 if (n == 0) continue
+                if (muted) {
+                    // the source gives silence now: it is not dead, and nothing of it is mine
+                    lastSound.set(SystemClock.elapsedRealtime())
+                    if (wasHeld || heardMs > 0) {
+                        wasHeld = false
+                        tailUntil = 0L
+                        heardMs = 0
+                        rec.reset(stream)
+                        listener.onPartial(null)
+                    }
+                    continue
+                }
                 onMic?.invoke(chunk, n)
                 var energy = 0.0
                 for (i in 0 until n) energy += chunk[i].toDouble() * chunk[i] / (32768.0 * 32768.0)
@@ -354,7 +374,11 @@ class MyVoice(
                 return@execute
             }
             listener.onLine(Line(id, ru, he, "говорю…"))
-            val (name, out) = if (mode == Mode.OFF) voiceName to "звонок уже не через приложение" else toCall(he, other)
+            val (name, out) = when {
+                mode == Mode.OFF -> voiceName to "звонок уже не через приложение"
+                muted -> voiceName to "микрофон выключен"
+                else -> toCall(he, other)
+            }
             // CallAudioService.playToCall answers «ok: …» when the whole phrase went into the call
             val ok = out.contains("; ok: ")
             listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))

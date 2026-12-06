@@ -44,6 +44,8 @@ interface ICallAudio {
     // through the app. Same pipe format; null when it could not start ([info] says why).
     ParcelFileDescriptor startMine(int source) = 14;
     void stopMine() = 15;
+    /** The other side's loudness in the redirect, 0..1 (0.24.5: the balance against the Russian said to me). */
+    String relayVolume(float gain) = 17;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }
