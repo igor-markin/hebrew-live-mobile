@@ -104,6 +104,11 @@ after Moryossef et al. 2019). Measured on the tiny en→he model (host build, 12
 (`MyVoice.INTRO`: «I speak through an AI assistant that translates our conversation; there may be delays of a second
 or two»). The relay prefers connected headphones to the loudspeaker. Journal: `my_voice_*`.
 
+First try on 0.22.0 (13:26): the microphone from the shell process as VOICE_COMMUNICATION gave nothing but silence
+(−90 dBFS) while the call went through the app, and came alive the moment it stopped; Vosk heard empty phrases, so
+nothing was translated or said. 0.22.2 opens VOICE_RECOGNITION first (−29 dBFS in the same mode at 12:53), then MIC,
+then VOICE_COMMUNICATION, and moves to the next source when one stays silent for 2.5 s (`my_voice_source*`).
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

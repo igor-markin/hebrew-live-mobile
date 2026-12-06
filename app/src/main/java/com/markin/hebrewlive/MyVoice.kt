@@ -164,7 +164,13 @@ class MyVoice(
         listener.onMode(Mode.OFF, if (why == "выключено") line(Mode.OFF) else why)
     }
 
-    private fun listen(rec: OnlineRecognizer, input: CallStream, gen: Int) {
+    /**
+     * Reads my microphone into Vosk. A source that gives no sound for [DEAD_MS] (Pixel 06.12 13:26: VOICE_COMMUNICATION
+     * gave only silence in MODE_CALL_REDIRECT, 0.22.0) is closed and the next one of [CallAudio.MINE_SOURCES] opened.
+     */
+    private fun listen(rec: OnlineRecognizer, first: CallStream, gen: Int) {
+        val current = java.util.concurrent.atomic.AtomicReference(first)
+        var input = first
         val chunk = ShortArray(LiveEngine.RATE / 10)
         var stream: OnlineStream = rec.createStream("")
         var wasHeld = false
@@ -173,6 +179,22 @@ class MyVoice(
         var lastLog = SystemClock.elapsedRealtime()
         var secEnergy = 0.0
         var secSamples = 0
+        // the last block with sound in it; the watchdog closes a source that stays silent or stops giving blocks
+        val lastSound = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
+        val dead = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread({
+            try {
+                while (generation == gen) {
+                    Thread.sleep(500)
+                    val silent = SystemClock.elapsedRealtime() - lastSound.get()
+                    if (silent > DEAD_MS && dead.compareAndSet(false, true)) {
+                        Trace.event("my_voice_source_dead", "source" to current.get().label, "silent_ms" to silent)
+                        current.get().close()
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }, "my-voice-watch").also { it.start() }
         fun finish(reason: String, flush: Boolean) {
             if (flush) {
                 stream.acceptWaveform(FloatArray(LiveEngine.RATE * 3 / 10), LiveEngine.RATE)   // the last word's tail
@@ -187,7 +209,8 @@ class MyVoice(
             listener.onPartial(null)
             // silence long enough to reset the stream is not a phrase
             if (text.isNotEmpty() || reason != "pause")
-                Trace.event("my_voice_heard", "reason" to reason, "text" to text, "speech_ms" to heardMs, "peak_db" to peakDb)
+                Trace.event("my_voice_heard", "reason" to reason, "text" to text, "speech_ms" to heardMs, "peak_db" to peakDb,
+                    "source" to input.label)
             heardMs = 0
             peakDb = -90.0
             if (text.isNotEmpty()) say(text)
@@ -195,7 +218,22 @@ class MyVoice(
         try {
             while (generation == gen) {
                 val n = input.read(chunk)
-                if (n < 0) break
+                if (n < 0) {
+                    if (!dead.get() || generation != gen) break
+                    // the watchdog closed a silent source: the next one
+                    val next = calls.openMine(after = input.source)
+                    Trace.event("my_voice_source", "from" to input.label, "to" to next?.label, "error" to if (next == null) calls.lastError else null)
+                    if (next == null) {
+                        listener.onMode(mode, "Микрофон не слышно ни через один источник: ${calls.lastError}")
+                        break
+                    }
+                    input = next
+                    current.set(next)
+                    this.input = next
+                    lastSound.set(SystemClock.elapsedRealtime())
+                    dead.set(false)
+                    continue
+                }
                 if (n == 0) continue
                 var energy = 0.0
                 for (i in 0 until n) energy += chunk[i].toDouble() * chunk[i] / (32768.0 * 32768.0)
@@ -203,9 +241,10 @@ class MyVoice(
                 secSamples += n
                 val db = 10 * Math.log10(energy / n + 1e-9)
                 val now = SystemClock.elapsedRealtime()
+                if (db > -85) lastSound.set(now)
                 if (now - lastLog >= 1000) {
                     Trace.event("my_voice_audio", "mean_db" to 10 * Math.log10(secEnergy / maxOf(secSamples, 1) + 1e-9),
-                        "mode" to mode.name, "held" to held, "source" to input.label)
+                        "blocks_ms" to secSamples * 1000L / LiveEngine.RATE, "mode" to mode.name, "held" to held, "source" to input.label)
                     lastLog = now
                     secEnergy = 0.0
                     secSamples = 0
@@ -230,6 +269,7 @@ class MyVoice(
         } catch (e: Throwable) {
             Trace.error("my_voice_listen", e)
         } finally {
+            watchdog.interrupt()
             stream.release()
             input.close()
             listener.onPartial(null)
@@ -289,5 +329,7 @@ class MyVoice(
         const val INTRO_RU = "Предупреждение: говорю через помощника с ИИ, который переводит разговор; возможны задержки на секунду-две"
         /** Seconds of silence after my words that send the phrase in «Перевожу». */
         const val PAUSE = 0.8f
+        /** A microphone source with no sound for this long is replaced by the next one. */
+        const val DEAD_MS = 2500L
     }
 }
