@@ -76,10 +76,11 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 else -> if (stack.last() == route) stack else stack + route
             }
         }
+        // the first run opens on «setup» alone: back goes home, not out of the app (Igor 06.12)
         fun back() {
-            if (stack.size > 1) stack = stack.dropLast(1)
+            stack = if (stack.size > 1) stack.dropLast(1) else listOf("home")
         }
-        BackHandler(stack.size > 1) { back() }
+        BackHandler(stack.size > 1 || top == "setup") { back() }
         LaunchedEffect(state.route) {
             state.route?.let { go(it); state.route = null }
         }
@@ -330,8 +331,8 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             for ((route, icon, title) in SECTIONS) SectionRow(icon, title, sectionHint(state, route)) { go("settings/$route") }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.outlineSoft)
-            SectionRow(Icons.Lock, "Проверить разрешения", "Микрофон, звук звонка, панель, уведомления, пробный звонок") { go("setup") }
-            SectionRow(Icons.Gear, "Для отладки", "Время ожидания, проверки перевода") { go("debug") }
+            SectionRow(Icons.Lock, "Проверить разрешения", "Микрофон, звук звонка, панель, уведомления") { go("setup") }
+            SectionRow(Icons.Gear, "Для отладки", "Состояние, память, место, проверки перевода") { go("debug") }
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
         }
         BottomNav("settings", go)
@@ -348,7 +349,8 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
     "translation" -> "Иврит и размер текста"
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
-    "languages" -> state.modelsLine.ifEmpty { "Наборы языков переводчика: скачать и удалить" }
+    "languages" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
+        .let { if (it.isEmpty()) "Наборы языков переводчика: скачать и удалить" else "Скачаны: " + it.joinToString(", ") }
     else -> "Сохранить, отправить или очистить журнал"
 }
 
@@ -415,7 +417,8 @@ private inline fun watch(state: AppState) { state.tick }
 
 /**
  * The language sets of the translator (0.20.0, Igor 06.12): Bergamot translates through English, so each language is
- * one set (to and from English), downloaded and deleted here. Then the English/Russian speech, memory and old files.
+ * one set (to and from English), downloaded and deleted here. Memory, space and the English/Russian speech are in
+ * «Для отладки» since 0.20.2 (Igor 06.12).
  */
 @Composable
 private fun LanguagesBlock(state: AppState, actions: AppActions) {
@@ -437,17 +440,6 @@ private fun LanguagesBlock(state: AppState, actions: AppActions) {
             }
         }
     }
-    PackBlock(state, actions)
-    SectionTitle("Память")
-    if (state.memLine.isNotEmpty()) T(state.memLine, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    if (state.speedLine.isNotEmpty()) T("Скорость перевода в последнем звонке: ${state.speedLine}", 13.sp, p.muted, line = 18.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    SectionTitle("Место")
-    SettingRow("Занято на телефоне", state.modelsLine)
-    if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        T(state.oldLine, 14.sp, p.muted)
-        Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
-    }
     deleting?.let { lp ->
         AlertDialog(onDismissRequest = { deleting = null },
             title = { Text("Удалить набор «${lp.label}»?") },
@@ -468,14 +460,17 @@ private fun LogBlock(state: AppState, actions: AppActions) {
         confirmButton = { TextButton({ clearing = false; actions.clearLog() }) { Text("Очистить") } },
         dismissButton = { TextButton({ clearing = false }) { Text("Оставить") } })
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn(if (state.sharing) "Собираю…" else "Сохранить журнал", icon = Icons.Download, minHeight = 48.dp, enabled = !state.sharing) { actions.saveLog() }
-            Btn("Отправить", icon = Icons.Share, minHeight = 48.dp, enabled = !state.sharing,
+        // three in one row (Igor 06.12)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val b = Modifier.weight(1f)
+            Btn(if (state.sharing) "Собираю…" else "Сохранить", b, minHeight = 48.dp, size = 15.sp, sidePadding = 6.dp,
+                enabled = !state.sharing) { actions.saveLog() }
+            Btn("Отправить", b, minHeight = 48.dp, size = 15.sp, sidePadding = 6.dp, enabled = !state.sharing,
                 container = p.secondaryBox, content = p.onSecondaryBox) { actions.share() }
-            Btn("Очистить", icon = Icons.Trash, minHeight = 48.dp, enabled = !state.sharing,
+            Btn("Очистить", b, minHeight = 48.dp, size = 15.sp, sidePadding = 6.dp, enabled = !state.sharing,
                 container = p.secondaryBox, content = p.onSecondaryBox) { clearing = true }
         }
-        T(state.logLine.ifEmpty { "Файл ляжет в «Загрузки/Hebrew Live». Ещё быстрее: «Сохранить журнал» в уведомлении Hebrew Live." },
+        T(state.logLine.ifEmpty { "«Сохранить» кладёт файл в «Загрузки/Hebrew Live». Ещё быстрее: «Сохранить журнал» в уведомлении Hebrew Live." },
             13.sp, p.muted, line = 18.sp)
     }
     watch(state)
@@ -550,19 +545,9 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 m.action?.let { LinkBtn(it) { actions.modelAction() } }
             }
         }
-        Column(Modifier.navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val ready = left == 0
-            Btn(if (state.testArmed) "Жду пробный звонок…" else "Пробный звонок: проверить звук", Modifier.fillMaxWidth(),
-                icon = if (ready) Icons.Ears else Icons.Lock, enabled = ready && !state.testArmed) { actions.armTest(); actions.setupDone() }
-            val result = state.testHeard
-            T(when {
-                !ready -> "Станет доступно, когда всё выше будет готово. Позвони на любой автоответчик: приложение покажет, слышен ли собеседник."
-                state.testArmed -> "Позвони на любой автоответчик. После звонка здесь будет ответ."
-                result == true -> "✓ Пробный звонок: собеседник слышен, перевод работает."
-                result == false -> "⚠ В пробном звонке собеседника не было слышно. Проверь шаг «Звук звонка» и пришли журнал из «Для отладки»."
-                else -> "Позвони на любой автоответчик: приложение покажет, слышен ли собеседник."
-            }, 13.sp, if (result == true) p.primary else p.muted, line = 18.sp, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        // 0.20.2 (Igor 06.12): no test call; «Готово» leaves, as back does
+        Column(Modifier.navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp)) {
+            Btn("Готово", Modifier.fillMaxWidth()) { actions.setupDone(); back() }
         }
     }
 }
@@ -607,7 +592,7 @@ private fun LinkBtn(text: String, onClick: () -> Unit) {
 private fun PackBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        T("Модель английского и русского", 16.sp, p.text, FontWeight.Medium)
+        T("Распознавание английского и русского", 16.sp, p.text, FontWeight.Medium)
         T(state.speechPack.line, 14.sp, p.muted, line = 20.sp)
         state.speechPack.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
         state.speechPack.action?.let { label ->
@@ -632,11 +617,19 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             Text(state.metrics + (if (state.lagLine.isNotEmpty()) "\n" + state.lagLine else "") +
                 (if (state.speedLine.isNotEmpty()) "\n" + state.speedLine else ""), Modifier.padding(horizontal = 16.dp),
                 color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
-            SectionTitle("Время")
-            ChoiceRow("Ждать слово", "Сколько непереведённое слово ждёт перевода", actions.knob("deadline"),
-                listOf("1.5", "2.0", "3.0", "4.5").map { it to it.removeSuffix(".0").replace('.', ',') + " с" }) { actions.setKnob("deadline", it) }
-            ChoiceRow("Пауза в речи", "Тишина, которая закрывает фразу (с нового перевода)", actions.knob("pause"),
-                listOf("0.5", "0.8", "1.0", "1.2", "1.5").map { it to it.replace('.', ',') + " с" }) { actions.setKnob("pause", it) }
+            // 0.20.2 (Igor 06.12): memory and space moved here from «Языки»; «Время» (deadline, pause) is gone, the
+            // defaults stay (LiveSettings: 3 s, 0.8 s)
+            if (state.memLine.isNotEmpty()) {
+                SectionTitle("Память")
+                T(state.memLine, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            SectionTitle("Место")
+            if (state.modelsLine.isNotEmpty()) T(state.modelsLine, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                T(state.oldLine, 14.sp, p.muted)
+                Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
+            }
+            PackBlock(state, actions)
             SectionTitle("Проверки")
             for ((name, title, hint) in listOf(
                 Triple("weekdays", "Дни недели", "День, которого нет в иврите, исправляется"),

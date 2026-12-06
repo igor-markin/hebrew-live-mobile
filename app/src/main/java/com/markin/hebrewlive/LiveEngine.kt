@@ -23,6 +23,7 @@ import com.markin.hebrewlive.live.AppendLive
 import com.markin.hebrewlive.live.Card
 import com.markin.hebrewlive.live.ClauseMt
 import com.markin.hebrewlive.live.ForeignWatch
+import com.markin.hebrewlive.live.Genders
 import com.markin.hebrewlive.live.Lexicon
 import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.RawModel
@@ -200,6 +201,14 @@ class LiveEngine(
             val ev = fields["ev"] as String
             Trace.event(ev, *fields.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
         }
+        // a call: the other side speaks to me, its gender holds for the call (Igor 06.12); the microphone: anyone
+        mt.genders = { if (mode == Mode.CALL) Genders(LiveSettings.otherGender(), LiveSettings.me, oneToOne = true) else Genders() }
+        mt.onSpeaker = { g ->
+            if (mode == Mode.CALL && LiveSettings.otherHeard.isEmpty()) {
+                LiveSettings.otherHeard = g
+                Trace.event("gender_heard", "side" to "other", "gender" to g, "audio_s" to audioS)
+            }
+        }
         return AppendLive(mt, object : AppendLive.Listener {
             override fun onCard(card: Card) {
                 listener.onCard(card)
@@ -266,6 +275,7 @@ class LiveEngine(
     fun start(mode: Mode = Mode.MIC, name: String? = null) {
         if (recording) return
         this.mode = mode
+        LiveSettings.other = ""; LiveSettings.otherHeard = ""   // a new call: its own speaker
         translating = true
         val gen = ++generation
         recording = true

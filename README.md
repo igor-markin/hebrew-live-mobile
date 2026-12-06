@@ -46,12 +46,16 @@ carries the settings it was translated with.
 
 | Switch | Values | Default |
 | --- | --- | --- |
-| Ждать слово (`deadline`) | 2 / 3 / 4.5 s that the first untranslated word may wait | 3 s |
+| Ждать слово (`deadline`), Пауза в речи (`pause`) | not on screen since 0.20.2 (Igor 06.12); a saved value is dropped at launch | 3 s, 0.8 s |
 | Уточнения (`recheck`) | a closed sentence whose number or day differs from its Hebrew is translated again: «(Уточнение: …)» | on |
 | Уточнения внутри карточки (`recheck_split`) | the same for a sentence split off inside a card | off |
 | Дни недели, Числа, Меню «нажмите» | the desktop's checks | on |
 
 The 3 s default comes from a replay of a recorded call (below): with the desktop's 4.5 s the lag grew.
+
+«Для отладки» also has, since 0.20.2, what «Языки» had: memory (`загружено`, `работает`, the app's RAM), space
+(each model's size, the files of 0.19 and before) and the English/Russian recognizer. The first run's setup has no
+test call; back and «Готово» go to Главная.
 
 ## Translator: Bergamot (0.20.0)
 
@@ -68,6 +72,15 @@ Hebrew to Russian is he→en then en→ru in one native call (`pivotMultiple`).
   final pass (always on) then translates the closed sentence whole.
 - Each load translates one check phrase; when it is not Russian (most letters not Cyrillic) the new translator is
   dropped. The journal's `mt_loaded` line has the phrase and the output.
+- Numbers and menus (`live/TranslatorText.kt`): the Hebrew the translator gets has numbers said in words as digits
+  («בין שמונה לשתם עשרה» → «בין 8 ל-12», «בשמונים ושמונה» → «ב-88», «עשר וחצי» → «10:30») and «יש להקיש/הקישו N» as
+  «לחצו N.», one menu item a sentence; the Russian has «НИШ» as «шекелей» and an English number word as digits.
+- Gender and «ты» (`live/Gender.kt`, Igor 06.12): English «I» and «you» lose them. The speaker's gender comes from the
+  Hebrew («אני חושבת») and holds for the call; the owner can set it on the live screen («Собеседник: М/Ж») and on the
+  call's screen (the call is then translated again); mine is the setting `me`. The Russian is mended word for word:
+  «я пришёл» → «я пришла», «ты ушла» → «ты ушёл» after «אתה», and «вы» → «ты» with its verbs when one person is spoken
+  to («в иврите нет обращения на вы»): a call unless the Hebrew says «אתם», «-תם», «-כם». The journal's `gender` line
+  has each change.
 - Speed: every call adds to `Speed.kt` (ms per translation, the slowest, how many); the live screen and each call
   of the history show it.
 - Measured 06.12 on 376 phrases of the Mac's test set (chrF++): Bergamot 53.5 against MiLMMT-1B 55.4 (difference

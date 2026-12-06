@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.provider.CallLog
 import android.provider.Settings
 import com.markin.hebrewlive.live.Card
+import com.markin.hebrewlive.live.Genders
 import com.markin.hebrewlive.live.IvrMenu
 import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.LiveText
@@ -175,19 +176,20 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             engine.silenced -> "⚠ ${engine.source}: Android глушит звук"
             else -> String.format(Locale.US, "%s, уровень %.0f дБ", engine.source, engine.levelDb)
         }
-        state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
-            input, rtf, pss, mem.availMem / 1e9, lags.size)
-        val all = listOfNotNull("распознавание иврита".takeIf { engine.recognizerLoaded },
-            "распознавание английского и русского".takeIf { engine.foreignAsr != null },
-            translator?.let { "переводчик (${it.pairs.sorted().joinToString(", ")})" })
+        state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nслов с задержкой: %d",
+            input, rtf, lags.size)
+        // «Память» of «Для отладки», short and technical (Igor 06.12)
+        val all = listOfNotNull("ASR he".takeIf { engine.recognizerLoaded },
+            "ASR en/ru".takeIf { engine.foreignAsr != null },
+            translator?.let { "Bergamot " + it.pairs.sorted().joinToString(",") })
         val busy = listOfNotNull(
-            state.session?.let { if (it.kind == "call") "звонок" else "запись с микрофона" },
-            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "обработка записи: $it" },
-            "фоновая расшифровка и перевод моей стороны старого звонка".takeIf { passRunning && state.redoing == null },
+            state.session?.let { if (it.kind == "call") "звонок" else "микрофон" },
+            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "запись: $it" },
+            "фон: моя сторона звонка".takeIf { passRunning && state.redoing == null },
             "загрузка переводчика".takeIf { loading })
-        state.memLine = "Сейчас в памяти: " + (if (all.isEmpty()) "ничего" else all.joinToString(", ")) +
-            ". Сейчас работает: " + (if (busy.isEmpty()) "ничего" else busy.joinToString("; ")) +
-            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
+        state.memLine = "загружено: " + (if (all.isEmpty()) "—" else all.joinToString(", ")) +
+            "\nработает: " + (if (busy.isEmpty()) "—" else busy.joinToString(", ")) +
+            String.format(Locale.US, "\nприложение %d МБ, ОЗУ свободно %.1f из %.1f ГБ", pss, mem.availMem / 1e9, mem.totalMem / 1e9)
     }
 
     // ---------- settings ----------
@@ -242,15 +244,19 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     private fun restoreKnobs() {
-        for (name in LiveSettings.snapshot().keys) knobs.getString("knob_$name", null)?.let { LiveSettings.set(name, it) }
+        // without a switch on screen (0.20.2) an old saved value would stay for good, so the default is used. A local
+        // list: restoreKnobs runs from init, before a property declared down here is set (0.20.2.0 crashed at start)
+        val FIXED = listOf("deadline", "pause")
+        knobs.edit().apply { for (k in FIXED) remove("knob_$k") }.apply()
+        for (name in LiveSettings.snapshot().keys - FIXED.toSet()) knobs.getString("knob_$name", null)?.let { LiveSettings.set(name, it) }
         Trace.event("settings", "changed" to null, "settings" to LiveSettings.snapshot())
     }
 
     private fun modelsLine(): String {
         val asr = runCatching { app.assets.list("asr")?.sumOf { name -> app.assets.openFd("asr/$name").use { it.length } } ?: 0L }.getOrDefault(0L)
         val sets = store.ready()
-        val langs = if (pack.isReady()) ", речь на английском и русском ${mb(SpeechPack.SIZE)}" else ""
-        return "Распознавание ${mb(asr)}, перевод: " + (if (sets.isEmpty()) "наборы не скачаны" else sets.joinToString(", ") { it.label.lowercase() } + " ${mb(store.usedBytes())}") + langs
+        val langs = if (pack.isReady()) "\nASR en/ru ${mb(SpeechPack.SIZE)}" else ""
+        return "ASR he ${mb(asr)} (в APK)\nBergamot: " + (if (sets.isEmpty()) "—" else sets.joinToString(", ") { it.label.lowercase() } + " ${mb(store.usedBytes())}") + langs
     }
 
     // ---------- the translator: Bergamot and its language sets (0.20.0) ----------
@@ -722,6 +728,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 (history.get(name) ?: cardsOwner?.takeIf { it.id == name })?.let { owner -> engine.speed.main()?.let { owner.speed = it } }
             }
             val s = history.get(name) ?: cardsOwner?.takeIf { it.id == name } ?: return@post
+            if (s.kind == "call" && s.otherGender.isEmpty()) s.otherGender = LiveSettings.otherGender() ?: ""
             keep(s)
             pendingPasses()
         }
@@ -835,6 +842,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             if (translator == null) { withTranslator { pendingPasses() }; return }
             runPass(mine, mine = true)
         }
+    }
+
+    /** The other side's gender of a recorded call, set by the owner (Igor 06.12): its Russian is translated again. */
+    override fun setCallGender(id: String, gender: String) {
+        val s = history.get(id) ?: return
+        if (s.otherGender == gender) return
+        Trace.event("call_gender", "id" to id, "from" to s.otherGender, "to" to gender)
+        s.otherGender = gender
+        keep(s)
+        if (s.target == "ru" && s.lines.any { it.ru.isNotBlank() }) translateCall(id, "ru")
     }
 
     override fun redo(id: String) {
@@ -986,8 +1003,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val lines = s.lines.toList()
                 val done = mutableMapOf<Pair<String, Int>, String>()
                 var n = 0
+                val call = s.kind == "call"
                 for (side in lines.map { it.side }.distinct()) {
                     val context = ArrayDeque<Pair<String, String>>()
+                    val other = s.otherGender.ifEmpty { null }
+                    mt.genders = {
+                        if (!call) Genders() else if (side == "me") Genders(LiveSettings.me, other, oneToOne = true)
+                        else Genders(other, LiveSettings.me, oneToOne = true)
+                    }
                     for (l in lines.filter { it.side == side }.sortedBy { it.at }) {
                         if (stop()) return@thread
                         n++
@@ -1041,7 +1064,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             try {
                 val pcm = Recorder.decode(app, s.recording!!, stop) ?: return@thread
                 val mt = engine.sentenceMt()
+                // genders (Igor 06.12): the other side's as set or heard, mine from the settings; one-to-one
+                var otherGender = s.otherGender
                 fun lines(samples: ShortArray, side: String, idBase: Int): List<History.Line>? {
+                    mt.genders = {
+                        if (side == "me") Genders(LiveSettings.me, otherGender.ifEmpty { null }, oneToOne = true)
+                        else Genders(otherGender.ifEmpty { null }, LiveSettings.me, oneToOne = true)
+                    }
+                    mt.onSpeaker = { g -> if (side == "other" && otherGender.isEmpty()) otherGender = g }
                     val phrases = engine.transcribe(samples, stop)
                     if (stop()) return null
                     val out = mutableListOf<History.Line>()
@@ -1078,7 +1108,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     s.lines += me
                     s.lines.sortBy { it.at }
                     s.meDone = true
-                    s.secondDone = false   // new lines: the second translation does them too
+                    s.secondDone = false
+                    if (s.otherGender.isEmpty()) s.otherGender = otherGender
                     keep(s)
                 }
                 ok = true

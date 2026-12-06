@@ -40,6 +40,8 @@ class History(private val dir: File) {
         var meDone: Boolean = false,
         /** The other side heard at all (loudest quarter second, dBFS), for the test call. */
         var loudestDb: Double = -90.0,
+        /** The other side's gender (0.20.0): "m", "f" as the owner set it or the Hebrew showed it; "" not known. */
+        var otherGender: String = "",
         /** The language of the talk: "auto" (Hebrew, with Russian and English found), or "he", "ru", "en" as the owner set it. */
         var lang: String = "auto",
         /** Where the transcript came from: "live" (during the call), "recording" (the whole recording, after it). */
@@ -71,6 +73,7 @@ class History(private val dir: File) {
             put("me_done", meDone)
             put("loudest_db", loudestDb)
             put("lang", lang)
+            if (otherGender.isNotEmpty()) put("other_gender", otherGender)
             put("transcript", transcript)
             put("target", target)
             speed?.let { put("speed", it.toJson()) }
@@ -99,6 +102,7 @@ class History(private val dir: File) {
                 s.meDone = o.optBoolean("me_done")
                 s.loudestDb = o.optDouble("loudest_db", -90.0)
                 s.lang = o.optString("lang", "auto")
+                s.otherGender = o.optString("other_gender")
                 s.transcript = o.optString("transcript", "live")
                 s.target = o.optString("target", "ru")
                 s.speed = Speed.fromJson(o.optJSONObject("speed"))
