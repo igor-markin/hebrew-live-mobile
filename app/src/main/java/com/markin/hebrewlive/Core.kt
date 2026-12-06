@@ -68,6 +68,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             main.post {
                 state.mineMode = mode.name.lowercase()
                 state.mineLine = line
+                mineStarting = false
+                val waiting = startingForMe.toList()
+                startingForMe.clear()
+                if (mode != MyVoice.Mode.OFF) waiting.forEach { (snap, heard) -> sayToMe(snap, heard) }
                 changed()
             }
         }
@@ -619,13 +623,18 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             else -> MyVoice.Mode.OFF
         }
         if (want != MyVoice.Mode.OFF) state.mineLine = "Включаю…"
+        mineStarting = want != MyVoice.Mode.OFF && state.mineMode == "off"
         myVoice.voiceName = state.heVoice
         myVoice.quiet = { meVoice.speakingLocal }
         if (want != MyVoice.Mode.OFF) meVoice.start {}
         thread(name = "my-voice-mode") {
             runCatching { myVoice.set(want) }.onFailure {
                 Trace.error("my_voice_mode", it)
-                main.post { state.mineLine = "Не получилось: ${it.message}" }
+                main.post {
+                    state.mineLine = "Не получилось: ${it.message}"
+                    mineStarting = false
+                    startingForMe.clear()
+                }
             }
         }
     }
@@ -635,12 +644,22 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * through the app: then my microphone is not in the call, so the other side does not hear it.
      */
     private fun sayToMe(snap: CardUi, heard: String) {
-        if (myVoice.mode == MyVoice.Mode.OFF || snap.side != "other" || snap.open || !snap.final) return
+        if (snap.side != "other" || snap.open || !snap.final) return
+        if (myVoice.mode == MyVoice.Mode.OFF) {
+            // «Рация» or «Перевожу» is starting (seconds): the phrase is said once it has started (0.24.2: the call of
+            // 06.12 16:27 lost its first card, which ended 0.6 s after the press)
+            if (mineStarting) {
+                startingForMe.removeAll { it.first.id == snap.id }
+                startingForMe += snap to heard
+                Trace.event("voice_to_me", "card" to snap.id, "waits" to "my voice starting")
+            }
+            return
+        }
         val ru = snap.russian.trim()
         if (ru.isEmpty() || !(LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) return
         if (!saidToMe.add(snap.id)) return
         // the answering machine's menu items are on the screen; said aloud they only pile up (Igor 06.12 16:17)
-        if (com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at) != null) {
+        if (com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at, spokenRu(snap)) != null) {
             Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item")
             return
         }
@@ -654,14 +673,24 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         speakToMe(snap.id, ru)
     }
 
+    /** What the other side said in Russian in this card: all of it for a Russian card, its Russian phrases otherwise. */
+    private fun spokenRu(snap: CardUi): String? =
+        if (snap.lang == "ru") snap.russian
+        else snap.speech.filter { it.lang == "ru" }.joinToString(" ") { it.text }.ifBlank { null }
+
     private fun speakToMe(card: Int, ru: String) {
         // the other side's gender as set or heard: a man's voice for a man, a woman's otherwise (0.23.3)
         val gender = LiveSettings.otherGender()
         val chosen = if (gender == "m") state.ruVoiceMale else state.ruVoice
-        val voice = chosen.takeIf { n -> meVoice.voices("ru").any { it.name == n } } ?: meVoice.voices("ru").firstOrNull()?.name ?: return
+        val voice = CallVoice.ruVoiceFor(chosen, gender, meVoice.voices("ru").map { it.name }) ?: return
         meVoice.sayLocal(ru, voice, card)
         Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender)
     }
+
+    /** «Рация» or «Перевожу» was pressed and has not started yet. Main thread only. */
+    private var mineStarting = false
+    /** The other side's cards that finished meanwhile: said once it has started, or dropped if it has not. */
+    private val startingForMe = mutableListOf<Pair<CardUi, String>>()
 
     /** Cards that finished while I held «Рация»: said after the release. Main thread only. */
     private val heldForMe = mutableListOf<Pair<Int, String>>()
@@ -850,6 +879,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.mineLines.clear()
         saidToMe.clear()
         heldForMe.clear()
+        startingForMe.clear()
+        mineStarting = false
         myVoice.newCall()
         begin("call")
     }
@@ -1061,7 +1092,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     val at = state.cards.indexOfFirst { it.id == snap.id }
                     if (at >= 0) state.cards[at] = snap else state.cards.add(snap)
                     while (state.cards.size > 200) state.cards.removeAt(0)
-                    if (menu.update(snap.id, snap.hebrew, snap.russian, snap.at)) {
+                    if (menu.update(snap.id, snap.hebrew, snap.russian, snap.at, spokenRu(snap))) {
                         state.menu.clear()
                         state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
                     }

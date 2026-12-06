@@ -140,6 +140,7 @@ class MyVoice(
         if (!pack.isReady()) return "Сначала скачай распознавание русского в настройках"
         if (!CallWatch.anyCall) return "Приложение не видит звонка"
         if (engine.attached?.can("ru", "he") != true) return "Нет перевода с русского на иврит: скачай русский и иврит в настройках"
+        val ttsStart = System.nanoTime()
         if (!voice.ready) {
             val came = java.util.concurrent.CountDownLatch(1)
             voice.start { came.countDown() }
@@ -147,17 +148,30 @@ class MyVoice(
             if (!voice.ready) return "Голос телефона не запустился: ${voice.line}"
         }
         if (voice.voices("he").isEmpty()) return "В телефоне нет голоса на иврите"
+        val ttsMs = (System.nanoTime() - ttsStart) / 1_000_000
         // BlueTTS loads its models (seconds) while the rest starts, so the first phrase is not late
         val b = blue
         val chosen = voiceName
         if (chosen.startsWith("blue:") && b != null && b.isReady()) Thread({ b.warm(chosen) }, "blue-warm").start()
-        val rec = try {
-            recognizer ?: OnlineRecognizer(null, config()).also { recognizer = it }
-        } catch (e: Throwable) {
-            Trace.error("my_voice_asr", e)
-            return "Распознавание русского не загрузилось: ${e.message}"
+        // The Russian recognizer loads (2.5 s the first time in a process) while the call's sound switches (1.8 s):
+        // in the call of 06.12 16:27 they went one after the other, 4.3 s (0.24.2)
+        val asrStart = System.nanoTime()
+        var asrMs = 0L
+        val asr = java.util.concurrent.FutureTask {
+            try { recognizer ?: OnlineRecognizer(null, config()).also { recognizer = it } } finally { asrMs = (System.nanoTime() - asrStart) / 1_000_000 }
         }
+        Thread(asr, "my-voice-asr").start()
         val r = voice.redirect(true, 1)
+        val redirectMs = (System.nanoTime() - asrStart) / 1_000_000
+        val rec = try {
+            asr.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            Trace.error("my_voice_asr", e.cause ?: e)
+            voice.redirect(false)
+            return "Распознавание русского не загрузилось: ${(e.cause ?: e).message}"
+        }
+        Trace.event("my_voice_start_steps", "tts_ms" to ttsMs, "asr_ms" to asrMs, "redirect_ms" to redirectMs,
+            "both_ms" to (System.nanoTime() - asrStart) / 1_000_000)
         if (!r.startsWith("вкл") && !r.startsWith("уже вкл")) return "Звонок через приложение не включился: $r"
         val stream = calls.openMine() ?: return "Микрофон не открылся: ${calls.lastError}"
         input = stream

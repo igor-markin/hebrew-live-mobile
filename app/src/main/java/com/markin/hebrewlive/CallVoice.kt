@@ -260,6 +260,16 @@ class CallVoice(private val context: Context) {
         /** `wanted` when the phone has it, else the first voice (or "" with none). */
         fun pick(list: List<String>, wanted: String): String = if (wanted in list) wanted else list.firstOrNull().orEmpty()
 
+        /**
+         * The Russian voice for the translation said to Igor: the chosen one if the phone has it, else star05 for a man
+         * and star02 otherwise, else the phone's first (0.24.2: after an update the choice was empty until the settings
+         * were opened, and the call of 06.12 16:27 spoke in «ru-RU-language»).
+         */
+        fun ruVoiceFor(chosen: String, gender: String?, available: List<String>): String? = when {
+            chosen.isNotEmpty() && chosen in available -> chosen
+            else -> (if (gender == "m") RU_MALE else RU_FEMALE).takeIf { it in available } ?: available.firstOrNull()
+        }
+
         fun label(name: String, all: List<String>): String {
             val code = name.substringAfter("-x-", name).substringBefore("-local")
             val n = all.indexOf(name)

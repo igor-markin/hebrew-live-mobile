@@ -19,8 +19,8 @@ class IvrMenu {
      * A card changed: if its Hebrew ends with a button, the item is (re)written with its Russian; returns true when
      * the menu changed.
      */
-    fun update(cardId: Int, hebrewWords: List<String>, russian: String, at: Double): Boolean {
-        val item = parse(cardId, hebrewWords, russian, at) ?: return false
+    fun update(cardId: Int, hebrewWords: List<String>, russian: String, at: Double, spokenRu: String? = null): Boolean {
+        val item = parse(cardId, hebrewWords, russian, at, spokenRu) ?: return false
         val old = items[item.digit]
         if (old == item) return false
         items.remove(item.digit)
@@ -47,8 +47,47 @@ class IvrMenu {
             else -> 12
         }
 
-        /** The item of one card, or null when its Hebrew does not end with a button number. */
-        fun parse(cardId: Int, hebrewWords: List<String>, russian: String, at: Double): Item? {
+        /**
+         * The item of one card, or null when its Hebrew does not end with a button number. `spokenRu`: what the other
+         * side said in Russian in this card (a Russian card, or Russian phrases in a Hebrew one), when there is any:
+         * Maccabi Dent says its Russian item in Russian, with the number as a word («…, нажмите девять», 06.12 16:28).
+         */
+        fun parse(cardId: Int, hebrewWords: List<String>, russian: String, at: Double, spokenRu: String? = null): Item? =
+            parseHebrew(cardId, hebrewWords, russian, at) ?: spokenRu?.takeIf { it.isNotBlank() }?.let { parseRussian(cardId, it, at) }
+
+        /** A menu item said in Russian: «Для … нажмите девять.» or «Нажмите 9, чтобы …». */
+        fun parseRussian(cardId: Int, spoken: String, at: Double): Item? {
+            val text = ruDigits(spoken)
+            val sentences = text.split(Regex("(?<=[.?!…])\\s+")).filter { it.isNotBlank() }
+            for (s in sentences.asReversed()) {
+                val t = s.trim().trimEnd('.', '!', '…', ' ')
+                val after = PRESS_AFTER.find(t)?.takeIf { t.substring(it.range.last + 1).trim().trim('»', '"', ' ').isEmpty() }
+                val digit = after?.groupValues?.get(2)?.firstOrNull()
+                    // the button first only at the sentence's start: «Если нажмите девять раз…» is not an item
+                    ?: PRESS_FIRST.find(t)?.takeIf { it.groupValues[2].isNotBlank() &&
+                        t.substring(0, it.range.first).trim().trimEnd(',').lowercase() in setOf("", "пожалуйста") }?.groupValues?.get(1)?.firstOrNull()
+                    ?: continue
+                return Item(digit, label(s, digit), "", cardId, at)
+            }
+            return null
+        }
+
+        private val RU_DIGITS: Map<String, String> = buildMap {
+            listOf("ноль нуль", "один одну единицу единица", "два двойку", "три тройку", "четыре четвёрку четверку",
+                "пять пятёрку пятерку", "шесть шестёрку шестерку", "семь семёрку семерку", "восемь восьмёрку восьмерку",
+                "девять девятку").forEachIndexed { digit, words -> for (w in words.split(" ")) put(w, digit.toString()) }
+            for (w in listOf("звёздочку", "звездочку", "звёздочка", "звездочка")) put(w, "*")
+            for (w in listOf("решётку", "решетку", "решётка", "решетка")) put(w, "#")
+        }
+        private val RU_PRESS_WORD = Regex("(?iu)((?:нажмите|наберите|нажми|выберите|нажав)\\s+(?:на\\s+)?(?:кнопку\\s+|цифру\\s+|клавишу\\s+)?[«\"]?)(\\p{L}+)")
+
+        /** «нажмите девять» → «нажмите 9»; other words stay. */
+        fun ruDigits(text: String): String = RU_PRESS_WORD.replace(text) { m ->
+            val d = RU_DIGITS[m.groupValues[2].lowercase()]
+            if (d != null) m.groupValues[1] + d else m.value
+        }
+
+        private fun parseHebrew(cardId: Int, hebrewWords: List<String>, russian: String, at: Double): Item? {
             if (hebrewWords.isEmpty()) return null
             val fixed = MenuWords.fix(hebrewWords.joinToString(" ")).split(" ")
             if (!MenuWords.button(hebrewWords)) return parseFirst(cardId, hebrewWords, fixed, russian, at)

@@ -32,4 +32,16 @@ class CallVoiceTest {
         org.junit.Assert.assertFalse(inCall(0))
         org.junit.Assert.assertFalse(inCall(3))
     }
+
+    /** 0.24.2: an empty choice (after an update) is star02 for a woman or unknown, star05 for a man, not the first. */
+    @Test fun ruVoiceForEmptyChoice() {
+        val all = listOf("ru-RU-language", "ru-ru-x-dfc-local", CallVoice.RU_FEMALE, CallVoice.RU_MALE)
+        org.junit.Assert.assertEquals(CallVoice.RU_FEMALE, CallVoice.ruVoiceFor("", "f", all))
+        org.junit.Assert.assertEquals(CallVoice.RU_FEMALE, CallVoice.ruVoiceFor("", "", all))
+        org.junit.Assert.assertEquals(CallVoice.RU_MALE, CallVoice.ruVoiceFor("", "m", all))
+        org.junit.Assert.assertEquals("ru-ru-x-dfc-local", CallVoice.ruVoiceFor("ru-ru-x-dfc-local", "f", all))
+        org.junit.Assert.assertEquals(CallVoice.RU_FEMALE, CallVoice.ruVoiceFor("ru-ru-x-gone-local", "f", all))
+        org.junit.Assert.assertEquals("ru-RU-language", CallVoice.ruVoiceFor("", "f", listOf("ru-RU-language")))
+        org.junit.Assert.assertNull(CallVoice.ruVoiceFor("", "f", emptyList()))
+    }
 }

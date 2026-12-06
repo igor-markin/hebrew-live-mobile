@@ -76,4 +76,43 @@ class IvrMenuTest {
         m.reset()
         assertEquals(0, m.list.size)
     }
+
+    /** 0.24.2 (Maccabi Dent, 06.12 16:28): the Russian item is said in Russian, the number as a word. */
+    @Test fun russianItemWithNumberWord() {
+        val spoken = "Для перевода звонка к оператору, говорящему на русском языке, нажмите девять."
+        val garbled = he("עוד לי פריבוד הזמן כקפיראטה רוגבריה שמונה, רוסקא מיזיקיה, נזמיתי דירי")
+        val item = IvrMenu.parse(13, garbled, spoken, 70.0, spoken)!!
+        assertEquals('9', item.digit)
+        assertEquals("Перевода звонка к оператору, говорящему на…", item.label)
+        assertNull(IvrMenu.parse(13, garbled, spoken, 70.0))
+    }
+
+    @Test fun russianNumberWords() {
+        val words = listOf("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять")
+        for ((d, w) in words.withIndex()) {
+            val item = IvrMenu.parseRussian(1, "Чтобы записаться к врачу, нажмите $w.", 0.0)
+            assertEquals(w, ('0' + d), item?.digit)
+            assertEquals("Записаться к врачу", item?.label)
+        }
+        assertEquals('*', IvrMenu.parseRussian(1, "Для возврата в главное меню нажмите звёздочку.", 0.0)?.digit)
+        assertEquals('#', IvrMenu.parseRussian(1, "Для повтора нажмите на кнопку решётку", 0.0)?.digit)
+        assertEquals('2', IvrMenu.parseRussian(1, "Нажмите двойку, чтобы поговорить с врачом.", 0.0)?.digit)
+        assertEquals('3', IvrMenu.parseRussian(1, "Нажмите 3 — часы работы.", 0.0)?.digit)
+    }
+
+    @Test fun russianNotAMenu() {
+        assertNull(IvrMenu.parseRussian(1, "Здравствуйте, вы позвонили в клинику.", 0.0))
+        assertNull(IvrMenu.parseRussian(1, "Нажмите кнопку и ждите ответа.", 0.0))
+        assertNull(IvrMenu.parseRussian(1, "Если нажмите девять раз подряд, ничего не будет.", 0.0))
+    }
+
+    /** Hebrew number words 0–9 after «הקישו»: an item with the digit. */
+    @Test fun hebrewNumberWords() {
+        val words = listOf("אפס", "אחת", "שתיים", "שלוש", "ארבע", "חמש", "שש", "שבע", "שמונה", "תשע")
+        for ((d, w) in words.withIndex()) {
+            val item = IvrMenu.parse(1, he("לשירות בשפה הרוסית הקישו $w"), "Для обслуживания на русском языке нажмите $d.", 0.0)
+            assertEquals(w, ('0' + d), item?.digit)
+            assertEquals("Обслуживания на русском языке", item?.label)
+        }
+    }
 }
