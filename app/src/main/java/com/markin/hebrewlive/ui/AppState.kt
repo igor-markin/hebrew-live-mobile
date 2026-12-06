@@ -77,13 +77,6 @@ class AppState {
     val models = mutableStateMapOf<String, ModelUi>()
     /** Ids of the models downloaded and checked. */
     val downloaded = mutableStateListOf<String>()
-    /** «Замер скорости»: running, its last line, the last results (newest first). */
-    var benchRunning by mutableStateOf(false)
-    var benchLine by mutableStateOf("")
-    val benchHistory = mutableStateListOf<String>()
-    /** The call whose second translation (0.19.1, 4B) runs now, and how far it is. */
-    var secondFor by mutableStateOf<String?>(null)
-    var secondWhat by mutableStateOf("")
     /** The language pack: English and Russian in calls. */
     var speechPack by mutableStateOf(ModelUi("Не скачаны", "Скачать", null, false))
     /** Result of the test call: null before one, else whether the other side was heard. */
@@ -116,10 +109,8 @@ class AppState {
     var overlayOn by mutableStateOf(true)
     var record by mutableStateOf(true)
     var keepDays by mutableIntStateOf(30)
-    var finalPass by mutableStateOf(true)
     var showHebrew by mutableStateOf(true)
     var textSize by mutableStateOf("large")
-    var vocabularyLine by mutableStateOf("")
     var modelsLine by mutableStateOf("")
 
     // debug
@@ -127,14 +118,8 @@ class AppState {
     var metrics by mutableStateOf("")
     /** «Память» in Модели (0.19.1.1): which model is in memory now, and the memory of the app and of the phone. */
     var memLine by mutableStateOf("")
-    /** A translator is in memory and nothing uses it: «Выгрузить сейчас» can close it. */
-    /** «Выгрузить все модели» (0.19.3): running now, and what it last said. */
-    var unloading by mutableStateOf(false)
-    var unloadLine by mutableStateOf("")
     /** The call whose WAV is being saved now. */
     var savingWav by mutableStateOf<String?>(null)
-    /** Which test the last [benchLine] belongs to: "speed" or "prompter" (0.19.3: its result under its button). */
-    var benchWhich by mutableStateOf("")
     var lagLine by mutableStateOf("")
     /** The translator's speed in this session: «MiLMMT-1B 8 бит: 28 ток/с · 36 мс/токен · …» (0.19.0). */
     var speedLine by mutableStateOf("")
@@ -171,14 +156,6 @@ interface AppActions {
     fun modelAction(id: String) {}
     /** Delete one downloaded model (asked first on the screen). */
     fun deleteModel(id: String) {}
-    /** The model of a task: "live", "second". */
-    fun chooseModel(task: String, id: String) {}
-    /** «Замер скорости» with model `id`. */
-    fun benchSpeed(id: String) {}
-    /** «Замер подсказок»: Gemma writes reply cards for a goal and picks cards for clerk lines, alone and beside the 1B (0.19.2.0). */
-    fun benchPrompter() {}
-    /** The second translation (4B) of call `id`, now or when the processor is free. */
-    fun secondPass(id: String) {}
     /** Download, stop or delete the language pack. */
     fun speechAction(delete: Boolean = false) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */
@@ -190,8 +167,6 @@ interface AppActions {
     /** Saves the journal to Downloads, no share sheet. */
     fun saveLog() {}
     fun cleanup() {}
-    /** «Выгрузить все модели»: stops background work and closes every model (0.19.3). */
-    fun unloadAll() {}
     /** «Очистить журнал»: the journals and debug WAVs go, a new journal begins (asked first on the screen). */
     fun clearLog() {}
     fun nameOf(s: History.Session): String? = null

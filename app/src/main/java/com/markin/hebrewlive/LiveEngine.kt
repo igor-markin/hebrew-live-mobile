@@ -26,11 +26,10 @@ import com.markin.hebrewlive.live.ForeignWatch
 import com.markin.hebrewlive.live.Lexicon
 import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.RawModel
-import com.markin.hebrewlive.live.Vocabulary
 
 
 /**
- * Microphone or call -> sherpa-onnx zipformer2 (ivrit.ai, CPU) -> words -> [AppendLive] -> MiLMMT (llama.cpp, CPU).
+ * Microphone or call -> sherpa-onnx zipformer2 (ivrit.ai, CPU) -> words -> [AppendLive] -> Bergamot (Firefox's translator, CPU).
  * The screen is append-only, as the desktop's: shown Hebrew and shown Russian are never rewritten.
  */
 class LiveEngine(
@@ -63,18 +62,7 @@ class LiveEngine(
                 recognizerPause = LiveSettings.pause
             }
         }
-    @Volatile private var translator: MtEngine? = null
-
-    /** The owner's words from the desktop app, built into the APK (assets/vocabulary.json, not in the repository). */
-    val vocabulary: Vocabulary by lazy {
-        val v = try {
-            Vocabulary.parse(assets.open("vocabulary.json").bufferedReader().use { it.readText() })
-        } catch (_: Exception) {
-            Vocabulary.EMPTY
-        }.withBuiltIn()
-        Trace.event("vocabulary", "entries" to v.entries.size)
-        v
-    }
+    @Volatile private var translator: BergamotEngine? = null
 
     /** Words of Hebrew, English and Russian (assets/lex): what tells English and Russian from Hebrew. */
     val lexicon: Lexicon by lazy {
@@ -99,39 +87,16 @@ class LiveEngine(
     private val model = object : RawModel {
         @Volatile private var info: Map<String, Any?> = mapOf("stop" to "error")
 
-        @Volatile private var lang = ""
-
-        override fun target(lang: String) {
-            this.lang = lang
-        }
-
-        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
+        override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? {
             awaitTranslator()
             return synchronized(callLock) {
-                val t = translator ?: throw IllegalStateException("no translation model")
-                // Switched here, on the translator's thread, between calls: a switch builds a new context.
-                if (t is Translator && t.attention != LiveSettings.alignAtt) {
-                    t.attention = LiveSettings.alignAtt
-                    Trace.event("alignatt", "on" to t.attention)
-                    if (LiveSettings.alignAtt && !t.attention) LiveSettings.alignAtt = false   // no context for it: the word count
-                }
-                // the output layer for the target language's tokens only (Igor 28.11); the switch off: all of it
-                t.target(LiveSettings.targetFor(t.modelId, lang))
-                if (t is Translator) t.guess = if (LiveSettings.guess) Translator.GUESS else 0
-                try {
-                    t.generateRaw(prompt, maxTokens, bounds, upto, onText)
-                } finally {
-                    val s = t.lastStats
-                    lastStats = s
-                    speed.add(t.modelId, s, Speed(shortlist = LiveSettings.shortlistOf(t.modelId),
-                        guess = LiveSettings.guess))
-                    info = mapOf("stop" to s.stop, "prompt_tokens" to s.promptTokens, "reused_tokens" to s.reusedTokens,
-                        "prompt_ms" to s.promptMs, "tokens" to s.tokens, "gen_ms" to s.genMs, "first_token_ms" to s.firstTokenMs,
-                        "tok_per_s" to s.tokensPerSecond, "model" to t.modelName, "budget" to t.lastBudget,
-                        "alignatt" to t.attention, "aligned" to s.aligned, "mass" to s.mass, "accessible" to s.accessible,
-                        "hebrew_tokens" to s.hebrewTokens, "checks" to s.checks, "passes" to s.passes, "guessed" to s.guessed,
-                        "taken" to s.taken) + t.info()
-                }
+                val t = translator ?: return@synchronized null
+                val out = t.chunk(text, forced, close, upto, from, to)
+                val s = t.lastStats
+                lastStats = s
+                speed.add(t.modelName, s)
+                info = mapOf("stop" to s.stop, "tokens" to s.tokens, "gen_ms" to s.genMs, "model" to t.modelName) + t.info()
+                out
             }
         }
 
@@ -150,7 +115,7 @@ class LiveEngine(
     }
 
     /** The translator attached now, if any. */
-    val attached: MtEngine? get() = translator
+    val attached: BergamotEngine? get() = translator
 
     /** Speed of the model calls since the session began (0.19.0): the live screen's counter and the call's history. */
     val speed = SpeedMeter()
@@ -195,16 +160,13 @@ class LiveEngine(
     private var wav: WavWriter? = null
 
     /** Puts `t` in place of the translator now attached, between two calls; returns the old one, no longer in use. */
-    fun attachTranslator(t: MtEngine?): MtEngine? {
+    fun attachTranslator(t: BergamotEngine?): BergamotEngine? {
         val old = synchronized(callLock) {
             val old = translator
             translator = t
-            if (t != null) LiveSettings.attentionAvailable = t is Translator
-            Trace.event("translator", "model" to t?.modelName, "attention" to LiveSettings.attentionAvailable, "info" to t?.info())
+            Trace.event("translator", "model" to t?.modelName, "info" to t?.info())
             old
         }
-        // Sentences another translator wrote are no context for this one (journal 5: after Gemma on the GPU wrote
-        // garbage, MiLMMT went on in English).
         if (old != null && old !== t) live?.forgetContext()
         return old
     }
@@ -230,12 +192,11 @@ class LiveEngine(
     fun warmUpRecognizer(): Long {
         val t0 = SystemClock.elapsedRealtime()
         recognizer.hashCode()
-        vocabulary.hashCode()
         return SystemClock.elapsedRealtime() - t0
     }
 
     private fun newLive(): AppendLive {
-        val mt = ClauseMt(model, { vocabulary }) { fields ->
+        val mt = ClauseMt(model) { fields ->
             val ev = fields["ev"] as String
             Trace.event(ev, *fields.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
         }
@@ -254,7 +215,7 @@ class LiveEngine(
     }
 
     /** A translator for whole sentences away from the live screen (the call history's second pass). */
-    fun sentenceMt(): ClauseMt = ClauseMt(model, { vocabulary }) { fields ->
+    fun sentenceMt(): ClauseMt = ClauseMt(model) { fields ->
         val ev = fields["ev"] as String
         Trace.event("offline_$ev", *fields.filterKeys { it != "ev" }.map { it.key to it.value }.toTypedArray())
     }
@@ -332,7 +293,7 @@ class LiveEngine(
             "config" to mapOf(
                 "rate" to RATE, "asr_threads" to 2, "screen" to "append-only (desktop append_live)",
                 "pause_join_s" to AppendLive.PAUSE_JOIN, "settings" to LiveSettings.snapshot(),
-                "endpoint" to "silence ${LiveSettings.pause} s after speech; phrase 30 s", "vocabulary_entries" to vocabulary.entries.size,
+                "endpoint" to "silence ${LiveSettings.pause} s after speech; phrase 30 s",
                 "foreign" to (foreignAsr != null), "lexicon" to !lexicon.empty,
             ))
         Trace.system("session_start")

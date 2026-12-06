@@ -3,30 +3,15 @@ package com.markin.hebrewlive.live
 /**
  * The control panel: the switches of the live screen. Every one is read when it is used, so a change takes
  * effect during a call, without stopping the recording; each change goes to the journal ("settings").
+ * 0.20.0 (Igor 06.12, «удали все лишние настройки, связанные с ИИ»): the switches of the language models (models per
+ * task, context, second translation, shortlist, guessing, AlignAtt, unloading, the word list) are gone with them.
  */
 object LiveSettings {
-    /** Stop by the model's attention (AlignAtt, as on the desktop); off: by a count of words. */
-    @Volatile var alignAtt = true
     /**
-     * Seconds the first untranslated word may wait before a call covers it. Desktop 4.5; on the phone's CPU the
-     * translator is busy most of a call, so a shorter wait (replay of call 3, 27.11: lag median 7.8 s at 4.5 and
-     * 2 sentences, 5.7 s at 3 and 1).
+     * Seconds the first untranslated word may wait before a call covers it. Desktop 4.5; on the phone 3 (replay of
+     * call 3, 27.11: lag median 7.8 s at 4.5, 5.7 s at 3).
      */
     @Volatile var deadline = 3.0
-    /** Previous sentences given to the translator as context: each one is read again with every call. */
-    @Volatile var context = 1
-    /**
-     * Earlier sentences the second translation after a call gets (0.19.1.3, Igor 30.11 «без контекста»: on the Mac one
-     * sentence cost the 4B 5 chrF++; on the Maccabi menu of 30.11 21:06 it helped). 0 by default.
-     */
-    @Volatile var secondContext = 0
-    /** Threads of the second translation (0.19.1.7, Igor 01.12 «можно» 6): nothing else runs after the call. */
-    @Volatile var secondThreads = 6
-    /**
-     * The final pass: a closed card is translated once more as a whole when the translator is free, and that
-     * replaces its draft once (Igor 28.11: the same 1B model, no 4B, no «(Уточнение: …)»).
-     */
-    @Volatile var finalPass = true
     /** Days of the week: a day the Hebrew does not name is replaced or cut. */
     @Volatile var weekdays = true
     /** Numbers: a number the Hebrew has not reached yet is cut. */
@@ -35,90 +20,29 @@ object LiveSettings {
     var menu: Boolean
         get() = MenuWords.enabled
         set(value) { MenuWords.enabled = value }
-    /** The owner's names and terms given to the translator. */
-    @Volatile var vocabulary = true
-    /**
-     * The translator's output layer only for the tokens of the language it writes (Igor 28.11, «обрезать выходной
-     * слой»): 18.6 thousand rows of 262 thousand for Russian; the same translations on 416 prompts of the journals.
-     * Per model since 0.19.0 (model id → mode): "off", "ru" (Russian letters, digits, signs) or "ru_en" (and Latin
-     * letters: LinkedIn, Zoom, site addresses; about 60 % of the vocabulary, so a smaller gain).
-     */
-    val shortlists: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
-    val SHORTLISTS = listOf("off", "ru", "ru_en")
-
-    fun shortlistOf(model: String): String = shortlists[model] ?: "ru"
-
-    /** The shortlist the native translator takes for a call into `lang` with `model` (a catalog id): "" for none. */
-    fun targetFor(model: String, lang: String): String = when {
-        lang.isEmpty() -> ""
-        shortlistOf(model) == "off" -> ""
-        lang == "ru" && shortlistOf(model) == "ru_en" -> "ru+en"
-        else -> lang
-    }
-
-    /** The model of each task (catalog ids, [com.markin.hebrewlive.Catalog.TASKS]). */
-    val models: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap(com.markin.hebrewlive.Catalog.DEFAULTS)
-    val liveModel: String get() = models["live"] ?: com.markin.hebrewlive.Catalog.DEFAULTS.getValue("live")
-    /**
-     * The 1B draft as the guess of the 4B (Igor 30.11, «угадывать по черновику 1B»): the second translation decodes the
-     * runs of the live translation's text together with its next token and keeps them while greedy picks the same.
-     */
-    @Volatile var draftGuess = true
-    /** The second translation after a call (0.19.1): the «second» model translates the call's Hebrew again. */
-    @Volatile var secondPass = true
-    /** Models are loaded for a task and closed after it: during a call only the recognizers and the live translator. */
-    @Volatile var unload = true
-    /**
-     * Guessing from earlier calls (Igor 29.11, «угадывать по прошлому переводу»): the live screen translates a sentence
-     * several times while it grows; the translator decodes what followed the same tokens in its last calls together
-     * with the next token and keeps the guess while it picks the same tokens. Maccabi call on the computer: 60 of 64
-     * translations the same, 1.5 tokens per pass.
-     */
-    @Volatile var guess = true
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
-    /** Whether the translator attached now reports its attention; without it AlignAtt falls back to the word count. */
-    @Volatile var attentionAvailable = true
 
-    /** AlignAtt as the live screen uses it: switched on, and possible with this translator. */
-    val alignAttNow: Boolean get() = alignAtt && attentionAvailable
+    /**
+     * The final pass: a closed card is translated once more as a whole sentence, and that replaces its draft once.
+     * Always on since 0.20.0: Bergamot translates the open sentence in pieces, the whole one reads better.
+     */
+    const val finalPass = true
+    /** Earlier sentences given to the translator: none, Bergamot takes no context (kept for the screen's code). */
+    const val context = 0
 
-    fun snapshot(): Map<String, Any?> = mapOf("alignatt" to alignAtt, "deadline" to deadline, "context" to context,
-        "final_pass" to finalPass, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "vocabulary" to vocabulary, "shortlist" to shortlistOf(liveModel), "guess" to guess,
-        "pause" to pause, "draft_guess" to draftGuess, "unload" to unload, "second_pass" to secondPass,
-        "second_context" to secondContext, "second_threads" to secondThreads) +
-        com.markin.hebrewlive.Catalog.ALL.filter { it.isTranslator }.associate { "shortlist:${it.id}" to shortlistOf(it.id) } +
-        com.markin.hebrewlive.Catalog.TASKS.associate { "model:$it" to models[it] }
+    fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
+        "menu" to menu, "pause" to pause)
 
-    /** Sets one switch by its journal name; false for an unknown name or value. */
+    /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
         when (name) {
-            "alignatt" -> alignAtt = value.toBooleanStrictOrNull() ?: return false
             "deadline" -> deadline = value.toDoubleOrNull()?.takeIf { it > 0 } ?: return false
-            "context" -> context = value.toIntOrNull()?.takeIf { it >= 0 } ?: return false
-            "final_pass" -> finalPass = value.toBooleanStrictOrNull() ?: return false
             "weekdays" -> weekdays = value.toBooleanStrictOrNull() ?: return false
             "numbers" -> numbers = value.toBooleanStrictOrNull() ?: return false
             "menu" -> menu = value.toBooleanStrictOrNull() ?: return false
-            "vocabulary" -> vocabulary = value.toBooleanStrictOrNull() ?: return false
-            // before 0.19.0 one switch for the one translator: on is "ru"
-            "shortlist" -> shortlists[liveModel] = when (value) { "true" -> "ru"; "false" -> "off"; in SHORTLISTS -> value; else -> return false }
-            "draft_guess" -> draftGuess = value.toBooleanStrictOrNull() ?: return false
-            "unload" -> unload = value.toBooleanStrictOrNull() ?: return false
-            "second_pass" -> secondPass = value.toBooleanStrictOrNull() ?: return false
-            "second_context" -> secondContext = value.toIntOrNull()?.takeIf { it in 0..4 } ?: return false
-            "second_threads" -> secondThreads = value.toIntOrNull()?.takeIf { it in 2..8 } ?: return false
-            "guess" -> guess = value.toBooleanStrictOrNull() ?: return false
             "pause" -> pause = value.toDoubleOrNull()?.takeIf { it in 0.3..3.0 } ?: return false
-            else -> when {
-                name.startsWith("shortlist:") && com.markin.hebrewlive.Catalog.byId(name.substringAfter(':')) != null && value in SHORTLISTS ->
-                    shortlists[name.substringAfter(':')] = value
-                name.startsWith("model:") && name.substringAfter(':') in com.markin.hebrewlive.Catalog.TASKS &&
-                    com.markin.hebrewlive.Catalog.byId(value)?.tasks?.contains(name.substringAfter(':')) == true ->
-                    models[name.substringAfter(':')] = value
-                else -> return false
-            }
+            else -> return false
         }
         return true
     }

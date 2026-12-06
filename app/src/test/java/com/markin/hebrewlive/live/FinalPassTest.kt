@@ -1,9 +1,7 @@
 package com.markin.hebrewlive.live
 
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
@@ -13,16 +11,12 @@ import org.junit.Test
 class FinalPassTest {
     /** Answers the n-th call with `answers[n]` (the last one again after that), word by word. */
     private class Scripted(private val answers: List<String>) : RawModel {
+        /** The source of each call. */
         val prompts = mutableListOf<String>()
-        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
-            prompts += prompt
+        override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String {
+            prompts += text
             val answer = answers[minOf(prompts.size - 1, answers.size - 1)]
-            var whole = ""
-            for (w in answer.split(" ")) {
-                whole = if (whole.isEmpty()) w else "$whole $w"
-                if (!onText(whole, false)) return whole
-            }
-            return whole
+            return answer.split(" ").drop(forced.split(" ").count { it.isNotEmpty() }).joinToString(" ")
         }
 
         override fun lastCallInfo(): Map<String, Any?> = mapOf("stop" to "eos")
@@ -31,12 +25,9 @@ class FinalPassTest {
     private val cards = mutableListOf<Card>()
     private val events = mutableListOf<Pair<String, Map<String, Any?>>>()
 
-    @Before fun on() { LiveSettings.finalPass = true }
-    @After fun off() { LiveSettings.finalPass = true }
-
     private fun run(model: Scripted, hebrew: String): Card {
         var t = 0.0
-        val live = AppendLive(ClauseMt(model, { Vocabulary.EMPTY }) {}, object : AppendLive.Listener {
+        val live = AppendLive(ClauseMt(model) {}, object : AppendLive.Listener {
             override fun onCard(card: Card) { synchronized(cards) { if (card !in cards) cards += card } }
             override fun trace(event: String, fields: Map<String, Any?>) { synchronized(events) { events += event to fields } }
         }, now = { t })
@@ -82,13 +73,5 @@ class FinalPassTest {
         val card = run(model, "המרפאות סגורות.")
         assertEquals("same", card.finalState)
         assertEquals("Клиники закрыты.", card.russianText())
-    }
-
-    @Test fun switchedOffThereIsNoSecondCall() {
-        LiveSettings.finalPass = false
-        val model = Scripted(listOf("Клиники закрыты.", "Другое."))
-        val card = run(model, "המרפאות סגורות.")
-        assertEquals("skipped", card.finalState)
-        assertEquals(1, model.prompts.size)
     }
 }

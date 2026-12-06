@@ -35,7 +35,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
 class ScreensTest {
-    private val SETTINGS_MODELS = "settings/models"
+    private val SETTINGS_MODELS = "settings/languages"
 
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -58,17 +58,14 @@ class ScreensTest {
 
     private val actions = object : AppActions {
         override fun nameOf(s: History.Session) = if (s.kind == "mic") "Микрофон" else "Маккаби Дент"
-        override fun knob(name: String) = mapOf("deadline" to "3.0", "context" to "1", "pause" to "0.8", "weekdays" to "true",
-            "model:live" to "milmmt-1b-q8", "model:second" to "milmmt-4b-q4km",
-            "shortlist:milmmt-1b-q8" to "ru", "shortlist:milmmt-4b-q4km" to "ru_en")[name] ?: "true"
+        override fun knob(name: String) = mapOf("deadline" to "3.0", "pause" to "0.8", "weekdays" to "true")[name] ?: "true"
     }
 
     private fun ready() = AppState().apply {
         micAllowed = true; callAccess = CallAccessUi.READY; overlayAllowed = true; asrReady = true; translatorReady = true
         callLogAllowed = true; notificationsAllowed = true
-        model = ModelUi("MiLMMT-1B 8 бит загружена", null, null, true)
+        model = ModelUi("Переводчик загружен", null, null, true)
         history += call; history += mic
-        vocabularyLine = "Маккаби, Шиба, Кармиэль и ещё 101"
         modelsLine = "Распознавание 70 МБ, перевод 1,1 ГБ"
         version = "0.12.0-pixel"
     }
@@ -235,52 +232,21 @@ class ScreensTest {
         rule.onNodeWithText("Перевод: нет").assertExists()
         rule.onNodeWithText("Привет, это я, звоню насчёт субботы.").assertExists()
     }
-    /** 0.19.1: the second translation (4B) is shown, its speed, and «Сравнить с 1B» puts the live line under it. */
-    @Test fun callSecondTranslation() {
-        val c = History.Session("20261130-190500", "call", now - 600_000, now - 600_000 + 60_000).apply {
-            lines += History.Line(1, "other", 2.0, "מכבי דנט, שלום", "«Маккаби Дент», привет.", true, ru2 = "«Маккаби Дент», здравствуйте.")
-            lines += History.Line(2, "other", 6.0, "התור נקבע ליום ראשון", "Очередь назначена на воскресенье.", true, ru2 = "Очередь назначена на воскресенье.")
-            second = "milmmt-4b-q4km"; secondDone = true; secondSeconds = 14.0
-            secondSpeed = com.markin.hebrewlive.Speed(model = "milmmt-4b-q4km", calls = 2, tokens = 20, genMs = 2000.0, passes = 12, firstMs = 400.0,
-                shortlist = "ru", guess = true, draft = true)
-        }
-        val st = ready().apply { history.clear(); history += c }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "call:${c.id}") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("«Маккаби Дент», здравствуйте.").assertExists()
-        rule.onNodeWithText("1B: «Маккаби Дент», привет.").assertDoesNotExist()
-        rule.onNodeWithText("Сравнить с 1B").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("1B: «Маккаби Дент», привет.").assertExists()
-        rule.onNodeWithText("1B: Очередь назначена на воскресенье.").assertDoesNotExist()   // the same: nothing to compare
-        save("call-second")
-    }
-    /** A call without it: «Второй перевод: <the chosen model>» reaches the actions. */
-    @Test fun callSecondButton() {
-        val got = mutableListOf<String>()
-        val st = ready().apply { history.clear(); history += mic }
-        val acts = object : AppActions {
-            override fun secondPass(id: String) { got += "second $id" }
-            override fun knob(name: String) = if (name == "model:second") "gemma4-e4b-q4km" else ""
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${mic.id}") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("Второй перевод: ${com.markin.hebrewlive.Catalog.byId("gemma4-e4b-q4km")!!.label}").performScrollTo().performClick()
-        assertEquals(listOf("second ${mic.id}"), got)
-    }
     @Test fun callDetailDark() = shot("call-dark", ready(), "call:${call.id}", dark = true)
     /** 0.19.1.1: the first page is a list of sections with icons; a tap opens the section. */
     @Test fun settings() {
         shot("settings", ready(), "settings")
-        for (t in listOf("Звонки", "Перевод", "Записи", "Модели", "Скорость", "Журнал")) rule.onNodeWithText(t).assertExists()
-        rule.onNodeWithText("Модели").performClick()
+        for (t in listOf("Звонки", "Перевод", "Записи", "Языки", "Журнал")) rule.onNodeWithText(t).assertExists()
+        rule.onNodeWithText("Модели").assertDoesNotExist()
+        rule.onNodeWithText("Скорость").assertDoesNotExist()
+        rule.onNodeWithText("Языки").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Какая модель что делает").assertExists()
-        save("settings-models-page")
+        rule.onNodeWithText("Наборы языков переводчика").assertExists()
+        save("settings-languages-page")
     }
     @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
     @Test fun settingsCalls() { shot("settings-calls", ready(), "settings/calls"); rule.onNodeWithText("Автозапуск на звонке").assertExists() }
-    @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Второй перевод").assertExists() }
+    @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
 
     /** The journal: one tap to Downloads. */
@@ -308,92 +274,42 @@ class ScreensTest {
         rule.onNodeWithText("Сохранить журнал").assertDoesNotExist()
     }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
-    @Test fun settingsModelsXl() = shot("settings-models-xl", catalog(), SETTINGS_MODELS, font = 2f)
+    @Test fun settingsModelsXl() = shot("settings-models-xl", packs(), SETTINGS_MODELS, font = 2f)
 
-    /** 0.19.0: the catalog with one model downloaded, one downloading; a speed test. */
-    private fun catalog() = ready().apply {
-        downloaded += "milmmt-1b-q8"
-        models["milmmt-1b-q8"] = ModelUi("Скачана, 1,1 ГБ", "Удалить", null, true)
-        models["milmmt-4b-q4km"] = ModelUi("Скачано 1,2 ГБ из 2,5 ГБ (48 %)", "Стоп", .48f, false)
-        models["gemma4-e4b-q4km"] = ModelUi("Не скачана, 5,0 ГБ", "Скачать", null, false)
-        benchLine = "MiLMMT-1B 8 бит (шортлист русский, угадывание вкл): 31,2 ток/с · 32 мс/токен · 1,48 ток/проход · первый токен 180 мс · 40 вызовов, 612 токенов, 26 с"
-        benchWhich = "speed"
-        benchHistory += "30.11 18:40 " + benchLine
+    /** 0.20.0: Hebrew downloaded, Russian not yet. */
+    private fun packs() = ready().apply {
+        downloaded += "he"
+        models["he"] = ModelUi("Скачан, 22 МБ", "Удалить", null, true)
+        models["ru"] = ModelUi("Не скачан, 69 МБ", "Скачать", null, false)
+        speechPack = ModelUi("Загружены (670 МБ)", null, null, true)
     }
 
-    /** The models we use; the spare ones and «Разбор звонка» are gone (0.19.4): their files are «Файлы прошлых моделей». */
-    @Test fun settingsCatalog() {
-        shot("settings-catalog", catalog(), SETTINGS_MODELS)
-        rule.onNodeWithText("MiLMMT-4B Q4_K_M").performScrollTo()
-        save("settings-catalog-2")
-        rule.onNodeWithText("MiLMMT-4B Q6_K").assertDoesNotExist()
-        rule.onNodeWithText("Qwen3.5-4B Q4_K_M").assertDoesNotExist()
-        rule.onNodeWithText("Gemma 4 E2B Q4_K_M").assertDoesNotExist()
-        rule.onNodeWithText("Разбор звонка").assertDoesNotExist()
-    }
-    /** «Память»: what is in memory now, and «Выгрузить все модели» is always there and reaches the actions (0.19.3). */
-    @Test fun memoryBlock() {
-        val st = catalog().apply { memLine = "Сейчас в памяти: распознавание и MiLMMT-1B 8 бит. Приложение 1,1 ГБ, свободно на телефоне 5,8 ГБ из 16,0 ГБ" }
-        val got = mutableListOf<String>()
-        val acts = object : AppActions by actions { override fun unloadAll() { got += "unload" } }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
-        rule.onNodeWithText("Выгрузить все модели").performScrollTo().performClick()
-        assertEquals(listOf("unload"), got)
-        save("settings-memory")
-    }
-    @Test fun settingsSpeed() {
-        shot("settings-speed", catalog(), "settings/speed")
-        rule.onNodeWithText("Скорость модели").assertExists()
-        rule.onAllNodesWithText("MiLMMT-1B 8 бит")[0].assertExists()   // its shortlist
-    }
-
-    /** 0.19.3 (Igor 01.12): the tests are cards with their own result; the past ones are folded until opened. */
-    @Test fun pastSpeedTestsFolded() {
-        val st = catalog().apply { benchHistory += "29.11 10:00 MiLMMT-1B 8 бит: 28,0 ток/с" }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "settings/speed") } }
-        rule.onNodeWithText("Прошлые замеры: 2").performScrollTo().assertExists()
-        rule.onNodeWithText("29.11 10:00 MiLMMT-1B 8 бит: 28,0 ток/с").assertDoesNotExist()
-        rule.onNodeWithText("Прошлые замеры: 2").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("29.11 10:00 MiLMMT-1B 8 бит: 28,0 ток/с").assertExists()
-        save("settings-speed-open")
-    }
-
-    /** 0.19.1.1 (Igor 30.11): a menu stays open while the screen is redrawn each second, and its choice reaches the actions. */
-    @Test fun dropdownStaysOpen() {
-        val st = catalog()
+    /** 0.20.0 (Igor 06.12): a set is downloaded and deleted on the languages page; deleting asks first. */
+    @Test fun languageSets() {
+        val st = packs()
         val got = mutableListOf<String>()
         val acts = object : AppActions by actions {
-            override fun chooseModel(task: String, id: String) { got += "$task $id" }
+            override fun modelAction(id: String) { got += "get $id" }
+            override fun deleteModel(id: String) { got += "delete $id" }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
-        rule.onNodeWithText("Перевод во время звонка").performScrollTo().performClick()
+        rule.onNodeWithText("Иврит").assertExists()
+        rule.onNodeWithText("Скачать").performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("✓ MiLMMT-1B 8 бит").assertExists()
-        repeat(3) { st.tick++; rule.waitForIdle() }
-        rule.onNodeWithText("✓ MiLMMT-1B 8 бит").assertExists().performClick()
-        assertEquals(listOf("live milmmt-1b-q8"), got)
-    }
-
-    @Test fun speedTestReachesTheActions() {
-        val st = catalog()
-        val got = mutableListOf<String>()
-        val acts = object : AppActions by actions {
-            override fun benchSpeed(id: String) { got += "bench $id" }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/speed") } }
-        // 0.19.4: KleidiAI always (Igor 01.12), no switch, no restart; no «Две модели сразу»
-        rule.onNodeWithText("KleidiAI").assertDoesNotExist()
-        rule.onNodeWithText("Перезапустить приложение").assertDoesNotExist()
-        rule.onNodeWithText("Две модели сразу").assertDoesNotExist()
-        rule.onAllNodesWithText("Замерить")[0].performScrollTo().performClick()
+        assertEquals(listOf("get ru"), got)
+        rule.onNodeWithText("Удалить").performScrollTo().performClick()
         rule.waitForIdle()
-        assertEquals(listOf("bench milmmt-1b-q8"), got)
+        assertEquals(listOf("get ru"), got)
+        rule.onNodeWithText("Удалить набор «Иврит»?").assertExists()
+        save("settings-languages-delete")
+        rule.onAllNodesWithText("Удалить")[1].performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("get ru", "delete he"), got)
     }
 
     @Test fun liveSpeed() {
-        shot("live-speed", inCall().apply { speedLine = "MiLMMT-1B 8 бит: 30,5 ток/с · 33 мс/токен · 1,52 ток/проход · первый токен 210 мс" }, "live")
-        rule.onNodeWithText("MiLMMT-1B 8 бит: 30,5 ток/с · 33 мс/токен · 1,52 ток/проход · первый токен 210 мс").assertExists()
+        shot("live-speed", inCall().apply { speedLine = "12 мс на перевод (до 40 мс), переводов: 85" }, "live")
+        rule.onNodeWithText("12 мс на перевод (до 40 мс), переводов: 85").assertExists()
     }
     @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists() }
     @Test fun setupDark() = shot("setup-dark", firstRun(), "setup", dark = true)

@@ -9,117 +9,123 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * One model of the catalog (0.19.0): a GGUF file at a pinned Hugging Face revision, its size and SHA-256, and the
- * task it is for. A new model is a new line in [Catalog.ALL], no other code.
+ * One file of a Bergamot model (Firefox's translator): the Remote Settings attachment Firefox downloads, its size and
+ * SHA-256 as Mozilla publishes them (records read 06.12.2026). `pair` is the direction, «heen» is Hebrew to English.
  */
-data class ModelSpec(
-    val id: String,
-    /** As the settings show it. */
-    val label: String,
-    /** "mt": MiLMMT, the translator's prompt (Translator.plainPrompt); "llm": an instruction model (Gemma: the second translation, «Замер подсказок»). */
-    val kind: String,
-    /** The tasks it may be chosen for: "live", "second". */
-    val tasks: Set<String>,
-    val repo: String,
-    val revision: String,
-    val file: String,
-    val size: Long,
-    val sha256: String,
-    /** One line for the settings: why this one. */
-    val note: String = "",
-) {
-    val url: String get() = "https://huggingface.co/$repo/resolve/$revision/$file"
-    val isTranslator: Boolean get() = kind == "mt"
-}
-
-object Catalog {
-    /** The tasks, in the order the settings show them, and since which version each one runs. */
-    val TASKS = listOf("live", "second")
-
-    fun taskTitle(task: String) = when (task) {
-        "live" -> "Перевод во время звонка"
-        else -> "Второй перевод после звонка"
-    }
-
-    // Revisions pinned 30.11.2026; sizes and SHA-256 from the Hugging Face API (LFS oid) of that revision.
-    val ALL = listOf(
-        ModelSpec("milmmt-1b-q8", "MiLMMT-1B 8 бит", "mt", setOf("live", "second"),
-            "mradermacher/MiLMMT-46-1B-v1.0-GGUF", "34df5efbe6592773ec168cc7b307728c08623472",
-            "MiLMMT-46-1B-v1.0.Q8_0.gguf", 1_069_305_536L, "e813418992ee1eae0d2859ca1a610b31ad19577078803aed4124dc9518f84b22",
-            "55,1 chrF++, 0,35 с на фразу (Mac, 30.11)"),
-        ModelSpec("milmmt-4b-q4km", "MiLMMT-4B Q4_K_M", "mt", setOf("live", "second"),
-            "mradermacher/MiLMMT-46-4B-v1.0-GGUF", "3d05b58ace3d89a89af0574cdc49c84567f33969",
-            "MiLMMT-46-4B-v1.0.Q4_K_M.gguf", 2_489_893_152L, "25424cbb5423afaa22b1b53bfb3d8aa116cfd84b5f8dcfa82363bfb3c4221ddf",
-            "62,0 chrF++ (+6,9 к 1B), 0,70 с на фразу (Mac, 30.11)"),
-        ModelSpec("gemma4-e4b-q4km", "Gemma 4 E4B Q4_K_M", "llm", setOf("second"),
-            "unsloth/gemma-4-E4B-it-GGUF", "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
-            "gemma-4-E4B-it-Q4_K_M.gguf", 4_977_171_584L, "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
-            "полнота фактов 85 %, 13 с на звонок (Mac, 30.11)"),
-    )
-
-    /** The model each task starts with (the plan of 30.11). */
-    val DEFAULTS = mapOf("live" to "milmmt-1b-q8", "second" to "milmmt-4b-q4km")
-
-    fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
-    fun byFile(name: String): ModelSpec? = ALL.firstOrNull { it.file == name }
-    fun forTask(task: String): List<ModelSpec> = ALL.filter { task in it.tasks }
-    val LIVE_DEFAULT: ModelSpec get() = byId(DEFAULTS.getValue("live"))!!
+data class PackFile(val pair: String, val name: String, val attachment: String, val size: Long, val sha256: String) {
+    val url: String get() = LangPacks.CDN + attachment
 }
 
 /**
- * The models live outside the APK, in the app's own external folder, so they can be downloaded by the app or copied
- * with `adb push` (README). Each file of [Catalog.ALL] is checked once (SHA-256) and marked `<file>.verified`.
+ * A language set (0.20.0, Igor 06.12: «скачивать и удалять наборы языков для Бергамот»): the two models between the
+ * language and English, because Mozilla trains every language only with English and Firefox translates through it.
+ * Hebrew to Russian takes he→en of the Hebrew set and en→ru of the Russian set. English needs no set.
+ */
+data class LangPack(val lang: String, val label: String, val files: List<PackFile>) {
+    val size: Long get() = files.sumOf { it.size }
+    val pairs: Set<String> get() = files.map { it.pair }.toSet()
+}
+
+object LangPacks {
+    const val CDN = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models/"
+
+    /** he↔en 1.0 (tiny, the only Hebrew models). */
+    val HE = LangPack("he", "Иврит", listOf(
+        PackFile("heen", "model.bin", "eb972efb-b367-4196-b695-ff7dc92272a6.bin", 17_141_051L, "7291cab3ec483b8cf524da96201fe947dca8c550132be21a06badeb946b5c079"),
+        PackFile("heen", "lex.bin", "f565a912-e45d-476c-a94d-c69ec0224b25.bin", 4_636_028L, "427c88732cb93b28d2a947cace79f62aabceb7d6f4438516e85994b14a73b68e"),
+        PackFile("heen", "vocab.spm", "b8975592-4c98-4b56-8111-83125b8200d1.spm", 845_177L, "45f5d413b9208c5f24340ab0e20a63604a572784d289baa2d788deea946f79a2"),
+        PackFile("enhe", "model.bin", "507ad0e2-1a10-419f-867c-04bb09c4566b.bin", 17_141_051L, "e37ac6e6f131704c85deb94a657aa20afbb44db2879f44aec9c33a34f4467587"),
+        PackFile("enhe", "lex.bin", "31eb1832-fdd0-41f2-91f6-355866dd4232.bin", 3_066_048L, "8795f4c5e19b4a196c9ed394c275a28a09e5ddbbf47ae16faa4446bf2b8bc7d9"),
+        PackFile("enhe", "vocab.spm", "bf209be5-23fb-476e-91dc-ad902de664a1.spm", 845_017L, "672b334afa84011200fdaee02c2fc7810910c35ae9ea7619be073c851703ce9e"),
+    ))
+
+    /** en→ru 2.1 (the Android build Firefox takes on a phone; measured 06.12 on 376 phrases) and ru→en 2.1. */
+    val RU = LangPack("ru", "Русский", listOf(
+        PackFile("enru", "model.bin", "db6b48bb-b563-4ea1-bbf4-b033fa9cc482.bin", 31_561_787L, "184cb5cda528eeefc0f75f5d0035d787b71d74af135e3c5608d01ae02ecfb920"),
+        PackFile("enru", "lex.bin", "e88cc45c-0e0b-45d3-a957-8d1ba3a9b5aa.bin", 2_774_540L, "4d91839726b960e70b6d05c53d0cffd16262832b1c0e1ea99d66f412dcc6a239"),
+        PackFile("enru", "vocab.spm", "568807dd-9620-4c4d-a0b5-d651d64c0ab0.spm", 904_455L, "56ee63e14e8cb926c394242adc3ed7cc602644c3d33058cff2ce2959d52a6258"),
+        PackFile("ruen", "model.bin", "20260901210056--9781ee2a-d15e-4fe8-893d-687193373fff--37b65106-c6cd-4ed2-a28e-3acd72725429.bin", 31_561_787L, "aa0efa194b3dbd2da129ba0b8db8ef139126cb0914e57072f62061294746f1e2"),
+        PackFile("ruen", "lex.bin", "20260901210100--fd808a7b-0081-427d-83a5-7043bdd97a87--215ca362-0436-495d-b89d-542187b696cb.bin", 4_397_908L, "c944e753f298bbdf6506388de7257fb48cbd12c83e2807e2c284fc323771895b"),
+        PackFile("ruen", "vocab.spm", "20260901210058--222363ca-4a98-48a9-9162-65acdffc2572--ba370dc8-709d-42cd-b68c-83b912bd3e38.spm", 952_371L, "de8af5f87e231ee4016cec4bb482e6b584cb1ca34dcb624fc7b8398f25bb35df"),
+    ))
+
+    val ALL = listOf(HE, RU)
+
+    fun byLang(lang: String): LangPack? = ALL.firstOrNull { it.lang == lang }
+
+    /** The sets a translation from `from` to `to` needs (through English). */
+    fun needed(from: String, to: String): List<LangPack> = listOf(from, to).filter { it != "en" }.distinct().mapNotNull { byLang(it) }
+
+    /** The sets the live translation of a call (Hebrew to Russian) needs. */
+    val LIVE: List<LangPack> get() = needed("he", "ru")
+}
+
+/**
+ * The language sets live outside the APK, in the app's external folder (bergamot/<pair>/), downloaded by the app from
+ * Mozilla's server and checked (SHA-256). A set is ready when all its files are there with their size and its
+ * `<lang>.verified` mark is written.
  */
 class ModelStore(context: Context) {
-    val folder: File = File(context.getExternalFilesDir(null), "models").apply { mkdirs() }
+    val folder: File = File(context.getExternalFilesDir(null), "bergamot").apply { mkdirs() }
+    /** The folder of the language models of 0.19 and before (MiLMMT, Gemma): only cleared out now. */
+    private val oldFolder: File = File(context.getExternalFilesDir(null), "models")
 
-    /** Download or check in progress, by model id; set `true` in [cancelled] to stop it. */
+    /** Download in progress, by language; set `true` in [cancelled] to stop it. */
     val cancelled = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-    fun file(m: ModelSpec) = File(folder, m.file)
-    private fun part(m: ModelSpec) = File(folder, m.file + ".part")
-    private fun verified(m: ModelSpec) = File(folder, m.file + ".verified")
+    fun dir(pair: String) = File(folder, pair)
+    fun file(f: PackFile) = File(dir(f.pair), f.name)
+    private fun part(f: PackFile) = File(dir(f.pair), f.name + ".part")
+    private fun mark(p: LangPack) = File(folder, p.lang + ".verified")
 
-    fun isReady(m: ModelSpec): Boolean = file(m).let { it.isFile && it.length() == m.size } && verified(m).isFile
+    fun isReady(p: LangPack): Boolean = mark(p).isFile && p.files.all { file(it).let { f -> f.isFile && f.length() == it.size } }
 
-    /** A copied file of the right size that has not been checked yet. */
-    fun needsCheck(m: ModelSpec): Boolean = file(m).let { it.isFile && it.length() == m.size } && !verified(m).isFile
+    fun ready(): List<LangPack> = LangPacks.ALL.filter { isReady(it) }
 
-    fun partialBytes(m: ModelSpec): Long = part(m).let { if (it.isFile) it.length() else 0L }
+    /** The directions whose models are here. */
+    fun pairs(): Set<String> = ready().flatMap { it.pairs }.toSet()
 
-    /** Checks the SHA-256 of a present file. `progress(done, total)`. */
-    fun verify(m: ModelSpec, progress: (Long, Long) -> Unit): Boolean {
-        val ok = Downloads.sha256(file(m), progress) == m.sha256
-        if (ok) verified(m).writeText(m.sha256) else verified(m).delete()
-        return ok
+    /** Bytes of the set already here (whole files and unfinished ones). */
+    fun downloadedBytes(p: LangPack): Long = p.files.sumOf { f ->
+        file(f).let { if (it.isFile && it.length() == f.size) f.size else 0L } + part(f).let { if (it.isFile) it.length() else 0L }
     }
 
-    /** Downloads with resume, then checks SHA-256. Throws on failure. */
-    fun download(m: ModelSpec, progress: (Long, Long) -> Unit) {
-        cancelled[m.id] = false
-        Downloads.fetch(m.url, m.size, m.sha256, file(m), { cancelled[m.id] == true }, progress)
-        verified(m).writeText(m.sha256)
-    }
-
-    /** Deletes the model's files (and an unfinished download); returns the bytes freed. Only on the owner's press. */
-    fun delete(m: ModelSpec): Long {
-        var freed = 0L
-        for (f in listOf(file(m), part(m), verified(m))) {
-            val bytes = f.length()
-            if (f.isFile && f.delete()) freed += bytes
+    /** Downloads the set's files (each resumable and checked) and marks it ready. Throws on failure. */
+    fun download(p: LangPack, progress: (Long, Long) -> Unit) {
+        cancelled[p.lang] = false
+        mark(p).delete()
+        var before = 0L
+        for (f in p.files) {
+            val dest = file(f)
+            dest.parentFile!!.mkdirs()
+            if (!(dest.isFile && dest.length() == f.size && Downloads.sha256(dest) { _, _ -> } == f.sha256)) {
+                val base = before
+                Downloads.fetch(f.url, f.size, f.sha256, dest, { cancelled[p.lang] == true }) { done, _ -> progress(base + done, p.size) }
+            }
+            before += f.size
+            progress(before, p.size)
         }
+        mark(p).writeText(p.files.joinToString("\n") { "${it.pair}/${it.name} ${it.sha256}" })
+    }
+
+    /** Deletes the set's files; returns the bytes freed. Only on the owner's press. */
+    fun delete(p: LangPack): Long {
+        mark(p).delete()
+        var freed = 0L
+        for (f in p.files) for (x in listOf(file(f), part(f))) {
+            val bytes = x.length()
+            if (x.isFile && x.delete()) freed += bytes
+        }
+        for (pair in p.pairs) dir(pair).delete()   // only if empty
         return freed
     }
 
-    /** Bytes the catalog's models take now (downloaded and partial). */
-    fun usedBytes(): Long = Catalog.ALL.sumOf { m -> (if (file(m).isFile) file(m).length() else 0L) + partialBytes(m) }
+    /** Bytes the language sets take now. */
+    fun usedBytes(): Long = LangPacks.ALL.sumOf { downloadedBytes(it) }
 
-    // ---- Files of earlier versions (Gemma LiteRT-LM, the NPU build, MiLMMT-1B Q4_0) ----
+    // ---- Files of the language models of 0.19 and before (MiLMMT-1B/4B, Gemma; 1–5 GB each) ----
 
-    private val kept: Set<String> get() = Catalog.ALL.flatMap { listOf(it.file, it.file + ".part", it.file + ".verified") }.toSet()
-
-    /** Files in the models folder that no model of the catalog uses. */
-    fun oldFiles(): List<File> = folder.listFiles()?.filter { it.isFile && it.name !in kept }.orEmpty()
+    fun oldFiles(): List<File> = oldFolder.listFiles()?.filter { it.isFile }.orEmpty()
 
     /** Deletes [oldFiles]; returns the bytes freed. Only on the owner's press of the button. */
     fun deleteOld(): Long {
@@ -128,13 +134,14 @@ class ModelStore(context: Context) {
             val bytes = f.length()
             if (f.delete()) freed += bytes
         }
+        oldFolder.delete()
         return freed
     }
 }
 
-/** Resumable, checked downloads of model files. */
+/** Resumable, checked downloads. */
 object Downloads {
-    /** Resumable download into `dest` through `dest.part`, checked against `sha`. */
+    /** Resumable download into `dest` through `dest.part`, checked against `sha`. `progress(done, size)`. */
     fun fetch(url: String, size: Long, sha: String, dest: File, cancelled: () -> Boolean, progress: (Long, Long) -> Unit) {
         val part = File(dest.parentFile, dest.name + ".part")
         var have = if (part.isFile) part.length() else 0L
@@ -155,7 +162,7 @@ object Downloads {
             progress(have, size)
             connection.inputStream.use { input ->
                 FileOutputStream(part, have > 0).use { output ->
-                    val buffer = ByteArray(1 shl 20)
+                    val buffer = ByteArray(1 shl 16)
                     var last = 0L
                     while (true) {
                         if (cancelled()) throw InterruptedException("Остановлено")
@@ -163,7 +170,7 @@ object Downloads {
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         have += read
-                        if (have - last > 8L shl 20) {
+                        if (have - last > 1L shl 20) {
                             last = have
                             progress(have, size)
                         }
@@ -173,8 +180,7 @@ object Downloads {
             connection.disconnect()
         }
         if (part.length() != size) throw IllegalStateException("Скачано ${part.length()} из $size байт")
-        val digest = sha256(part, progress)
-        if (digest != sha) {
+        if (sha256(part) { _, _ -> } != sha) {
             part.delete()
             throw IllegalStateException("Контрольная сумма не совпала, файл удалён")
         }
@@ -185,15 +191,15 @@ object Downloads {
     fun sha256(f: File, progress: (Long, Long) -> Unit): String {
         val md = MessageDigest.getInstance("SHA-256")
         RandomAccessFile(f, "r").use { raf ->
-            val buffer = ByteArray(4 shl 20)
+            val buffer = ByteArray(1 shl 20)
             var done = 0L
             while (true) {
                 val read = raf.read(buffer)
                 if (read < 0) break
                 md.update(buffer, 0, read)
                 done += read
-                if (done % (256L shl 20) < buffer.size) progress(done, f.length())
             }
+            progress(done, f.length())
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }

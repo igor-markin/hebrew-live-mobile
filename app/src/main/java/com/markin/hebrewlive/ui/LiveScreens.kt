@@ -209,7 +209,7 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
         }
-        // the translator's speed in this session (0.19.0): to compare KleidiAI, the shortlist and the guesses on the phone
+        // the translator's speed in this session
         if (s != null && state.speedLine.isNotEmpty())
             T(state.speedLine, 12.sp, p.muted, line = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
@@ -423,7 +423,6 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
     val name = actions.nameOf(s) ?: if (s.kind == "call") "Звонок" else "Микрофон"
     var menuOpen by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var compare by remember(id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Header(name, "${day(s.startMs)}, ${time(s.startMs)} · ${s.seconds / 60} мин ${s.seconds % 60} с", back = back) {
             IconBtn(Icons.Share, "Поделиться текстом") { actions.shareCall(id) }
@@ -451,15 +450,14 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             state.note?.let { T(it, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
             s.speed?.takeIf { !it.isEmpty }?.let { sp ->
-                T("Скорость перевода: ${com.markin.hebrewlive.Catalog.byId(sp.model)?.label ?: sp.model}, ${sp.switches()}. ${sp.line()}",
+                T("Скорость перевода: ${sp.line()}",
                     12.sp, p.muted, line = 17.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
-            SecondPanel(state, actions, s, compare) { compare = it }
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any }).sortedBy { it.first }
                 if (events.isEmpty()) T("В этом звонке ничего не перевелось.", 16.sp, p.muted)
                 for ((_, e) in events) when (e) {
-                    is History.Line -> HistoryCard(e, CallText.translation(s, e), if (compare) CallText.draft(s, e) else null, state.showHebrew, s.recording != null) { actions.play(id, e.at) }
+                    is History.Line -> HistoryCard(e, CallText.translation(s, e), null, state.showHebrew, s.recording != null) { actions.play(id, e.at) }
                     is History.Press -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.secondaryBox).padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         DigitBadge(e.digit, 28.dp, 14f, p.primary, p.onPrimary)
@@ -475,41 +473,6 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
         text = { Text("Удалятся перевод и запись этого звонка. Вернуть их будет нельзя.") },
         confirmButton = { TextButton({ confirm = false; actions.deleteCall(id); back() }) { Text("Удалить") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Оставить") } })
-}
-
-/**
- * The second translation (0.19.1): running now, done (its model and speed, and «Сравнить с 1B»), or a button to run
- * it. Only for a Russian translation with Hebrew in it.
- */
-@Composable
-private fun SecondPanel(state: AppState, actions: AppActions, s: History.Session, compare: Boolean, setCompare: (Boolean) -> Unit) {
-    val p = LocalPalette.current
-    if (s.target != "ru" || com.markin.hebrewlive.SecondPass.lines(s).isEmpty()) return
-    val label = com.markin.hebrewlive.Catalog.byId(s.second)?.label ?: s.second
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val chosen = com.markin.hebrewlive.Catalog.byId(actions.knob("model:second"))
-        when {
-            state.secondFor == s.id -> T("⏳ ${state.secondWhat}", 14.sp, p.primary, FontWeight.Medium, line = 20.sp)
-            s.secondDone && s.second.isNotEmpty() -> {
-                val took = if (s.secondSeconds > 0) " за ${s.secondSeconds.toInt()} с" else ""
-                T("Второй перевод: $label$took." + (s.secondSpeed?.takeIf { !it.isEmpty }?.let { " ${it.switches()}. ${it.line()}" } ?: ""),
-                    12.sp, p.muted, line = 17.sp)
-                if (s.lines.any { com.markin.hebrewlive.CallText.draft(s, it) != null })
-                    SwitchRow("Сравнить с 1B", "Под каждой фразой перевод во время звонка, где он другой", compare, onChange = setCompare)
-                else T("Перевод во время звонка совпал со вторым во всех фразах", 12.sp, p.muted, line = 17.sp)
-                // 0.19.1.7 (Igor 01.12): another model chosen since: translate again with it, without the live model
-                if (chosen != null && chosen.id != s.second)
-                    Btn("Второй перевод: ${chosen.label}", icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox,
-                        minHeight = 44.dp, size = 14.sp, enabled = state.secondFor == null && state.redoing == null) { actions.secondPass(s.id) }
-            }
-            else -> {
-                val part = s.lines.count { it.ru2.isNotBlank() }
-                if (part > 0) T("Второй перевод: $part из ${com.markin.hebrewlive.SecondPass.lines(s).size} фраз, остальное после", 12.sp, p.muted, line = 17.sp)
-                Btn("Второй перевод" + (chosen?.let { ": ${it.label}" } ?: ""), icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox, minHeight = 44.dp,
-                    size = 14.sp, enabled = state.secondFor == null && state.redoing == null) { actions.secondPass(s.id) }
-            }
-        }
-    }
 }
 
 /** What the call's text is: its language, transcript and translation, and the buttons to do each again. */

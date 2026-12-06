@@ -4,8 +4,8 @@
 
 Speech recognition and translation run on the phone. There is no cloud recognition or
 translation, no account, no analytics and no crash reporting. The only network traffic is
-downloading model files from Hugging Face: the translator on first start (about 1.1 GB)
-and, if you press the language-pack button, the English/Russian recognizer (about 670 MB).
+downloading model files when you press their buttons: the translator's language sets from Mozilla's
+server (Hebrew about 44 MB, Russian about 72 MB) and the English/Russian recognizer from Hugging Face (about 670 MB).
 
 ## What the app keeps on the phone
 
@@ -14,7 +14,7 @@ and, if you press the language-pack button, the English/Russian recognizer (abou
 | Transcripts, translations, timings, events (`*.jsonl`) | the app's own folder (`Android/data/com.markin.hebrewlive/files/sessions`) | every session |
 | Raw audio of a session (`*.wav`) | the same folder | on by default, a switch in settings |
 | Call recordings (Opus) | `Recordings/HebrewLive` in shared storage, or the app's folder if that fails | when recording is on |
-| Downloaded models | `Android/data/com.markin.hebrewlive/files/models` | after download |
+| Downloaded models | `Android/data/com.markin.hebrewlive/files/bergamot` (translator), `files/models` (recognizer) | after download |
 
 Call recordings in shared storage can be read by other apps that have access to your audio
 files. These records can contain very sensitive conversations even though the app never

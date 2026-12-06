@@ -9,14 +9,12 @@ import org.junit.Test
 class ForeignLiveTest {
     private class Model(private val answer: (String) -> String) : RawModel {
         val prompts = mutableListOf<String>()
-        override fun generateRaw(prompt: String, maxTokens: Int, bounds: IntArray?, upto: Int, onText: (String, Boolean) -> Boolean): String {
+        /** Each call as «from <language>», its source and the target, so the tests can tell the calls apart. */
+        override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String {
+            val names = mapOf("he" to "Hebrew", "ru" to "Russian", "en" to "English")
+            val prompt = "Translate this from ${names[from]} to ${names[to]}:\n${names[from]}: $text\n${names[to]}:"
             synchronized(prompts) { prompts += prompt }
-            var whole = ""
-            for (w in answer(prompt).split(" ")) {
-                whole = if (whole.isEmpty()) w else "$whole $w"
-                if (!onText(whole, false)) return whole
-            }
-            return whole
+            return answer(prompt).split(" ").drop(forced.split(" ").count { it.isNotEmpty() }).joinToString(" ")
         }
 
         override fun lastCallInfo(): Map<String, Any?> = mapOf("stop" to "eos")
@@ -25,7 +23,7 @@ class ForeignLiveTest {
     private val cards = linkedMapOf<Int, Card>()
 
     private fun live(model: Model, clock: () -> Double): AppendLive {
-        val a = AppendLive(ClauseMt(model, { Vocabulary.EMPTY }) {}, object : AppendLive.Listener {
+        val a = AppendLive(ClauseMt(model) {}, object : AppendLive.Listener {
             override fun onCard(card: Card) { synchronized(cards) { cards[card.id] = card } }
             override fun trace(event: String, fields: Map<String, Any?>) {}
         }, now = clock)
