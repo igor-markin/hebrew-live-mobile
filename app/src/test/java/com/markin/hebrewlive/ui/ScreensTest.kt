@@ -153,7 +153,7 @@ class ScreensTest {
     }
     @Test fun debugHasMemoryAndSpace() {
         shot("debug-memory", languages().apply { session = null; oldBytes = 1L; oldLine = "Файлы старых моделей (MiLMMT, Gemma): 1, 0,6 ГБ" }, "debug")
-        for (t in listOf("Память", "Место", "Удалить старые модели", "Распознавание английского и русского", "Голос в звонок (проба)", "Звонок через приложение"))
+        for (t in listOf("Память", "Место", "Удалить старые модели", "Распознавание английского и русского", "Голос в звонок (проба)", "Через приложение: трубка"))
             rule.onNodeWithText(t).performScrollTo().assertExists()
         for (t in listOf("Ждать слово", "Пауза в речи")) rule.onNodeWithText(t).assertDoesNotExist()
     }

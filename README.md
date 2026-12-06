@@ -76,6 +76,13 @@ shell process, relays the other side (`getCallDownlinkExtractionAudioRecord`) to
 microphone to the app, while «В звонок 1» still injects into the uplink. It ends with the call, after 10 minutes, with
 «Звонок как обычно», or with the shell process (the mode request dies with its binder). Journal: `call_voice_redirect`.
 
+Call at 12:20 (0.21.1.0): the mode became CALL_REDIRECT, the other side heard only the Hebrew phrase and not Igor. But
+Igor heard nothing from the earpiece, the app's session ended on the new mode (fixed in 0.21.1.1: `inCall` counts mode
+5), and at 12:27 the call ended while redirected and the mode stayed until the shell process died (a read() waiting for a
+downlink that never came). 0.21.1.2: a watchdog asks Telecom every 0.5 s and gives the mode back; the relay goes to the
+earpiece («Через приложение: трубка») or the loudspeaker as media («…: динамик»), and logs the other side's level and
+the route every second (logcat `HebrewLiveCall`).
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

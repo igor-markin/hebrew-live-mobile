@@ -110,11 +110,11 @@ class CallVoice(private val context: Context) {
     }
 
     /** Call through the app on or off ([ICallAudio.redirect]). */
-    fun redirect(on: Boolean): String {
+    fun redirect(on: Boolean, out: Int = 0): String {
         val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
-        val out = runCatching { s.redirect(on) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
-        Trace.event("call_voice_redirect", "on" to on, "result" to out)
-        return out
+        val res = runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
+        Trace.event("call_voice_redirect", "on" to on, "out" to out, "result" to res)
+        return res
     }
 
     fun micLevel(): String {

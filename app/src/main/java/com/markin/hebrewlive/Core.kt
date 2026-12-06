@@ -494,7 +494,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "mute_on" -> busy("Микрофон выключен") { callVoice.micMute(true) }
             "mute_off" -> busy("Микрофон включён") { callVoice.micMute(false) }
             "level" -> busy("Уровень микрофона за 2 с") { callVoice.micLevel() }
-            "redirect_on" -> busy("Звонок через приложение") { callVoice.redirect(true) }
+            "redirect_on" -> busy("Через приложение, трубка") { callVoice.redirect(true, 0) }
+            "redirect_speaker" -> busy("Через приложение, динамик") { callVoice.redirect(true, 1) }
             "redirect_off" -> busy("Звонок как обычно") { callVoice.redirect(false) }
         }
     }

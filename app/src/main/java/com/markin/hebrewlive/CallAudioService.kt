@@ -257,13 +257,14 @@ class CallAudioService() : ICallAudio.Stub() {
 
     // ---- call through the app (probe 0.21.1) ------------------------------------------------------------------
 
-    /** The relay of the other side's voice to the earpiece while the call is redirected; null when not. */
+    /** The relay of the other side's voice to Igor while the call is redirected; null when not. */
     @Volatile private var relay: Thread? = null
     @Volatile private var relayOn = false
     @Volatile private var relayLine = ""
+    @Volatile private var relayRecord: AudioRecord? = null
 
     @SuppressLint("MissingPermission")
-    override fun redirect(on: Boolean): String = withShellIdentity {
+    override fun redirect(on: Boolean, out: Int): String = withShellIdentity {
         ShellEnv.prepare()
         synchronized(this) {
             if (!on) {
@@ -273,6 +274,7 @@ class CallAudioService() : ICallAudio.Stub() {
             if (relay != null) return@withShellIdentity "уже вкл: mode ${audio.mode}; $relayLine"
             val before = audio.mode
             if (before != AudioManager.MODE_IN_CALL && before != MODE_CALL_REDIRECT) return@withShellIdentity "нет звонка (mode $before)"
+            if (!callOn()) return@withShellIdentity "нет звонка (Telecom)"
             val interceptable = runCatching {
                 AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) as Boolean
             }.getOrElse { return@withShellIdentity "interceptable: ${describe(it)}" }
@@ -292,32 +294,66 @@ class CallAudioService() : ICallAudio.Stub() {
                 runCatching { audio.mode = AudioManager.MODE_NORMAL }
                 return@withShellIdentity "downlink: ${describe(e)}; mode ${audio.mode}"
             }
+            // out 0: the earpiece as a voice call; 1: the loudspeaker as media (Pixel 06.12 12:27: with 0 Igor heard
+            // nothing though the other side's level was -27 dBFS)
             val track = try {
-                AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(if (out == 0) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                AudioTrack.Builder().setAudioAttributes(attrs)
                     .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), rate / 5 * 2))
-                    .build()
+                    .build().also { t ->
+                        if (out == 1) audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                            .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { t.setPreferredDevice(it) }
+                    }
             } catch (e: Throwable) {
                 record.release()
                 runCatching { audio.mode = AudioManager.MODE_NORMAL }
-                return@withShellIdentity "earpiece: ${describe(e)}; mode ${audio.mode}"
+                return@withShellIdentity "output: ${describe(e)}; mode ${audio.mode}"
             }
             relayOn = true
+            relayRecord = record
             relayLine = "запускается"
             relay = Thread({ relayLoop(record, track, rate) }, "call-redirect").also { it.start() }
+            // A blocked read() must not keep the mode when the call ends (Pixel 06.12 12:27: the call ended while
+            // redirected and the mode stayed CALL_REDIRECT until the process died): the watchdog does not read.
+            Thread({ watchdog() }, "call-redirect-watch").start()
             Thread.sleep(1500)
-            "вкл: mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}; $relayLine"
+            "вкл (${if (out == 0) "трубка" else "динамик"}): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
+                "громкость звонка ${audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}; $relayLine"
         }
     }
 
+    /** Telecom says a call is on; true when it cannot tell, so a failure never cuts a call short. */
     @SuppressLint("MissingPermission")
-    private fun relayLoop(record: AudioRecord, track: AudioTrack, rate: Int) {
-        val telecom = runCatching { ShellContext.instance.getSystemService(android.telecom.TelecomManager::class.java) }.getOrNull()
+    private fun callOn(): Boolean = try {
+        ShellContext.instance.getSystemService(android.telecom.TelecomManager::class.java).isInCall
+    } catch (e: Throwable) {
+        Log.w(TAG, "isInCall", e)
+        true
+    }
+
+    private fun watchdog() {
         val until = System.nanoTime() + 10 * 60 * 1_000_000_000L
+        while (relayOn) {
+            Thread.sleep(500)
+            if (!relayOn) return
+            val why = when {
+                !callOn() -> "звонок кончился"
+                System.nanoTime() > until -> "10 минут"
+                else -> null
+            } ?: continue
+            Log.i(TAG, "redirect watchdog: $why")
+            relayLine = "останавливаю: $why"
+            synchronized(this) { stopRelayLocked() }
+            return
+        }
+    }
+
+    private fun relayLoop(record: AudioRecord, track: AudioTrack, rate: Int) {
         val buf = ShortArray(rate / 50)
         var frames = 0L
         var sum = 0.0
@@ -328,12 +364,13 @@ class CallAudioService() : ICallAudio.Stub() {
         try {
             record.startRecording()
             track.play()
-            relayLine = "downlink ${record.recordingState == AudioRecord.RECORDSTATE_RECORDING}, earpiece ${track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?"}"
+            relayLine = "downlink ${record.recordingState == AudioRecord.RECORDSTATE_RECORDING}, выход ${track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?"}"
             while (relayOn) {
                 val got = record.read(buf, 0, buf.size)
                 if (got < 0) { why = "downlink read $got"; break }
                 if (got == 0) { Thread.sleep(5); continue }
-                track.write(buf, 0, got)
+                val w = track.write(buf, 0, got)
+                if (w < 0) { why = "write $w"; break }
                 frames += got
                 for (i in 0 until got) sum += buf[i].toDouble() * buf[i]
                 n += got
@@ -343,13 +380,11 @@ class CallAudioService() : ICallAudio.Stub() {
                     val rms = Math.sqrt(sum / maxOf(n, 1)) / 32768.0
                     val db = if (rms > 0) 20 * Math.log10(rms) else -120.0
                     loudest = maxOf(loudest, db)
-                    relayLine = String.format(java.util.Locale.US, "собеседник %.1f dBFS, %.1f с передано в динамик %s",
-                        db, frames.toDouble() / rate, track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?")
+                    relayLine = String.format(java.util.Locale.US, "собеседник %.1f dBFS, %.1f с передано, выход %s, track %d",
+                        db, frames.toDouble() / rate, track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?", track.playState)
                     Log.i(TAG, "redirect: $relayLine")
                     sum = 0.0
                     n = 0
-                    if (now > until) { why = "10 минут"; break }
-                    if (telecom != null && runCatching { !telecom.isInCall }.getOrDefault(false)) { why = "звонок кончился"; break }
                 }
             }
         } catch (e: Throwable) {
@@ -363,15 +398,18 @@ class CallAudioService() : ICallAudio.Stub() {
             relayLine = String.format(java.util.Locale.US, "закончено (%s), %d с, собеседник громче всего %.1f dBFS за секунду", why, frames / rate, loudest)
             Log.i(TAG, "redirect ended: $relayLine")
             relayOn = false
+            relayRecord = null
             relay = null
         }
     }
 
     private fun stopRelayLocked() {
         relayOn = false
+        // wakes a read() that waits for a downlink that no longer comes
+        runCatching { relayRecord?.stop() }
         relay?.join(1500)
         relay = null
-        // the mode back to the dialer even if the relay never started
+        // the mode back to the dialer even if the relay never started or hangs
         runCatching { audio.mode = AudioManager.MODE_NORMAL }
     }
 
