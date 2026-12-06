@@ -159,6 +159,11 @@ class CallAudioService() : ICallAudio.Stub() {
             return@withShellIdentity "read: ${describe(e)}"
         }
         ShellEnv.prepare()
+        // Only during a call: outside one the call-assistant track's writes block for good and keep the in-call
+        // output busy (Pixel 06.12 11:28: pressed with no call, the track hung on until the process ended).
+        val mode = audio.mode
+        if (mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_IN_COMMUNICATION)
+            return@withShellIdentity "нет звонка (mode $mode)"
         val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
         val track: AudioTrack = try {
@@ -182,10 +187,16 @@ class CallAudioService() : ICallAudio.Stub() {
             if (track.state != AudioTrack.STATE_INITIALIZED) return@withShellIdentity "track not initialized"
             track.play()
             var written = 0
+            // never longer than the speech and 3 s more: a write that does not move ends the attempt
+            val until = System.nanoTime() + (data.size / 2 * 1_000_000_000L / rate) + 3_000_000_000L
             while (written < data.size) {
-                val n = track.write(data, written, minOf(8192, data.size - written))
-                if (n <= 0) return@withShellIdentity "write: $n after $written bytes"
+                val n = track.write(data, written, minOf(8192, data.size - written), AudioTrack.WRITE_NON_BLOCKING)
+                if (n < 0) return@withShellIdentity "write: $n after $written bytes"
                 written += n
+                if (n == 0) {
+                    if (System.nanoTime() > until) return@withShellIdentity "write stalled after $written of ${data.size} bytes, mode ${audio.mode}"
+                    Thread.sleep(10)
+                }
             }
             val routed = track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?"
             // let the tail play out
