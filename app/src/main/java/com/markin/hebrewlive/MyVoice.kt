@@ -363,8 +363,9 @@ class MyVoice(
 
     companion object {
         /** «Я говорю через помощника с искусственным интеллектом, который переводит наш разговор. Возможны задержки на секунду-две.» */
-        const val INTRO = "אני מדבר דרך עוזר בינה מלאכותית שמתרגם את השיחה שלנו. ייתכנו עיכובים של שנייה או שתיים."
-        const val INTRO_RU = "Предупреждение: говорю через помощника с ИИ, который переводит разговор; возможны задержки на секунду-две"
+        // as short as it can be (0.23.4, Igor 06.12: «фраза-приветствие при включении иврита должна быть максимально короткой»)
+        const val INTRO = "אני מדבר דרך מתרגם."
+        const val INTRO_RU = "Я говорю через переводчика."
         /** Seconds of silence after my words that send the phrase in «Перевожу». */
         const val PAUSE = 0.8f
         /** A microphone source with no sound for this long is replaced by the next one. */

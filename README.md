@@ -105,8 +105,7 @@ the shell process (`ICallAudio.startMine`, VOICE_COMMUNICATION, else VOICE_RECOG
 a man) goes in as an address in front of the English, «Madam,» or «Sir,», and its Hebrew is cut off (`MyText.kt`,
 after Moryossef et al. 2019). Measured on the tiny en→he model (host build, 12 phrases): «I told her:» changed nothing,
 «Madam,» gave the feminine in all 10 phrases with a gender. The first switch of a call says a ready warning
-(`MyVoice.INTRO`: «I speak through an AI assistant that translates our conversation; there may be delays of a second
-or two»). The relay prefers connected headphones to the loudspeaker. Journal: `my_voice_*`.
+(`MyVoice.INTRO`, as short as it can be since 0.23.4: «אני מדבר דרך מתרגם.», «I speak through a translator»). The relay prefers connected headphones to the loudspeaker. Journal: `my_voice_*`.
 
 First try on 0.22.0 (13:26): the microphone from the shell process as VOICE_COMMUNICATION gave nothing but silence
 (−90 dBFS) while the call went through the app, and came alive the moment it stopped; Vosk heard empty phrases, so
