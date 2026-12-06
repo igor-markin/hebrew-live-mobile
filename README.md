@@ -141,8 +141,8 @@ ends cut, −20 dBFS RMS, peaks under −2 dBFS; the voice (`me.json`, `me.wav`)
 through BlueTTS at 24 kHz into the same uplink track as the phone's voice; if BlueTTS fails, the phone's voice says the
 phrase. The models are not in the APK: from a computer, into
 `/sdcard/Android/data/com.markin.hebrewlive/files/models/bluev3/` (`onnx/*`, `voices/*`,
-`frontend/renikud/model.int8.onnx`, about 0.6 GB). ONNX Runtime's Java API comes from `onnxruntime-android`; the native
-library is one copy for sherpa-onnx and BlueTTS (`pickFirsts`). Journal: `blue_load`, `blue_say`, `blue_record`,
+`frontend/renikud/model.int8.onnx`, about 0.6 GB). ONNX Runtime's Java API is `onnxruntime-android` 1.28.0's; its JNI
+library is relabelled to sherpa-onnx's ONNX Runtime 1.28.2, the one native copy (`scripts/ort_vers_patch.py`). Journal: `blue_load`, `blue_say`, `blue_record`,
 `blue_clone`.
 
 ## Translator: Bergamot (0.20.0)

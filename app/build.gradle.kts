@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 82
-        versionName = "0.23.0-pixel"
+        versionCode = 83
+        versionName = "0.23.1-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {
@@ -96,9 +96,6 @@ android {
             useLegacyPackaging = true
             // sherpa-onnx's C++ API: nothing loads it (the Kotlin API is the jni library, ForeignAsr opens the C API).
             excludes += "**/libsherpa-onnx-cxx-api.so"
-            // ONNX Runtime comes twice: inside sherpa-onnx (1.28.2) and with onnxruntime-android (1.28.0, for BlueTTS).
-            // One copy serves both: each asks it for the C API of version 28 or lower.
-            pickFirsts += "**/libonnxruntime.so"
         }
         // BouncyCastle's Picnic tables (1.2 MB): the app signs only the adb key's RSA certificate (adb/Adb.kt).
         resources { excludes += "org/bouncycastle/pqc/crypto/picnic/**" }
@@ -119,8 +116,10 @@ tasks.named("preBuild") { dependsOn(copyVocabulary) }
 
 dependencies {
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
-    // BlueTTS and its G2P (0.23): their ONNX graphs through ONNX Runtime's Java API; the native library is sherpa's
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    // BlueTTS and its G2P (0.23): their ONNX graphs through ONNX Runtime's Java API 1.28.0 (onnxruntime-android's
+    // classes.jar; scripts/fetch-deps.sh). Its JNI library (src/main/jniLibs) is relabelled to the ONNX Runtime 1.28.2
+    // inside sherpa-onnx (scripts/ort_vers_patch.py), the one libonnxruntime.so in the APK.
+    implementation(files("libs/onnxruntime-android-1.28.0-classes.jar"))
     // Call audio without Shizuku: the app's own adb client over Wireless debugging (shell/ and adb/).
     // libadb-android is dual GPL-3.0-or-later OR Apache-2.0: we take Apache-2.0. It brings spake2-android (LGPL-3.0,
     // a separate .so) and BouncyCastle (MIT).

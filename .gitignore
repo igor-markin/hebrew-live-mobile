@@ -3,6 +3,8 @@ build/
 local.properties
 .cxx/
 app/libs/*.aar
+app/libs/*.jar
+app/src/main/jniLibs/
 app/src/main/assets/asr/
 third_party/
 *.apk
