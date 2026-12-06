@@ -605,6 +605,41 @@ private fun PackBlock(state: AppState, actions: AppActions) {
 
 // ---------------------------------------------------------------- Для отладки
 
+/**
+ * «Голос в звонок» (0.21.0 probe, Igor 06.12): the phone's Hebrew and Russian voices, each heard by Igor alone, and
+ * the Hebrew test phrase played into a running call two ways, with the microphone muted or not.
+ */
+@Composable
+private fun VoiceProbe(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    LaunchedEffect(Unit) { actions.voice("start") }
+    SectionTitle("Голос в звонок (проба)")
+    T(state.voiceLine.ifEmpty { "Загружаю голоса…" } + "\nВо время звонка: «В звонок» говорит собеседнику фразу на иврите. " +
+        "Спроси, слышит ли он её и слышит ли тебя, когда микрофон выключен.", 13.sp, p.muted, line = 18.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    if (state.heVoices.isNotEmpty()) ChoiceRow("Голос иврита", null, state.heVoice, state.heVoices.map { it to it }) { actions.voice("he", it) }
+    if (state.ruVoices.isNotEmpty()) ChoiceRow("Голос русского", null, state.ruVoice, state.ruVoices.map { it to it }) { actions.voice("ru", it) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val b = Modifier.weight(1f)
+            Btn("Послушать иврит", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("hear_he") }
+            Btn("Послушать русский", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("hear_ru") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val b = Modifier.weight(1f)
+            Btn("В звонок 1", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("call0") }
+            Btn("В звонок 2", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("call1") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val b = Modifier.weight(1f)
+            Btn("Выкл. мой микрофон", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("mute_on") }
+            Btn("Вкл. микрофон", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("mute_off") }
+        }
+        Btn("Уровень моего микрофона", Modifier.fillMaxWidth(), minHeight = 48.dp, size = 14.sp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("level") }
+        if (state.voiceResult.isNotEmpty()) T(state.voiceResult, 13.sp, p.text, line = 18.sp)
+    }
+}
+
 @Composable
 fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
     val p = LocalPalette.current
@@ -630,6 +665,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
             }
             PackBlock(state, actions)
+            VoiceProbe(state, actions)
             SectionTitle("Проверки")
             for ((name, title, hint) in listOf(
                 Triple("weekdays", "Дни недели", "День, которого нет в иврите, исправляется"),

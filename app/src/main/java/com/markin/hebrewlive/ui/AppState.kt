@@ -129,6 +129,13 @@ class AppState {
     /** The last journal save: where it went, or why not. */
     var logLine by mutableStateOf("")
     var version by mutableStateOf("")
+    /** «Голос в звонок» probe (0.21.0): the voices found, the chosen ones and the last result. */
+    var voiceLine by mutableStateOf("")
+    var voiceResult by mutableStateOf("")
+    var heVoices by mutableStateOf(emptyList<String>())
+    var ruVoices by mutableStateOf(emptyList<String>())
+    var heVoice by mutableStateOf("")
+    var ruVoice by mutableStateOf("")
 
     val ready: Boolean
         get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed && asrReady && translatorReady
@@ -136,6 +143,8 @@ class AppState {
 
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
 interface AppActions {
+    /** The «Голос в звонок» probe: start, he/ru (choose a voice, arg its name), hear_he, hear_ru, call0, call1, mute_on, mute_off, level. */
+    fun voice(action: String, arg: String = "") {}
     fun startMic() {}
     fun stopSession() {}
     fun togglePause() {}

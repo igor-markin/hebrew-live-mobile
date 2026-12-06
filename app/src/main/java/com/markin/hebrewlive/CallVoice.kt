@@ -1,0 +1,153 @@
+package com.markin.hebrewlive
+
+import android.content.Context
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import com.markin.hebrewlive.shell.ShellLink
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * The phone's own text-to-speech for a call (0.21.0 probe, Igor 06.12: «Я говорю на русском -> моментальный перевод на
+ * иврит и озвучка через TTS на иврите собеседнику. Мой голос оригинальный не слышит человек»).
+ *
+ * The probe answers three questions on the Pixel before the feature is built: which Hebrew and Russian voices the
+ * phone has (a male one for Igor), whether speech played by the shell process reaches the other side of a call, and
+ * whether muting the microphone keeps that speech while hiding Igor's voice and still lets the app hear him.
+ */
+class CallVoice(private val context: Context) {
+    @Volatile private var tts: TextToSpeech? = null
+    @Volatile var ready = false
+        private set
+    @Volatile var line = "Голоса ещё не загружены"
+        private set
+
+    /** Starts the phone's TTS engine; `done` on the main thread's caller side once it answered. */
+    fun start(done: () -> Unit) {
+        if (tts != null) return
+        tts = TextToSpeech(context) { status ->
+            ready = status == TextToSpeech.SUCCESS
+            line = if (ready) "Голоса: " + summary() else "TTS не запустился (код $status)"
+            Trace.event("tts_voices", "ok" to ready, "engine" to tts?.defaultEngine,
+                "he" to voices("he").map { describe(it) }, "ru" to voices("ru").map { describe(it) })
+            done()
+        }
+    }
+
+    /** The installed voices of `lang` ("he", "ru"), offline first. Hebrew is "he" or the old "iw". */
+    fun voices(lang: String): List<Voice> = runCatching {
+        tts?.voices.orEmpty().filter { v ->
+            val l = v.locale.language
+            l == lang || lang == "he" && l == "iw"
+        }.sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
+    }.getOrDefault(emptyList())
+
+    private fun summary(): String {
+        val he = voices("he")
+        val ru = voices("ru")
+        return "иврит ${he.size} (${he.count { !it.isNetworkConnectionRequired }} без сети), русский ${ru.size}"
+    }
+
+    private fun describe(v: Voice): String =
+        v.name + (if (v.isNetworkConnectionRequired) " · сеть" else "") + " · q${v.quality}" +
+            (v.features?.takeIf { it.isNotEmpty() }?.let { " · " + it.sorted().joinToString(",") } ?: "")
+
+    /** Plays `text` in `voice` to Igor only, as any app sound (to choose a voice by ear). */
+    fun hear(text: String, voice: String) {
+        val t = tts ?: return
+        t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it }
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hear")
+    }
+
+    /**
+     * Speaks `text` in `voice` into the call through the shell process ([ICallAudio.playToCall]); `how` 0 the uplink
+     * injection track, 1 a call-assistant track. Not on the main thread. Returns what happened, for the journal.
+     */
+    fun toCall(text: String, voice: String, how: Int): String {
+        val t = tts ?: return "TTS не запущен"
+        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it } ?: return "нет голоса $voice"
+        val file = File(context.cacheDir, "call-voice.wav")
+        file.delete()
+        val t0 = System.nanoTime()
+        val done = CountDownLatch(1)
+        var error = ""
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) {}
+            override fun onDone(id: String) = done.countDown()
+            @Deprecated("old API") override fun onError(id: String) { error = "synth error"; done.countDown() }
+            override fun onError(id: String, code: Int) { error = "synth error $code"; done.countDown() }
+        })
+        if (t.synthesizeToFile(text, Bundle(), file, "call") != TextToSpeech.SUCCESS) return "synthesizeToFile отказал"
+        if (!done.await(10, TimeUnit.SECONDS)) return "синтез не закончился за 10 с"
+        if (error.isNotEmpty()) return error
+        val synthMs = (System.nanoTime() - t0) / 1_000_000
+        val (offset, rate) = wavHeader(file) ?: return "не WAV: ${file.length()} байт"
+        val out = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            runCatching { s.playToCall(fd, offset, rate, how) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
+        }
+        val result = "синтез $synthMs мс; $out"
+        Trace.event("call_voice", "how" to how, "voice" to voice, "text" to text, "result" to result)
+        return result
+    }
+
+    fun micMute(on: Boolean): String {
+        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        val out = runCatching { s.micMute(on) }.getOrElse { "binder: ${it.message}" }
+        Trace.event("call_voice_mute", "on" to on, "result" to out)
+        return out
+    }
+
+    fun micLevel(): String {
+        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        val out = runCatching { s.micLevel(2000) }.getOrElse { "binder: ${it.message}" }
+        Trace.event("call_voice_level", "result" to out)
+        return out
+    }
+
+    fun close() {
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+    }
+
+    companion object {
+        /** «Hello, this is a test of the translation. Do you hear me well?» */
+        const val PROBE_HE = "שלום, זו בדיקה של התרגום. אתה שומע אותי טוב?"
+        const val PROBE_RU = "Здравствуйте, это проверка голоса. Вы меня хорошо слышите?"
+
+        /** (data offset, sample rate) of a 16-bit mono PCM WAV, or null. */
+        fun wavHeader(file: File): Pair<Int, Int>? = runCatching {
+            RandomAccessFile(file, "r").use { f ->
+                val head = ByteArray(minOf(f.length(), 4096L).toInt())
+                f.readFully(head)
+                wavHeader(head)
+            }
+        }.getOrNull()
+
+        fun wavHeader(b: ByteArray): Pair<Int, Int>? {
+            fun u32(i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8) or
+                ((b[i + 2].toInt() and 0xFF) shl 16) or ((b[i + 3].toInt() and 0xFF) shl 24)
+            fun u16(i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8)
+            if (b.size < 44 || String(b, 0, 4, Charsets.US_ASCII) != "RIFF" || String(b, 8, 4, Charsets.US_ASCII) != "WAVE") return null
+            var i = 12
+            var rate = 0
+            while (i + 8 <= b.size) {
+                val id = String(b, i, 4, Charsets.US_ASCII)
+                val size = u32(i + 4)
+                if (id == "fmt ") {
+                    if (u16(i + 8) != 1 || u16(i + 10) != 1 || u16(i + 22) != 16) return null
+                    rate = u32(i + 12)
+                }
+                if (id == "data") return if (rate > 0) (i + 8) to rate else null
+                i += 8 + size + (size and 1)
+            }
+            return null
+        }
+    }
+}

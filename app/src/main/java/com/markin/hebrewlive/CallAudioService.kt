@@ -7,8 +7,12 @@ import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
 import android.os.Binder
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -144,6 +148,102 @@ class CallAudioService() : ICallAudio.Stub() {
         }
     }
 
+    // ---- voice into the call (probe 0.21.0) ----------------------------------------------------------------------
+
+    private val audio: AudioManager get() = ShellContext.instance.getSystemService(AudioManager::class.java)
+
+    override fun playToCall(pcm: ParcelFileDescriptor, skip: Int, rate: Int, how: Int): String = withShellIdentity {
+        val data = try {
+            ParcelFileDescriptor.AutoCloseInputStream(pcm).use { it.skip(skip.toLong()); it.readBytes() }
+        } catch (e: Throwable) {
+            return@withShellIdentity "read: ${describe(e)}"
+        }
+        ShellEnv.prepare()
+        val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+        val track: AudioTrack = try {
+            if (how == 0) {
+                AudioManager::class.java.getMethod("getCallUplinkInjectionAudioTrack", AudioFormat::class.java)
+                    .invoke(audio, format) as AudioTrack
+            } else {
+                val attrs = AudioAttributes.Builder().apply {
+                    AudioAttributes.Builder::class.java.getMethod("setSystemUsage", Int::class.javaPrimitiveType)
+                        .invoke(this, USAGE_CALL_ASSISTANT)
+                }.setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), rate))
+                    .build()
+            }
+        } catch (e: Throwable) {
+            return@withShellIdentity "track ${if (how == 0) "injection" else "call_assistant"}: ${describe(e)}"
+        }
+        try {
+            if (track.state != AudioTrack.STATE_INITIALIZED) return@withShellIdentity "track not initialized"
+            track.play()
+            var written = 0
+            while (written < data.size) {
+                val n = track.write(data, written, minOf(8192, data.size - written))
+                if (n <= 0) return@withShellIdentity "write: $n after $written bytes"
+                written += n
+            }
+            val routed = track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?"
+            // let the tail play out
+            Thread.sleep(300L + (track.bufferSizeInFrames * 1000L / rate))
+            track.stop()
+            "ok: ${data.size / 2} frames at $rate Hz, routed $routed, mode ${audio.mode}, mic muted ${audio.isMicrophoneMute}"
+        } catch (e: Throwable) {
+            "play: ${describe(e)}"
+        } finally {
+            track.release()
+        }
+    }
+
+    override fun micMute(on: Boolean): String = withShellIdentity {
+        try {
+            ShellEnv.prepare()
+            audio.isMicrophoneMute = on
+            "mic muted ${audio.isMicrophoneMute}, mode ${audio.mode}"
+        } catch (e: Throwable) {
+            "mute: ${describe(e)}"
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun micLevel(ms: Int): String = withShellIdentity {
+        ShellEnv.prepare()
+        val rate = LiveEngine.RATE
+        val rec = try {
+            AudioRecord.Builder().setContext(ShellContext.instance).setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                .setBufferSizeInBytes(rate * 2).build()
+        } catch (e: Throwable) {
+            return@withShellIdentity "record: ${describe(e)}"
+        }
+        try {
+            rec.startRecording()
+            val buf = ShortArray(rate * ms / 1000)
+            var got = 0
+            while (got < buf.size) {
+                val n = rec.read(buf, got, buf.size - got)
+                if (n <= 0) break
+                got += n
+            }
+            var sum = 0.0
+            for (i in 0 until got) sum += buf[i].toDouble() * buf[i]
+            val rms = Math.sqrt(sum / maxOf(got, 1)) / 32768.0
+            val db = if (rms > 0) 20 * Math.log10(rms) else -120.0
+            val silenced = rec.activeRecordingConfiguration?.isClientSilenced
+            String.format(java.util.Locale.US, "mic %.1f dBFS over %d ms, silenced %s, muted %s", db, got * 1000 / rate, silenced, audio.isMicrophoneMute)
+        } catch (e: Throwable) {
+            "level: ${describe(e)}"
+        } finally {
+            runCatching { rec.stop() }
+            rec.release()
+        }
+    }
+
     override fun destroy() {
         stop()
         System.exit(0)
@@ -236,6 +336,8 @@ class CallAudioService() : ICallAudio.Stub() {
 
     companion object {
         private const val TAG = "HebrewLiveCall"
+        /** AudioAttributes.USAGE_CALL_ASSISTANT (SystemApi): audio of a call assistant, played into the call. */
+        private const val USAGE_CALL_ASSISTANT = 17
 
         /** The error with its causes, so a reflection failure says what actually went wrong. */
         fun describe(e: Throwable): String {

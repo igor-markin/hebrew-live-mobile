@@ -57,6 +57,18 @@ The 3 s default comes from a replay of a recorded call (below): with the desktop
 (each model's size, the files of 0.19 and before) and the English/Russian recognizer. The first run's setup has no
 test call; back and «Готово» go to Главная.
 
+## Voice into the call: probe (0.21.0)
+
+Igor 06.12: «Я говорю на русском -> моментальный перевод на иврит и озвучка через TTS на иврите собеседнику. Мой голос
+оригинальный не слышит человек». An ordinary app cannot play into a call or mute the call's microphone. The Pixel 10
+Pro XL (Android 17) has an `in-call-playback` output (AUDIO_OUTPUT_FLAG_INCALL_MUSIC) mixed into `telephony-tx` with the
+microphones, and the shell user holds CALL_AUDIO_INTERCEPTION, MODIFY_PHONE_STATE and MODIFY_AUDIO_ROUTING (dumpsys,
+06.12). «Для отладки → Голос в звонок (проба)» lists the phone's Hebrew and Russian voices (`CallVoice.kt`, journal
+`tts_voices`), plays each to Igor, and during a call speaks a Hebrew test phrase into it from the shell process
+(`ICallAudio.playToCall`: 1 = `AudioManager.getCallUplinkInjectionAudioTrack`, 2 = an AudioTrack of
+USAGE_CALL_ASSISTANT), mutes and unmutes the microphone and measures its level (`call_voice*` in the journal). Whether
+the other side hears the phrase, and not Igor, with the microphone muted is what the probe is for.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

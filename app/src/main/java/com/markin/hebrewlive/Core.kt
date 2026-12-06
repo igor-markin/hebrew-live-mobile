@@ -49,6 +49,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private val audio = app.getSystemService(AudioManager::class.java)
     val store = ModelStore(app)
     val pack = SpeechPack(app)
+    private val callVoice = CallVoice(app)
     @Volatile private var packBusy = false
     val calls = CallAudio(app)
     private val sessionsDir = File(app.getExternalFilesDir(null), "sessions")
@@ -462,6 +463,38 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val old = store.oldFiles()
         state.oldBytes = old.sumOf { it.length() }
         state.oldLine = if (old.isEmpty()) "Файлов старых моделей нет" else "Файлы старых моделей (MiLMMT, Gemma): ${old.size}, ${gb(state.oldBytes)}"
+    }
+
+    // ---------- «Голос в звонок» probe (0.21.0) ----------
+
+    override fun voice(action: String, arg: String) {
+        fun busy(what: String, work: () -> String) {
+            state.voiceResult = "$what…"
+            thread(name = "call-voice") {
+                val out = runCatching(work).getOrElse { "ошибка: ${it.message}" }
+                main.post { state.voiceResult = "$what: $out" }
+            }
+        }
+        when (action) {
+            "start" -> callVoice.start {
+                main.post {
+                    state.voiceLine = callVoice.line
+                    state.heVoices = callVoice.voices("he").map { it.name }
+                    state.ruVoices = callVoice.voices("ru").map { it.name }
+                    if (state.heVoice !in state.heVoices) state.heVoice = state.heVoices.firstOrNull().orEmpty()
+                    if (state.ruVoice !in state.ruVoices) state.ruVoice = state.ruVoices.firstOrNull().orEmpty()
+                }
+            }
+            "he" -> state.heVoice = arg
+            "ru" -> state.ruVoice = arg
+            "hear_he" -> callVoice.hear(CallVoice.PROBE_HE, state.heVoice)
+            "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
+            "call0" -> busy("В звонок, способ 1") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 0) }
+            "call1" -> busy("В звонок, способ 2") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 1) }
+            "mute_on" -> busy("Микрофон выключен") { callVoice.micMute(true) }
+            "mute_off" -> busy("Микрофон включён") { callVoice.micMute(false) }
+            "level" -> busy("Уровень микрофона за 2 с") { callVoice.micLevel() }
+        }
     }
 
     override fun cleanup() {

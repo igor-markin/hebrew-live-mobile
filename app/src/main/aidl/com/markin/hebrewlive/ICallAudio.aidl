@@ -23,6 +23,15 @@ interface ICallAudio {
     // this one goes on until the app ends it (destroy). "ok", or why not. Since versionCode 42: an older process
     // does not have it.
     String relaunch(String apk, int version) = 9;
+    // Voice into the call (0.21.0 probe, Igor 06.12: TTS in Hebrew to the other side, my own voice not heard).
+    // Plays 16-bit mono PCM at `rate` from `pcm` (after `skip` bytes) into the call's uplink: `how` 0 through
+    // AudioManager.getCallUplinkInjectionAudioTrack, 1 through an AudioTrack of USAGE_CALL_ASSISTANT. Returns what
+    // happened (route, frames, error). Blocks until played.
+    String playToCall(in ParcelFileDescriptor pcm, int skip, int rate, int how) = 10;
+    // Mutes or unmutes the microphone (AudioManager.setMicrophoneMute); returns the state after and the audio mode.
+    String micMute(boolean on) = 11;
+    // The microphone's level over `ms` (VOICE_RECOGNITION), in dBFS, and the audio route, for the probe.
+    String micLevel(int ms) = 12;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }
