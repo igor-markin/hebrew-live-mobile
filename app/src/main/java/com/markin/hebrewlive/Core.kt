@@ -712,15 +712,23 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val item = com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at, spokenRu(snap))
         val several = item != null && com.markin.hebrewlive.live.IvrMenu.presses(snap.hebrew, spokenRu(snap) ?: snap.russian) > 1
         val now = SystemClock.elapsedRealtime()
+        var repeat = false
         if (item != null && !several) {
             val before = menuSaid[item.digit]
             if (before != null && now - before < MENU_REPEAT_MS) {
                 Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item said ${now - before} ms ago", "digit" to item.digit.toString())
                 return
             }
+            // the menu's next round: short, «семь — представитель по ортодонтии», and dropped if a new phrase waits (0.24.7)
+            repeat = before != null
             menuSaid[item.digit] = now
         }
-        val say = if (several) ToMe(snap.id, ru) else ToMe(snap.id, item?.spoken ?: ru, item?.digit)
+        val text = when {
+            several || item == null -> ru
+            repeat -> com.markin.hebrewlive.live.IvrMenu.spokenDigit(item.digit) + (item.label.takeIf { it.isNotEmpty() }?.let { " — " + it.replaceFirstChar { c -> c.lowercaseChar() } } ?: "")
+            else -> item.spoken
+        }
+        val say = ToMe(snap.id, text, if (several) null else item?.digit, repeat)
         if (!meVoice.ready) return
         // while I hold «Рация» I talk: the phrase waits for the release (Igor 06.12 13:57: «голос перебивает меня»)
         if (myVoice.held) {
@@ -732,7 +740,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     /** One phrase for me: a card's Russian, or a menu item as said («девять — …») with its button. */
-    private data class ToMe(val card: Int, val text: String, val digit: Char? = null)
+    private data class ToMe(val card: Int, val text: String, val digit: Char? = null, val repeat: Boolean = false)
 
     /** When each menu button was last said to me (elapsedRealtime); a press or a new call clears it. Main thread only. */
     private val menuSaid = HashMap<Char, Long>()
@@ -749,7 +757,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val gender = LiveSettings.otherGender()
         val chosen = if (gender == "m") state.ruVoiceMale else state.ruVoice
         val voice = CallVoice.ruVoiceFor(chosen, gender, meVoice.voices("ru").map { it.name }) ?: return
-        meVoice.sayLocal(ru, voice, card, say.digit)
+        meVoice.sayLocal(ru, voice, card, say.digit, say.repeat)
         Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender, "menu" to say.digit?.toString())
     }
 

@@ -414,10 +414,15 @@ class AppendLive(
      */
     private fun waiting(c: Card, upto: Int): Boolean {
         if (c.langSet || c.lang != "he" || upto <= c.covered) return false
+        // a menu item («… הקישו 7») is the answering machine's Hebrew: it never waits (0.24.7)
+        if (c.button) return false
         val from = undecidedFrom() ?: return false
         val words = c.words.subList(c.covered, minOf(upto, c.words.size))
         if (words.isEmpty() || words.last().end < from - .3) return false
-        return hebrewScore(words.joinToString(" ") { it.text }) < Foreign.HEBREW_BELOW
+        // The whole card is judged, not its untranslated tail of 2–3 words, and below [Foreign.WAIT_BELOW] (0.24.7):
+        // in the call 06.12 18:25 every Hebrew window scored 0.73–0.78 against 0.8, so most cards waited up to
+        // [HOLD_MAX] for the check; the Russian ones scored 0.20–0.33.
+        return hebrewScore(c.words.subList(0, minOf(upto, c.words.size)).joinToString(" ") { it.text }) < Foreign.WAIT_BELOW
     }
 
     private fun remember(c: Card) {

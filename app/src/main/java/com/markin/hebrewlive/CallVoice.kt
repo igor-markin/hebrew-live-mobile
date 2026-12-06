@@ -116,62 +116,37 @@ class CallVoice(private val context: Context) {
      * 0.24.3 (Igor 06.12: «чиним длинные фразы», «меню не озвучивается и это устроено криво»):
      * - a long phrase is said in parts of up to [PART] characters; its rest waits like a phrase, so a newer one
      *   replaces it (the call of 06.12 16:27: a 270-character ad took 13 s, and the phrase after it waited 7 s);
-     * - a part said while another phrase waits, or a phrase that waited, is said at [CATCH_UP_RATE];
-     * - menu items are never dropped: those waiting are said together, first, «один — WhatsApp; два — запись».
+     * - a part said while another phrase waits, or a phrase that waited, is said faster.
+     *
+     * 0.24.7: the order and the rates are [LocalQueue]'s: first come, first said (menu items no longer jump ahead).
      */
-    private class Local(val card: Int, val text: String, val voice: String, val queuedNs: Long, val rest: List<String> = emptyList(),
-                        val menu: Boolean = false, val part: Int = 0)
-
     private val lock = Any()
-    /** The phrase the phone says now, and the one waiting after it. */
-    private var speaking: Local? = null
-    private var waiting: Local? = null
-    /** Menu items waiting, by button: said together before [waiting]. */
-    private val menuWaiting = linkedMapOf<Char, Local>()
-    private val byId = java.util.concurrent.ConcurrentHashMap<String, Local>()
+    /** What is said to Igor and what waits: [LocalQueue] (0.24.7). */
+    private val queue = LocalQueue().apply {
+        dropped = { w, why -> Trace.event("voice_to_me_dropped", "card" to w.card, "why" to why,
+            "chars" to (w.text.length + w.rest.sumOf { it.length + 1 }), "part" to w.part, "menu" to w.menu?.toString()) }
+    }
+    private val byId = java.util.concurrent.ConcurrentHashMap<String, LocalQueue.Item>()
 
     /** The phone speaks a [sayLocal] phrase now (or has one waiting). */
-    val speakingLocal: Boolean get() = synchronized(lock) { speaking != null || waiting != null || menuWaiting.isNotEmpty() }
+    val speakingLocal: Boolean get() = synchronized(lock) { queue.busy }
 
     /**
      * Speaks `text` in `voice` to Igor only (0.22.3: the other side's translation in Russian). Only on an instance of
-     * its own: [toCall] on the same engine would take its «done» for its own. `menuDigit`: the text is that menu item.
+     * its own: [toCall] on the same engine would take its «done» for its own. `menuDigit`: the text is that menu item;
+     * `repeat`: one said already in this call (0.24.7).
      */
-    fun sayLocal(text: String, voice: String, card: Int = -1, menuDigit: Char? = null) {
+    fun sayLocal(text: String, voice: String, card: Int = -1, menuDigit: Char? = null, repeat: Boolean = false) {
         val t = tts ?: return
         val now = System.nanoTime()
-        val next: Local
-        synchronized(lock) {
-            if (menuDigit != null) {
-                val l = Local(card, text, voice, now, menu = true)
-                if (speaking != null) {
-                    menuWaiting.remove(menuDigit)
-                    menuWaiting[menuDigit] = l
-                    return
-                }
-                next = l
-            } else {
-                val parts = parts(text)
-                val l = Local(card, parts.first(), voice, now, parts.drop(1))
-                if (speaking != null) {
-                    waiting?.let { w ->
-                        Trace.event("voice_to_me_dropped", "card" to w.card, "by" to card,
-                            "chars" to (w.text.length + w.rest.sumOf { it.length + 1 }), "part" to w.part)
-                    }
-                    waiting = l
-                    return
-                }
-                next = l
-            }
-            speaking = next
-        }
+        val item = if (menuDigit != null) LocalQueue.Item(card, text, voice, now, menu = menuDigit, repeat = repeat)
+        else parts(text).let { LocalQueue.Item(card, it.first(), voice, now, it.drop(1)) }
+        val next = synchronized(lock) { queue.add(item) } ?: return
         speakNow(t, next)
     }
 
-    private fun speakNow(t: TextToSpeech, l: Local) {
-        val waited = (System.nanoTime() - l.queuedNs) / 1_000_000
-        val behind = synchronized(lock) { waiting != null || menuWaiting.isNotEmpty() }
-        val rate = if (!l.menu && (behind || waited > CATCH_UP_AFTER_MS)) CATCH_UP_RATE else LOCAL_RATE
+    private fun speakNow(t: TextToSpeech, l: LocalQueue.Item) {
+        val rate = synchronized(lock) { queue.rate(l, System.nanoTime()) }
         t.voices?.firstOrNull { it.name == l.voice }?.let { t.voice = it }
         t.setSpeechRate(rate)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -179,7 +154,8 @@ class CallVoice(private val context: Context) {
                 val x = byId[id] ?: return
                 onLocalStart?.invoke(x.card, x.text, x.voice, rate, System.nanoTime())
                 Trace.event("voice_to_me_start", "card" to x.card, "waited_ms" to (System.nanoTime() - x.queuedNs) / 1_000_000,
-                    "chars" to x.text.length, "part" to x.part, "rest" to x.rest.size, "menu" to x.menu, "voice" to x.voice, "rate" to rate)
+                    "chars" to x.text.length, "part" to x.part, "rest" to x.rest.size, "menu" to (x.menu != null), "repeat" to x.repeat,
+                    "waiting" to synchronized(lock) { queue.waiting }, "voice" to x.voice, "rate" to rate)
             }
             override fun onDone(id: String) = finished(id, "done")
             @Deprecated("old API") override fun onError(id: String) = finished(id, "error")
@@ -195,20 +171,7 @@ class CallVoice(private val context: Context) {
     private fun finished(id: String, how: String) {
         val l = byId.remove(id) ?: return
         Trace.event("voice_to_me_end", "card" to l.card, "how" to how, "since_queued_ms" to (System.nanoTime() - l.queuedNs) / 1_000_000)
-        val next = synchronized(lock) {
-            if (speaking !== l) return
-            // the rest of a long phrase waits like a phrase: a newer one has replaced it already, or replaces it later
-            if (l.rest.isNotEmpty() && waiting == null) waiting = Local(l.card, l.rest.first(), l.voice, System.nanoTime(), l.rest.drop(1), part = l.part + 1)
-            speaking = when {
-                menuWaiting.isNotEmpty() -> {
-                    val items = menuWaiting.values.toList()
-                    menuWaiting.clear()
-                    Local(items.last().card, items.joinToString("; ") { it.text }, items.last().voice, items.first().queuedNs, menu = true)
-                }
-                else -> waiting.also { waiting = null }
-            }
-            speaking
-        }
+        val next = synchronized(lock) { queue.done(l, System.nanoTime()) }
         if (next != null && how != "stopped") tts?.let { speakNow(it, next) }
     }
 
@@ -258,7 +221,7 @@ class CallVoice(private val context: Context) {
 
     /** Stops what [sayLocal] is saying and drops the waiting phrases (Igor presses «Рация»). */
     fun stopLocal() {
-        synchronized(lock) { speaking = null; waiting = null; menuWaiting.clear() }
+        synchronized(lock) { queue.clear() }
         runCatching { tts?.stop() }
         byId.clear()
     }
@@ -340,11 +303,6 @@ class CallVoice(private val context: Context) {
         /** Google's Russian voices Igor chose by ear (06.12): a woman's and a man's. */
         const val RU_FEMALE = "ru-ru-x-star02-local"
         const val RU_MALE = "ru-ru-x-star05-local"
-        /** Speech rate of the translation said to Igor (0.24.1): 1.4× of the voice's own. */
-        const val LOCAL_RATE = 1.4f
-        /** Faster, while another phrase waits or for one that waited (0.24.3). */
-        const val CATCH_UP_RATE = 1.8f
-        const val CATCH_UP_AFTER_MS = 1500L
         /** The longest part of a long phrase said at once: ~4 s at 1.4× (0.24.3). */
         const val PART = 90
 
