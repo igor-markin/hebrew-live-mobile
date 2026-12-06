@@ -243,10 +243,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         return true
     }
 
-    /** Without a switch on screen (0.20.2): an old saved value would stay for good, so the default is used. */
-    private val FIXED = listOf("deadline", "pause")
-
     private fun restoreKnobs() {
+        // without a switch on screen (0.20.2) an old saved value would stay for good, so the default is used. A local
+        // list: restoreKnobs runs from init, before a property declared down here is set (0.20.2.0 crashed at start)
+        val FIXED = listOf("deadline", "pause")
         knobs.edit().apply { for (k in FIXED) remove("knob_$k") }.apply()
         for (name in LiveSettings.snapshot().keys - FIXED.toSet()) knobs.getString("knob_$name", null)?.let { LiveSettings.set(name, it) }
         Trace.event("settings", "changed" to null, "settings" to LiveSettings.snapshot())
