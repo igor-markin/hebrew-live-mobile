@@ -52,6 +52,8 @@ class MyVoice(
     @Volatile var held = false
     /** True while the phone speaks to me (the other side in Russian): my microphone is not listened to then. */
     @Volatile var quiet: () -> Boolean = { false }
+    /** Every block of my microphone as read (0.24.4: the call's recording of my side). */
+    @Volatile var onMic: ((ShortArray, Int) -> Unit)? = null
     /** The Hebrew voice for the other side: BlueTTS's «blue:…» or the phone's ([CallVoice.voices]); empty: the phone's first. */
     @Volatile var voiceName = ""
 
@@ -272,6 +274,7 @@ class MyVoice(
                     continue
                 }
                 if (n == 0) continue
+                onMic?.invoke(chunk, n)
                 var energy = 0.0
                 for (i in 0 until n) energy += chunk[i].toDouble() * chunk[i] / (32768.0 * 32768.0)
                 secEnergy += energy

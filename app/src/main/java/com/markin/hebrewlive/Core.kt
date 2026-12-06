@@ -52,6 +52,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private val callVoice = CallVoice(app)
     /** The phone's voice to me alone: the other side's translation in Russian (0.22.3); its own engine. */
     private val meVoice = CallVoice(app)
+    /** The Russian said to me, synthesized again for the recording (0.24.4): an engine of its own. */
+    private val recVoice = CallVoice(app)
+    /** The call's second recording: my microphone and the Russian said to me (0.24.4). */
+    @Volatile private var meTracks: TrackTimeline? = null
+    private val recSynth = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "rec-synth") }
     /** Cards of this call already said to me. */
     private val saidToMe = java.util.Collections.synchronizedSet(HashSet<Int>())
     @Volatile private var packBusy = false
@@ -81,6 +86,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val at = state.mineLines.indexOfFirst { it.id == line.id }
                 if (at >= 0) state.mineLines[at] = ui else state.mineLines.add(ui)
                 while (state.mineLines.size > 20) state.mineLines.removeAt(0)
+                // my phrase in the call's history (0.24.4): what I said in Russian and the Hebrew that went into the call
+                val s = session
+                if (s != null && s.kind == "call" && line.he != null && line.status != "говорю…" && line.status != "перевожу…") {
+                    val id = MINE_ID + line.id
+                    val h = History.Line(id, "me", (SystemClock.elapsedRealtime() - startedAt) / 1000.0, line.he, line.ru, true, "ru", line.ru)
+                    val i = s.lines.indexOfFirst { it.id == id && it.side == "me" }
+                    if (i >= 0) s.lines[i] = h.copy(at = s.lines[i].at) else s.lines += h
+                }
             }
         }
         override fun onPartial(text: String?) {
@@ -123,6 +136,27 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         readPrefs()
         state.history.addAll(history.all())
         engine.keepWav = prefs.getBoolean("debug_wav", true)
+        // 0.24.4: are the two sides of a recording kept apart on this phone? (at 16 kbit/s they were one)
+        thread(name = "recorder-check") {
+            Trace.event("recorder_check", "bit_rate" to Recorder.BIT_RATE, "result" to runCatching { Recorder.stereoCheck() }.getOrElse { "ошибка: $it" })
+        }
+        // 0.24.4: what is said to me goes into the call's history and its second recording
+        meVoice.onLocalStart = { card, text, voice, rate, atNs ->
+            main.post {
+                val s = session
+                if (s != null && s.kind == "call") s.voiced += History.Voiced((SystemClock.elapsedRealtime() - startedAt) / 1000.0, card, text)
+            }
+            meTracks?.let { tl ->
+                recSynth.execute {
+                    if (!recVoice.ready) {
+                        val came = java.util.concurrent.CountDownLatch(1)
+                        recVoice.start { came.countDown() }
+                        came.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    recVoice.synth16k(text, voice, rate)?.let { tl.put(1, atNs, it) }
+                }
+            }
+        }
         refreshAll()
         thread(name = "asr-load") {
             val ms = engine.warmUpRecognizer()
@@ -953,6 +987,15 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 state.session = state.session?.copy(recording = false)
                 state.note = "Запись не началась: ${r.error}"
             }
+            // the second file: my microphone (left) and the Russian said to me (right)
+            if (kind == "call") {
+                val r2 = Recorder(app, "HebrewLive-$id-me")
+                if (r2.start()) {
+                    val tl = TrackTimeline(r2)
+                    meTracks = tl
+                    myVoice.onMic = { block, n -> tl.put(0, System.nanoTime() - n * 1_000_000_000L / LiveEngine.RATE, block, n) }
+                } else Trace.event("recorder_me", "error" to r2.error)
+            }
         }
         engine.speed.reset()
         withTranslator()   // normally loaded already; a call waits for it while it loads
@@ -996,6 +1039,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         session = null
         val r = recorder
         recorder = null
+        val tl = meTracks
+        meTracks = null
+        myVoice.onMic = null
         val sec = second
         state.session = null
         state.partial = null
@@ -1016,6 +1062,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     s.peaksMe = if (r.hasRight) r.peaksRight() else ByteArray(0)
                     s.loudestDb = r.loudestDb
                 }.onFailure { Trace.error("recorder_finish", it) }
+                if (tl != null) runCatching {
+                    // after the Russian still being synthesized for it
+                    recSynth.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    s.recordingMe = tl.finish()?.toString()
+                }.onFailure { Trace.error("recorder_me_finish", it) }
             } else {
                 s.loudestDb = maxOf(s.loudestDb, engine.levelDb)
             }
@@ -1227,9 +1278,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val me = if (s.sides == "both") (transcribeSide(pcm.second, "me", 100_000, lang, stop) ?: return@thread)
                     .filter { line -> other.none { sameWords(line.original, it.original) } && !CallText.echo(line, other) } else emptyList()
                 main.post {
+                    // my phrases said through the app stay (0.24.4): no recording has their Russian
+                    val live = s.lines.filter { it.side == "me" && it.id >= MINE_ID }
                     s.lines.clear()
                     s.lines += other
-                    s.lines += me
+                    s.lines += me.filter { line -> live.none { line.at in it.at - 20.0..it.at + 2.0 } }
+                    s.lines += live
                     s.lines.sortBy { it.at }
                     s.lang = lang
                     s.transcript = "recording"
@@ -1420,14 +1474,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val heard = other ?: s.lines.filter { it.side != "me" }
                 // My channel also catches the other side from the loudspeaker (Pixel 28.11: my side «said» the
                 // answering machine's words): a line that repeats the other side is not mine.
+                // my phrases said through the app (0.24.4) are kept; the recording's right side repeats them in Hebrew
+                val live = s.lines.filter { it.side == "me" && it.id >= MINE_ID }
                 val me = if (s.sides == "both") (lines(pcm.second, "me", 100_000) ?: return@thread).filter { line ->
                     val echo = heard.any { sameWords(line.he, it.he) }
                     if (echo) Trace.event("me_echo", "id" to s.id, "at" to line.at)
-                    !echo
+                    !echo && live.none { line.at in it.at - 20.0..it.at + 2.0 }
                 } else emptyList()
                 main.post {
                     if (other != null) s.lines.removeAll { it.side == "other" }
-                    s.lines.removeAll { it.side == "me" }
+                    s.lines.removeAll { it.side == "me" && it.id < MINE_ID }
                     other?.let { s.lines += it }
                     s.lines += me
                     s.lines.sortBy { it.at }
@@ -1632,6 +1688,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val s = history.get(id) ?: return
         if (playerId == id) stopPlayer()
         s.recording?.let { Recorder.delete(app, it) }
+        s.recordingMe?.let { Recorder.delete(app, it) }
         history.delete(id)
         state.history.removeAll { it.id == id }
         Trace.event("history_delete", "id" to id)
@@ -1642,6 +1699,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         for (s in history.expired(state.keepDays)) {
             s.recording?.let { Recorder.delete(app, it) }
             s.recording = null
+            s.recordingMe?.let { Recorder.delete(app, it) }
+            s.recordingMe = null
             history.save(s)
             Trace.event("recording_expired", "id" to s.id)
         }
@@ -1710,6 +1769,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     companion object {
+        /** Ids of my phrases in a call's history (0.24.4), above the cards' and the second pass's. */
+        const val MINE_ID = 1_000_000
         /** My phrases with numbers, translated once at load (0.24.3): the journal's «mt_numbers_check». */
         val NUMBER_CHECKS = listOf(
             "Раз-два три-четыре пять-шесть семь восемь девять десять, как хорошо меня слышно?",

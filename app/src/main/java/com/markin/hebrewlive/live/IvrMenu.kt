@@ -70,7 +70,7 @@ class IvrMenu {
                     ?: PRESS_FIRST.find(t)?.takeIf { it.groupValues[2].isNotBlank() &&
                         t.substring(0, it.range.first).trim().trimEnd(',').lowercase() in setOf("", "пожалуйста") }?.groupValues?.get(1)?.firstOrNull()
                     ?: continue
-                return Item(digit, label(s, digit), "", cardId, at, label(s, digit, Int.MAX_VALUE))
+                return Item(digit, label(s, digit), "", cardId, at, label(s, digit, Int.MAX_VALUE, keepLead = true))
             }
             return null
         }
@@ -100,7 +100,7 @@ class IvrMenu {
             val subject = fixed.subList(0, maxOf(0, verb)).map { it.trim { c -> c in ".,?!…:;\"" } }
                 .dropWhile { it in HEBREW_LEAD }.dropLastWhile { it in HEBREW_LEAD }
             val sentence = lastSentenceWith(russian, digit)
-            return Item(digit, label(sentence, digit), subject.takeLast(6).joinToString(" "), cardId, at, label(sentence, digit, Int.MAX_VALUE))
+            return Item(digit, label(sentence, digit), subject.takeLast(6).joinToString(" "), cardId, at, label(sentence, digit, Int.MAX_VALUE, keepLead = true))
         }
 
         /** «הקישו 1 למוקד המידע»: the button first, its subject after it. */
@@ -112,7 +112,7 @@ class IvrMenu {
                 .filter { it.isNotEmpty() }.dropLastWhile { it in HEBREW_LEAD }
             if (subject.isEmpty()) return null
             val sentence = lastSentenceWith(russian, digit)
-            return Item(digit, label(sentence, digit), subject.take(6).joinToString(" "), cardId, at, label(sentence, digit, Int.MAX_VALUE))
+            return Item(digit, label(sentence, digit), subject.take(6).joinToString(" "), cardId, at, label(sentence, digit, Int.MAX_VALUE, keepLead = true))
         }
 
         /** The Russian sentence that names this digit, the whole text if none does. */
@@ -122,11 +122,12 @@ class IvrMenu {
         }
 
         /** «Чтобы получить ссылку на приложение, нажмите 5.» → «Получить ссылку на приложение». */
-        fun label(sentence: String, digit: Char, max: Int = MAX): String {
+        /** `keepLead`: «для …», «чтобы …» stay (0.24.4: said aloud, «девять — для перевода звонка…» is a sentence). */
+        fun label(sentence: String, digit: Char, max: Int = MAX, keepLead: Boolean = false): String {
             val s = sentence.trim().trimEnd('.', '!', '…', ' ')
             val before = PRESS_AFTER.find(s)?.takeIf { it.groupValues[2].firstOrNull() == digit }?.groupValues?.get(1)
             val after = PRESS_FIRST.find(s)?.takeIf { it.groupValues[1].firstOrNull() == digit }?.groupValues?.get(2)
-            var subject = listOfNotNull(before, after).map { clean(it) }.firstOrNull { it.isNotEmpty() } ?: return ""
+            var subject = listOfNotNull(before, after).map { clean(it, keepLead) }.firstOrNull { it.isNotEmpty() } ?: return ""
             if (subject.length > max) subject = subject.take(max).substringBeforeLast(' ') + "…"
             return subject.replaceFirstChar { it.uppercaseChar() }
         }
@@ -135,12 +136,12 @@ class IvrMenu {
          * Only the subject: without «пожалуйста», a press verb the translator left in («нажмите на информационный
          * центр, затем нажмите на 2», Maccabi 29.11) and a dangling «затем».
          */
-        private fun clean(text: String): String {
+        private fun clean(text: String, keepLead: Boolean = false): String {
             var t = text.trim()
             t = PLEASE.replace(t, "")
             t = VERB_LEAD.replace(t, "")
             t = THEN_TAIL.replace(t, "")
-            t = LEAD.replace(t.trim(), "")
+            if (!keepLead) t = LEAD.replace(t.trim(), "")
             return t.trim().trim(',', ':', '—', '–', '-', ' ', '«', '»', '"')
         }
 

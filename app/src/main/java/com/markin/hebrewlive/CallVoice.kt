@@ -177,6 +177,7 @@ class CallVoice(private val context: Context) {
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) {
                 val x = byId[id] ?: return
+                onLocalStart?.invoke(x.card, x.text, x.voice, rate, System.nanoTime())
                 Trace.event("voice_to_me_start", "card" to x.card, "waited_ms" to (System.nanoTime() - x.queuedNs) / 1_000_000,
                     "chars" to x.text.length, "part" to x.part, "rest" to x.rest.size, "menu" to x.menu, "voice" to x.voice, "rate" to rate)
             }
@@ -208,6 +209,39 @@ class CallVoice(private val context: Context) {
             speaking
         }
         if (next != null && how != "stopped") tts?.let { speakNow(it, next) }
+    }
+
+    /** A [sayLocal] phrase began to sound (0.24.4: the call's history and the recording of what I heard). */
+    @Volatile var onLocalStart: ((card: Int, text: String, voice: String, rate: Float, atNs: Long) -> Unit)? = null
+
+    /**
+     * `text` in `voice` at `rate` as 16 kHz PCM, not played (0.24.4: the Russian said to me, again, for the recording).
+     * Only on an instance of its own. Null when it fails.
+     */
+    fun synth16k(text: String, voice: String, rate: Float): ShortArray? {
+        val t = tts ?: return null
+        t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it }
+        t.setSpeechRate(rate)
+        val file = File.createTempFile("to-me", ".wav", context.cacheDir)
+        try {
+            val done = CountDownLatch(1)
+            var ok = true
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String) {}
+                override fun onDone(id: String) = done.countDown()
+                @Deprecated("old API") override fun onError(id: String) { ok = false; done.countDown() }
+                override fun onError(id: String, code: Int) { ok = false; done.countDown() }
+            })
+            if (t.synthesizeToFile(text, Bundle(), file, "rec") != TextToSpeech.SUCCESS) return null
+            if (!done.await(10, TimeUnit.SECONDS) || !ok) return null
+            val bytes = file.readBytes()
+            val (offset, from) = wavHeader(bytes) ?: return null
+            val n = (bytes.size - offset) / 2
+            val src = ShortArray(n) { i -> ((bytes[offset + 2 * i].toInt() and 0xFF) or (bytes[offset + 2 * i + 1].toInt() shl 8)).toShort() }
+            return resample(src, from, LiveEngine.RATE)
+        } finally {
+            file.delete()
+        }
     }
 
     /** Stops what [sayLocal] is saying and drops the waiting phrases (Igor presses «Рация»). */
@@ -324,6 +358,19 @@ class CallVoice(private val context: Context) {
         }
 
         /** `wanted` when the phone has it, else the first voice (or "" with none). */
+        /** Linear resampling, enough for a recording of speech. */
+        fun resample(src: ShortArray, from: Int, to: Int): ShortArray {
+            if (from == to || src.isEmpty()) return src
+            val n = (src.size.toLong() * to / from).toInt()
+            return ShortArray(n) { i ->
+                val x = i.toDouble() * from / to
+                val k = x.toInt().coerceAtMost(src.size - 1)
+                val f = x - k
+                val b = src[minOf(k + 1, src.size - 1)]
+                (src[k] * (1 - f) + b * f).toInt().toShort()
+            }
+        }
+
         fun pick(list: List<String>, wanted: String): String = if (wanted in list) wanted else list.firstOrNull().orEmpty()
 
         /**

@@ -608,7 +608,11 @@ private fun HistoryCard(l: History.Line, translation: String, draft: String?, sh
         val main = if (me) p.onSecondaryBox else p.text
         val second = if (me) p.onSecondaryBox else p.muted
         val original = l.original
-        if (translation.isNotBlank()) {
+        if (me && l.lang == "ru" && translation.isNotBlank()) {
+            // my phrase through the app (0.24.4): what I said, and the Hebrew that went into the call
+            T(original, (18 * scale).sp, main, line = (26 * scale).sp)
+            Text(translation, Modifier.fillMaxWidth(), color = second, fontSize = (15 * scale).sp, lineHeight = (22 * scale).sp, style = HebrewStyle)
+        } else if (translation.isNotBlank()) {
             T(translation, (18 * scale).sp, main, line = (26 * scale).sp)
             draft?.let { T("1B: $it", (14 * scale).sp, second, line = (20 * scale).sp) }
             if (original.isNotBlank() && (l.lang != "he" || showHebrew)) {

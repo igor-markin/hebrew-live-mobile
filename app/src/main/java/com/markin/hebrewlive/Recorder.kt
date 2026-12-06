@@ -15,8 +15,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The call recording: stereo, the other side on the left and me on the right, 16 kHz, Opus in an Ogg file
- * (MediaCodec + MediaMuxer, Android 10+); AAC in .m4a where the phone has no Opus encoder. About 1 MB in
- * 10 minutes. The file goes to Recordings/HebrewLive, or to the app's own folder if that fails.
+ * (MediaCodec + MediaMuxer, Android 10+); AAC in .m4a where the phone has no Opus encoder. About 2.4 MB in
+ * 10 minutes. 32 kbit/s (0.24.4): at 16 kbit/s Opus made the two sides one (the call of 06.12 16:46: the channels
+ * were equal sample for sample; libopus on a computer does the same at 16 and keeps them apart at 32). The file goes to Recordings/HebrewLive, or to the app's own folder if that fails.
  *
  * [left] is fed by the live engine's audio thread, [right] by its own reader; the right side is lined up with
  * the left by sample count (a gap is silence, more than a second ahead is dropped).
@@ -66,7 +67,7 @@ class Recorder(private val context: Context, private val name: String) {
             pfd = fd
             muxer = MediaMuxer(fd.fileDescriptor, if (opus) MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val format = MediaFormat.createAudioFormat(if (opus) MediaFormat.MIMETYPE_AUDIO_OPUS else MediaFormat.MIMETYPE_AUDIO_AAC, rate, 2).apply {
-                setInteger(MediaFormat.KEY_BIT_RATE, if (opus) 16_000 else 32_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, rate * 2 * 2)
                 if (!opus) setInteger(MediaFormat.KEY_AAC_PROFILE, android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             }
@@ -267,6 +268,101 @@ class Recorder(private val context: Context, private val name: String) {
     }
 
     companion object {
+        const val BIT_RATE = 32_000
+
+        /**
+         * Encodes one second with a tone on the left and silence on the right as a recording would, decodes it and
+         * says how loud each side came out (0.24.4): the journal's «recorder_check», at every start.
+         */
+        fun stereoCheck(): String {
+            val rate = LiveEngine.RATE
+            if (!hasEncoder(MediaFormat.MIMETYPE_AUDIO_OPUS)) return "нет Opus"
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, 2).apply {
+                setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, rate * 2 * 2)
+            }
+            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+            val packets = mutableListOf<Pair<ByteArray, Long>>()
+            var outFormat: MediaFormat? = null
+            try {
+                enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                enc.start()
+                val pcm = ShortArray(rate * 2 * 2) { i -> if (i % 2 == 0) (8000 * Math.sin(2 * Math.PI * 440 * (i / 2) / rate)).toInt().toShort() else 0 }
+                var fed = 0
+                var ended = false
+                val info = MediaCodec.BufferInfo()
+                val t0 = System.nanoTime()
+                while (System.nanoTime() - t0 < 5_000_000_000L) {
+                    if (!ended) {
+                        val i = enc.dequeueInputBuffer(10_000)
+                        if (i >= 0) {
+                            val buf = enc.getInputBuffer(i)!!
+                            buf.clear()
+                            val count = minOf(buf.remaining() / 2, pcm.size - fed, rate / 10 * 2)
+                            if (count <= 0) {
+                                enc.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); ended = true
+                            } else {
+                                val b = java.nio.ByteBuffer.allocate(count * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                for (k in 0 until count) b.putShort(pcm[fed + k])
+                                buf.put(b.array())
+                                enc.queueInputBuffer(i, 0, count * 2, fed / 2 * 1_000_000L / rate, 0)
+                                fed += count
+                            }
+                        }
+                    }
+                    val o = enc.dequeueOutputBuffer(info, 10_000)
+                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) outFormat = enc.outputFormat
+                    else if (o >= 0) {
+                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0) {
+                            val out = enc.getOutputBuffer(o)!!
+                            out.position(info.offset); out.limit(info.offset + info.size)
+                            packets += ByteArray(info.size).also { out.get(it) } to info.presentationTimeUs
+                        }
+                        enc.releaseOutputBuffer(o, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    }
+                }
+            } finally {
+                runCatching { enc.stop() }; runCatching { enc.release() }
+            }
+            val f = outFormat ?: return "нет формата"
+            val dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+            var sumL = 0.0; var sumR = 0.0; var n = 0; var same = 0
+            try {
+                dec.configure(f, null, null, 0)
+                dec.start()
+                val info = MediaCodec.BufferInfo()
+                var p = 0
+                var channels = 2
+                var inDone = false
+                val t0 = System.nanoTime()
+                while (System.nanoTime() - t0 < 5_000_000_000L) {
+                    if (!inDone) {
+                        val i = dec.dequeueInputBuffer(10_000)
+                        if (i >= 0) {
+                            if (p >= packets.size) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                            else { dec.getInputBuffer(i)!!.put(packets[p].first); dec.queueInputBuffer(i, 0, packets[p].first.size, packets[p].second, 0); p++ }
+                        }
+                    }
+                    val o = dec.dequeueOutputBuffer(info, 10_000)
+                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) channels = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    else if (o >= 0) {
+                        val sb = dec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                        while (sb.remaining() >= channels) {
+                            val l = sb.get().toDouble(); val r = if (channels > 1) sb.get().toDouble() else l
+                            sumL += l * l; sumR += r * r; n++; if (l == r) same++
+                        }
+                        dec.releaseOutputBuffer(o, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    }
+                }
+            } finally {
+                runCatching { dec.stop() }; runCatching { dec.release() }
+            }
+            fun db(x: Double) = 10 * Math.log10(x / maxOf(n, 1) / (32768.0 * 32768.0) + 1e-12)
+            return String.format(java.util.Locale.US, "слева %.1f dBFS, справа %.1f dBFS, одинаковых отсчётов %d из %d", db(sumL), db(sumR), same, n)
+        }
+
         fun hasEncoder(mime: String): Boolean = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
             info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
         }
