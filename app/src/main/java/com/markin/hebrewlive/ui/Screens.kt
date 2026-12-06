@@ -434,6 +434,9 @@ private fun VoicesBlock(state: AppState, actions: AppActions) {
         state.ruVoices, state.ruVoice, actions, prefix = "Женский: ")
     VoiceList("ru", "Ты слышишь собеседника по-русски", "Мужской голос: перевод собеседника-мужчины",
         state.ruVoices, state.ruVoiceMale, actions, prefix = "Мужской: ", choose = "ru_m")
+    // 0.25.0: an English call (the choice on the call screen)
+    VoiceList("en", "Тебя слышат по-английски", "Этим голосом собеседник слышит тебя, когда в звонке выбран English",
+        state.enVoices, state.enVoice, actions)
 }
 
 /**
@@ -726,6 +729,21 @@ private fun RuPackBlock(state: AppState, actions: AppActions) {
     }
 }
 
+/** The other side's English recognizer (0.25.0): its state, progress and button. */
+@Composable
+private fun EnPackBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Распознавание собеседника по-английски", 16.sp, p.text, FontWeight.Medium)
+        T(state.enPack.line, 14.sp, p.muted, line = 20.sp)
+        state.enPack.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
+        state.enPack.action?.let { label ->
+            if (label == "Удалить") Btn(label, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.enPackAction(delete = true) }
+            else Btn(label, minHeight = 48.dp) { actions.enPackAction() }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Для отладки
 
 /**
@@ -797,6 +815,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             }
             PackBlock(state, actions)
             RuPackBlock(state, actions)
+            EnPackBlock(state, actions)
             VoiceProbe(state, actions)
             SectionTitle("Проверки")
             for ((name, title, hint) in listOf(

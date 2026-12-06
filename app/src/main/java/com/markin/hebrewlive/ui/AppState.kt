@@ -155,6 +155,11 @@ class AppState {
      */
     var ruVoice by mutableStateOf("")
     var ruVoiceMale by mutableStateOf("")
+    /** The English voice the other side hears me in (0.25.0), and the phone's English voices. */
+    var enVoice by mutableStateOf("")
+    var enVoices by mutableStateOf(emptyList<String>())
+    /** The other side's English recognizer (0.25.0): downloaded on a press, like [ruPack]. */
+    var enPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
     /** BlueTTS (0.23): its models here; my voice recorded; why not ready; recording now (seconds, level dB); busy; result. */
     var blueReady by mutableStateOf(false)
     var blueMine by mutableStateOf(false)
@@ -201,6 +206,7 @@ interface AppActions {
     fun speechAction(delete: Boolean = false) {}
     /** The Russian recognizer for my own speech: download, stop, or delete. */
     fun ruPackAction(delete: Boolean = false) {}
+    fun enPackAction(delete: Boolean = false) {}
     /** My voice in the call: "off", "auto", "hold". */
     fun mine(mode: String) {}
     /** «Микрофон» on or off in the call (0.24.5). */

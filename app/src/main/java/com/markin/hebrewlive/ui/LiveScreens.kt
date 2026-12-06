@@ -345,6 +345,7 @@ private fun MineBar(state: AppState, actions: AppActions) {
                 T("Я: $partial…", 20.sp, p.text, line = 28.sp)
             }
         } else if (last != null) T("Я: ${last.ru} · ${last.status}", 16.sp, p.text, line = 22.sp, maxLines = 3)
+        LangRow(state, actions)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((mode, label) in listOf("off" to "Говорю сам", "auto" to "Перевожу", "hold" to "Рация")) {
                 val on = state.mineMode == mode
@@ -362,6 +363,30 @@ private fun MineBar(state: AppState, actions: AppActions) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MicChip(state, Modifier.weight(1f), big = true) { actions.micToggle() }
             GenderButton(state, actions, Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * The other side's language (0.25.0, Igor 06.12: «сделай en->ru ru->en. выбор на экране звонка»): Hebrew or English,
+ * switched during the call; the chosen one has a ✓.
+ */
+@Composable
+fun LangRow(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    state.tick   // drawn again after a tap
+    val lang = actions.knob("lang").ifEmpty { "he" }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Собеседник говорит:", 14.sp, p.muted)
+        for ((code, label) in listOf("he" to "Иврит", "en" to "English")) {
+            val on = lang == code
+            Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(if (on) p.primaryBox else p.bg)
+                .border(1.dp, if (on) p.primary else p.outlineSoft, RoundedCornerShape(10.dp))
+                .clickable(role = Role.RadioButton) { actions.setKnob("lang", code) }
+                .semantics { contentDescription = "Собеседник говорит: $label" + if (on) ", выбрано" else "" }
+                .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(if (on) "✓ $label" else label, 15.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
+            }
         }
     }
 }

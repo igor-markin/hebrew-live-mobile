@@ -29,6 +29,12 @@ object LiveSettings {
     @Volatile var me = "m"
     @Volatile var other = ""
     @Volatile var otherHeard = ""
+    /**
+     * The other side's language in a call (0.25.0, Igor 06.12: «сделай en->ru ru->en. выбор на экране звонка»): "he"
+     * or "en". Read at every phrase, so a switch takes effect during the call; kept between calls.
+     */
+    @Volatile var otherLang = "he"
+    val english: Boolean get() = otherLang == "en"
     /** The other side's gender now: as set, else as heard, else null. */
     fun otherGender(): String? = other.ifEmpty { otherHeard }.ifEmpty { null }
 
@@ -44,7 +50,7 @@ object LiveSettings {
     const val context = 0
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard)
+        "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -57,6 +63,7 @@ object LiveSettings {
             "gender" -> gender = value.toBooleanStrictOrNull() ?: return false
             "me" -> me = value.takeIf { it == "m" || it == "f" } ?: return false
             "other" -> other = value.takeIf { it == "" || it == "m" || it == "f" } ?: return false
+            "lang" -> otherLang = value.takeIf { it == "he" || it == "en" } ?: return false
             else -> return false
         }
         return true

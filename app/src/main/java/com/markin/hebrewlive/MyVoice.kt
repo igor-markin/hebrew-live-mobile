@@ -50,6 +50,22 @@ class MyVoice(
         private set
     /** The «Рация» button is held now. */
     @Volatile var held = false
+    /**
+     * Until when (elapsedRealtime) the microphone is not listened to after a press that stopped the Russian said to me
+     * (0.25.0): 06.12 18:47 its «в вашем сервисе» was heard at −19…−34 dB, louder than my own voice (−30…−37 dB).
+     */
+    @Volatile var echoUntil = 0L
+    /** When «Рация» was last pressed: the journal's «my_voice_press_db», the first [PRESS_LOG_MS] of the microphone. */
+    @Volatile private var pressAt = 0L
+    @Volatile private var pressEcho = false
+
+    /** «Рация» is pressed; `stopped`: the phone was saying something to me then. */
+    fun pressed(stopped: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        echoUntil = if (stopped) now + ECHO_MS else 0L
+        pressEcho = stopped
+        pressAt = now
+    }
     /** True while the phone speaks to me (the other side in Russian): my microphone is not listened to then. */
     @Volatile var quiet: () -> Boolean = { false }
     /**
@@ -60,6 +76,8 @@ class MyVoice(
     @Volatile var onMic: ((ShortArray, Int) -> Unit)? = null
     /** The Hebrew voice for the other side: BlueTTS's «blue:…» or the phone's ([CallVoice.voices]); empty: the phone's first. */
     @Volatile var voiceName = ""
+    /** The phone's English voice for an English call (0.25.0); empty: the phone's first US one. */
+    @Volatile var enVoice = ""
 
     private var recognizer: OnlineRecognizer? = null
     @Volatile private var input: CallStream? = null
@@ -94,7 +112,7 @@ class MyVoice(
         listener.onMode(want, line(want))
         if (!introduced) {
             introduced = true
-            speak(INTRO_RU, INTRO)
+            if (LiveSettings.english) speak(INTRO_RU, INTRO_EN) else speak(INTRO_RU, INTRO)
         }
     }
 
@@ -117,7 +135,7 @@ class MyVoice(
             val (name, out) = when {
                 mode == Mode.OFF -> voiceName to "звонок уже не через приложение"
                 muted -> voiceName to "микрофон выключен"
-                else -> toCall(he, LiveSettings.otherGender())
+                else -> if (LiveSettings.english) toCallEnglish(he) else toCall(he, LiveSettings.otherGender())
             }
             val ok = out.contains("; ok: ")
             listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))
@@ -130,6 +148,15 @@ class MyVoice(
      * side's gender, picks the Hebrew forms of «you»), else the phone's own; when BlueTTS fails, the phone's voice says
      * the phrase, so it is not lost. Returns the voice used and the result («…; ok: …» when it went into the call).
      */
+    /** Speaks `en` into the call in the phone's English voice (0.25.0); BlueTTS is Hebrew here. */
+    private fun toCallEnglish(en: String): Pair<String, String> {
+        val all = voice.voices("en").filter { !it.isNetworkConnectionRequired && it.locale.country == "US" }
+        val name = enVoice.takeIf { n -> all.any { it.name == n } }
+            ?: CallVoice.EN_MALE.firstOrNull { n -> all.any { it.name == n } } ?: all.firstOrNull()?.name
+            ?: return "" to "нет английского голоса на телефоне"
+        return name to voice.toCall(en, name, 0)
+    }
+
     private fun toCall(he: String, other: String?): Pair<String, String> {
         val chosen = voiceName
         val b = blue
@@ -242,6 +269,7 @@ class MyVoice(
             } catch (_: InterruptedException) {
             }
         }, "my-voice-watch").also { it.start() }
+        val pressDb = mutableListOf<Int>()
         fun finish(reason: String, flush: Boolean) {
             if (flush) {
                 stream.acceptWaveform(FloatArray(LiveEngine.RATE * 3 / 10), LiveEngine.RATE)   // the last word's tail
@@ -310,6 +338,16 @@ class MyVoice(
                     secSamples = 0
                 }
                 val hold = mode == Mode.HOLD
+                // the microphone's first moments after a press, block by block: how fast the stopped Russian goes quiet
+                if (pressAt > 0) {
+                    if (now - pressAt <= PRESS_LOG_MS) pressDb += db.toInt()
+                    else {
+                        Trace.event("my_voice_press_db", "db" to pressDb.toList(), "block_ms" to n * 1000L / LiveEngine.RATE,
+                            "stopped_speech" to pressEcho, "skipped_ms" to if (pressEcho) ECHO_MS else 0L)
+                        pressDb.clear()
+                        pressAt = 0
+                    }
+                }
                 // the phone speaks Russian to me from the loudspeaker: not my voice, never into the call
                 if (!hold && quiet()) {
                     lastSound.set(now)
@@ -337,6 +375,7 @@ class MyVoice(
                         }
                     } else continue
                 } else if (hold) {
+                    if (now < echoUntil) continue
                     wasHeld = true
                     tailUntil = 0L
                 }
@@ -366,7 +405,10 @@ class MyVoice(
         speaker.execute {
             val other = LiveSettings.otherGender()
             val t0 = SystemClock.elapsedRealtime()
-            val he = runCatching { engine.translateMine(ru, other) }.getOrElse { Trace.error("my_voice_mt", it); null }
+            // an English call (0.25.0): ru→en, said in the phone's English voice
+            val english = LiveSettings.english
+            val he = runCatching { if (english) engine.translateMineEnglish(ru) else engine.translateMine(ru, other) }
+                .getOrElse { Trace.error("my_voice_mt", it); null }
             val mtMs = SystemClock.elapsedRealtime() - t0
             if (he.isNullOrBlank()) {
                 listener.onLine(Line(id, ru, null, "не перевелось"))
@@ -377,7 +419,7 @@ class MyVoice(
             val (name, out) = when {
                 mode == Mode.OFF -> voiceName to "звонок уже не через приложение"
                 muted -> voiceName to "микрофон выключен"
-                else -> toCall(he, other)
+                else -> if (english) toCallEnglish(he) else toCall(he, other)
             }
             // CallAudioService.playToCall answers «ok: …» when the whole phrase went into the call
             val ok = out.contains("; ok: ")
@@ -413,11 +455,16 @@ class MyVoice(
         // as short as it can be (0.23.4, Igor 06.12: «фраза-приветствие при включении иврита должна быть максимально короткой»)
         const val INTRO = "אני מדבר דרך מתרגם."
         const val INTRO_RU = "Я говорю через переводчика."
+        /** The same in an English call (0.25.0). */
+        const val INTRO_EN = "I'm speaking through a translator."
         /** Seconds of silence after my words that send the phrase in «Перевожу». */
         const val PAUSE = 0.8f
         /** A microphone source with no sound for this long is replaced by the next one. */
         const val DEAD_MS = 2500L
         /** How long the microphone is heard after «Рация» is released (0.24.3). */
         const val TAIL_MS = 500L
+        /** The stopped Russian's tail in the microphone, not listened to (0.25.0); see the journal's «my_voice_press_db». */
+        const val ECHO_MS = 250L
+        const val PRESS_LOG_MS = 800L
     }
 }

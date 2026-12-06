@@ -65,6 +65,51 @@ class LiveEngine(
         }
     @Volatile private var translator: BergamotEngine? = null
 
+    /** The other side's English recognizer (0.25.0): its pack, set by the app; null or not downloaded: Hebrew only. */
+    @Volatile var enPack: VoskPack? = null
+    private var builtEnglish: OnlineRecognizer? = null
+
+    /**
+     * The recognizer for the other side's language now ([LiveSettings.otherLang]) and the language it hears: English
+     * when its pack is here, else Hebrew.
+     */
+    private fun recognizerFor(lang: String): Pair<OnlineRecognizer, String> {
+        if (lang == "en") {
+            val pack = enPack
+            if (pack != null && pack.isReady()) synchronized(this) {
+                val r = builtEnglish ?: runCatching { OnlineRecognizer(null, englishConfig(pack, LiveSettings.pause)) }
+                    .onFailure { Trace.error("recognizer_en", it) }.getOrNull()?.also { builtEnglish = it }
+                if (r != null) return r to "en"
+            }
+        }
+        return recognizer to "he"
+    }
+
+    private fun englishConfig(pack: VoskPack, pause: Double) = OnlineRecognizerConfig(
+        featConfig = FeatureConfig(sampleRate = RATE, featureDim = 80, dither = 0f),
+        modelConfig = OnlineModelConfig(
+            transducer = OnlineTransducerModelConfig(
+                encoder = pack.file(pack.spec.encoder).path,
+                decoder = pack.file(pack.spec.decoder).path,
+                joiner = pack.file(pack.spec.joiner).path,
+            ),
+            tokens = pack.file("tokens.txt").path,
+            numThreads = 2,
+            provider = "cpu",
+        ),
+        endpointConfig = EndpointConfig(
+            rule1 = EndpointRule(false, 1000f, 0f),
+            rule2 = EndpointRule(true, pause.toFloat(), 0f),
+            rule3 = EndpointRule(false, 0f, 30f),
+        ),
+        enableEndpoint = true,
+        decodingMethod = "greedy_search",
+    )
+
+    /** The language the other side's recognizer hears now: "he", or "en" (0.25.0). */
+    @Volatile var hearing = "he"
+        private set
+
     /** Words of Hebrew, English and Russian (assets/lex): what tells English and Russian from Hebrew. */
     val lexicon: Lexicon by lazy {
         try {
@@ -128,6 +173,18 @@ class LiveEngine(
             val out = t.addressed(src, "ru", gender)
             Trace.event("my_voice_mt", "ru" to ru, "ru_digits" to src.takeIf { it != ru }, "gender" to gender, "he" to out,
                 "en" to t.lastAddressed?.english, "labelled" to t.lastAddressed?.labelled, "label_cut" to t.lastAddressed?.cut)
+            out
+        }
+    }
+
+    /** My Russian phrase in English for an English call (0.25.0): number words as digits, then ru→en. */
+    fun translateMineEnglish(ru: String): String? {
+        awaitTranslator()
+        return synchronized(callLock) {
+            val t = translator ?: return@synchronized null
+            val src = com.markin.hebrewlive.live.RuNumbers.digits(ru)
+            val out = t.translateText(src, "ru", "en")
+            Trace.event("my_voice_mt", "ru" to ru, "ru_digits" to src.takeIf { it != ru }, "to" to "en", "en" to out)
             out
         }
     }
@@ -417,7 +474,13 @@ class LiveEngine(
             Thread({ append.finish("no input") ; listener.onSessionDone(sessionName) }, "append-finish").start()
             return
         }
-        val stream = recognizer.createStream("")
+        var (recognizer, heard) = recognizerFor(LiveSettings.otherLang)
+        hearing = heard
+        append.srcLang = heard
+        var stream = recognizer.createStream("")
+        /** The language asked for when this stream began: a switch during the call starts a new stream. */
+        var asked = LiveSettings.otherLang
+        Trace.event("recognizer_lang", "asked" to asked, "hearing" to heard, "audio_s" to audioS)
         /** Audio seconds where the stream began (it restarts at every endpoint). */
         var streamStart = 0.0
         val chunk = ShortArray(RATE / 10)
@@ -473,7 +536,8 @@ class LiveEngine(
                 }
                 wav?.write(chunk, n)
                 tap?.invoke(chunk, n)
-                watch?.feed(chunk, n, translating)
+                // the language check tells Russian and English from Hebrew: an English call has no Hebrew to check
+                watch?.feed(chunk, n, translating && hearing == "he")
                 samplesTotal += n
                 append.setClock(audioS)
                 if (!translating) {
@@ -491,6 +555,21 @@ class LiveEngine(
                     paused = false
                     restart()
                     Trace.event("translation_resumed", "audio_s" to audioS)
+                }
+                if (LiveSettings.otherLang != asked) {
+                    // the language switched during the call (0.25.0): what was heard closes, the new recognizer goes on
+                    asked = LiveSettings.otherLang
+                    val r = recognizer.getResult(stream)
+                    append.collect(r.tokens, r.timestamps, streamStart, true, final = true, reason = "language")
+                    stream.release()
+                    val next = recognizerFor(asked)
+                    recognizer = next.first
+                    hearing = next.second
+                    append.srcLang = hearing
+                    stream = recognizer.createStream("")
+                    streamStart = audioS
+                    append.streamReset()
+                    Trace.event("recognizer_lang", "asked" to asked, "hearing" to hearing, "audio_s" to audioS)
                 }
                 val samples = FloatArray(n) { chunk[it] / 32768f }
                 var energy = 0.0

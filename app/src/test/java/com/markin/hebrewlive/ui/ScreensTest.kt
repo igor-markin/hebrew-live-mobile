@@ -205,6 +205,24 @@ class ScreensTest {
         assertEquals(listOf("other=m"), got)
         rule.onNodeWithText("♂ Мужчина").assertExists()
     }
+    /** 0.25.0: the other side's language on the call screen, Hebrew by default, English one tap away. */
+    @Test fun langRowSwitches() {
+        val got = mutableListOf<String>()
+        var lang = "he"
+        val st = inCall()
+        val acts = object : AppActions by actions {
+            override fun knob(name: String) = if (name == "lang") lang else actions.knob(name)
+            override fun setKnob(name: String, value: String): Boolean { got += "$name=$value"; lang = value; st.tick++; return true }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("✓ Иврит").assertExists()
+        rule.onNodeWithText("English").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("lang=en"), got)
+        rule.onNodeWithText("✓ English").assertExists()
+        save("live-english")
+    }
     @Test fun liveDark() = shot("live-dark", inCall(), "live", dark = true)
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)
     /** 0.13: a menu with Russian and English in it, and a card in Russian. */
@@ -225,9 +243,28 @@ class ScreensTest {
         val st = ready().apply {
             speechPack = ModelUi("Не скачаны", "Скачать", null, false)
             ruPack = ModelUi("Скачано", "Удалить", null, true)
+            enPack = ModelUi("Скачано", "Удалить", null, true)
         }
         val acts = object : AppActions {
             override fun speechAction(delete: Boolean) { pressed += delete; st.speechPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Скачать").performScrollTo().performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals(listOf(false), pressed)
+        rule.onNodeWithText("Подключаюсь…").assertExists()
+    }
+    /** 0.25.0: the English recognizer for the other side has its own button. */
+    @Test fun enPackButtonReachesTheActions() {
+        val pressed = mutableListOf<Boolean>()
+        val st = ready().apply {
+            speechPack = ModelUi("Загружены", "Удалить", null, true)
+            ruPack = ModelUi("Скачано", "Удалить", null, true)
+            enPack = ModelUi("Не скачано", "Скачать", null, false)
+        }
+        val acts = object : AppActions {
+            override fun enPackAction(delete: Boolean) { pressed += delete; st.enPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
         rule.waitForIdle()
@@ -242,6 +279,7 @@ class ScreensTest {
         val st = ready().apply {
             speechPack = ModelUi("Загружены", "Удалить", null, true)
             ruPack = ModelUi("Не скачано", "Скачать", null, false)
+            enPack = ModelUi("Скачано", "Удалить", null, true)
         }
         val acts = object : AppActions {
             override fun ruPackAction(delete: Boolean) { pressed += delete; st.ruPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }

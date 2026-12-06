@@ -65,6 +65,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     val engine = LiveEngine(app.assets, audio, calls, sessionsDir, this)
     /** My Russian speech in Hebrew into the call (0.22). */
     val ruPack = VoskPack(app)
+    /** The other side's English recognizer (0.25.0), downloaded on a press. */
+    val enPack = VoskPack(app, VoskPack.EN)
+    @Volatile private var enPackBusy = false
     @Volatile private var ruPackBusy = false
     /** BlueTTS (0.23): my own voice and its men's voices in Hebrew, offline. */
     val blue = com.markin.hebrewlive.blue.BlueVoice(app)
@@ -175,6 +178,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         loadTranslator()
         refreshPack()
         refreshRuPack()
+        refreshEnPack()
+        engine.enPack = enPack
         if (pack.isReady()) loadPack()
         main.postDelayed(object : Runnable {
             override fun run() {
@@ -277,6 +282,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         // a new key (0.23.3): the old single choice gives way to the woman's voice Igor chose, star02
         state.ruVoice = prefs.getString("voice_ru_f", "") ?: ""
         state.ruVoiceMale = prefs.getString("voice_ru_m", "") ?: ""
+        state.enVoice = prefs.getString("voice_en", "") ?: ""
         state.modelsLine = modelsLine()
     }
 
@@ -300,6 +306,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "voice_he" -> { prefs.edit().putString(name, value).apply(); state.heVoice = value; myVoice.voiceName = value }
             "voice_ru_f" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value }
             "voice_ru_m" -> { prefs.edit().putString(name, value).apply(); state.ruVoiceMale = value }
+            "voice_en" -> { prefs.edit().putString(name, value).apply(); state.enVoice = value; myVoice.enVoice = value }
         }
         state.tick++
     }
@@ -314,9 +321,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** Writes one switch: LiveSettings, the saved value, the journal. False if LiveSettings refused it. */
     override fun setKnob(name: String, value: String): Boolean {
         if (name == "debug_wav") { setPref(name, value); return true }
+        if (name == "lang" && value == "en" && !enPack.isReady()) {
+            // English needs its recognizer (0.25.0): the choice stays Hebrew until it is downloaded
+            state.note = "Для английского скачай модель: Настройки → «Распознавание собеседника по-английски»"
+            main.postDelayed({ if (state.note?.startsWith("Для английского") == true) state.note = null }, 8000)
+            return false
+        }
         val from = LiveSettings.snapshot()[name]
         if (!LiveSettings.set(name, value)) return false
         knobs.edit().putString("knob_$name", value).apply()
+        if (name == "lang" && value == "en") cardsOwner?.lang = "en"
         Trace.event("settings", "changed" to name, "from" to from, "to" to value, "settings" to LiveSettings.snapshot())
         state.tick++
         return true
@@ -506,6 +520,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                             "spoken" to t.addressed(digits, "ru", "f")?.let { com.markin.hebrewlive.blue.BlueText.spellNumbers(it) })
                     }
                 }
+                // 0.25.0: an English call's two ways, once at load (the journal's «mt_en_check»)
+                if (sane) runCatching {
+                    for (en in EN_CHECKS) Trace.event("mt_en_check", "en" to en, "ru" to t.translateText(en, "en", "ru"))
+                    for (ru in RU_EN_CHECKS) Trace.event("mt_en_check", "ru" to ru, "en" to t.translateText(com.markin.hebrewlive.live.RuNumbers.digits(ru), "ru", "en"))
+                    // he→ru goes through English: which step got it wrong (06.12 18:47 «Иисус», «православный»)
+                    for (he in HE_CHECKS) t.translateText(he, "he", "en").let { en ->
+                        Trace.event("mt_he_check", "he" to he, "en" to en, "en_ru" to en?.let { t.translateText(it, "en", "ru") },
+                            "ru" to t.translateText(he, "he", "ru"))
+                    }
+                }
                 if (!sane || gen != loadGen) {
                     runCatching { t.close() }
                     main.post {
@@ -579,11 +603,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     if (state.heVoice !in state.heVoices) state.heVoice = state.heVoices.firstOrNull().orEmpty()
                     if (state.ruVoice !in state.ruVoices) state.ruVoice = CallVoice.pick(state.ruVoices, CallVoice.RU_FEMALE)
                     if (state.ruVoiceMale !in state.ruVoices) state.ruVoiceMale = CallVoice.pick(state.ruVoices, CallVoice.RU_MALE)
+                    state.enVoices = callVoice.choices("en")
+                    if (state.enVoice !in state.enVoices) state.enVoice = CallVoice.EN_MALE.firstOrNull { it in state.enVoices } ?: state.enVoices.firstOrNull().orEmpty()
+                    myVoice.enVoice = state.enVoice
                 }
             }
             "he" -> setPref("voice_he", arg)
             "ru" -> setPref("voice_ru_f", arg)
             "ru_m" -> setPref("voice_ru_m", arg)
+            "en" -> setPref("voice_en", arg)
+            "sample_en" -> callVoice.hear(CallVoice.SAMPLE_EN, arg.ifEmpty { state.enVoice })
             "hear_he" -> callVoice.hear(CallVoice.PROBE_HE, state.heVoice)
             "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
             // ▶ in the settings: the voice of that row, chosen or not
@@ -748,6 +777,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** What the other side said in Russian in this card: all of it for a Russian card, its Russian phrases otherwise. */
     private fun spokenRu(snap: CardUi): String? =
         if (snap.lang == "ru") snap.russian
+        // an English call (0.25.0): «press 4 for…» is found in its Russian translation, «… нажмите 4»
+        else if (snap.lang == "he" && LiveSettings.english) snap.russian.ifBlank { null }
         else snap.speech.filter { it.lang == "ru" }.joinToString(" ") { it.text }.ifBlank { null }
 
     private fun speakToMe(say: ToMe) {
@@ -799,7 +830,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private val heldForMe = mutableListOf<ToMe>()
 
     override fun mineHold(down: Boolean) {
-        if (down) meVoice.stopLocal()
+        if (down) {
+            // the Russian stops at once; if it was sounding, its tail is not heard as mine (0.25.0, 06.12 18:47)
+            val was = meVoice.stopLocal()
+            myVoice.pressed(was)
+        }
         myVoice.held = down
         if (!down && heldForMe.isNotEmpty()) {
             val waiting = heldForMe.toList()
@@ -856,6 +891,51 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     ruPackBusy = false
                     refreshRuPack()
                     state.ruPack = state.ruPack.copy(line = "Не скачалось: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun refreshEnPack() {
+        val size = VoskPack.EN.size
+        state.enPack = when {
+            enPackBusy -> state.enPack
+            enPack.isReady() -> ModelUi("Скачано (${mb(size)}): английскую речь собеседника распознаю, когда в звонке выбран English", "Удалить", null, true)
+            else -> {
+                val part = enPack.downloadedBytes()
+                if (part > 0) ModelUi("Скачано ${mb(part)} из ${mb(size)}", "Докачать", part.toFloat() / size, false)
+                else ModelUi("Не скачано. Нужно для звонков по-английски (выбор «English» на экране звонка). Модель ${mb(size)}.", "Скачать", null, false)
+            }
+        }
+    }
+
+    override fun enPackAction(delete: Boolean) {
+        if (enPackBusy) { enPack.cancelled = true; return }
+        if (delete) {
+            if (engine.isRecording) { state.enPack = state.enPack.copy(line = "Сначала заверши звонок"); return }
+            thread(name = "en-pack-delete") {
+                val freed = enPack.delete()
+                Trace.event("en_pack_deleted", "bytes" to freed)
+                main.post { refreshEnPack() }
+            }
+            return
+        }
+        enPackBusy = true
+        state.enPack = ModelUi("Подключаюсь к huggingface.co…", "Стоп", state.enPack.progress ?: 0f, false)
+        thread(name = "en-pack") {
+            try {
+                Trace.event("en_pack_download", "bytes" to VoskPack.EN.size)
+                enPack.download { done, total ->
+                    main.post { state.enPack = ModelUi("Скачано ${mb(done)} из ${mb(total)} (${percent(done, total)})", "Стоп", done.toFloat() / maxOf(total, 1), false) }
+                }
+                Trace.event("en_pack_downloaded", "bytes" to VoskPack.EN.size)
+                main.post { enPackBusy = false; refreshEnPack() }
+            } catch (e: Throwable) {
+                Trace.error("en_pack_download", e)
+                main.post {
+                    enPackBusy = false
+                    refreshEnPack()
+                    state.enPack = state.enPack.copy(line = "Не скачалось: ${e.message}")
                 }
             }
         }
@@ -1013,6 +1093,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun begin(kind: String) {
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val s = History.Session(id, kind, System.currentTimeMillis())
+        // an English call (0.25.0): its history is English, and no Hebrew pass runs on it after the call
+        if (kind == "call" && LiveSettings.english) s.lang = "en"
         session = s
         cardsOwner = s
         startedAt = SystemClock.elapsedRealtime()
@@ -1259,7 +1341,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** Calls with my side recorded but not yet translated, when nothing else runs. */
     private fun nextPending(): History.Session? =
-        state.history.firstOrNull { it.kind == "call" && it.sides == "both" && !it.meDone && it.recording != null }
+        state.history.firstOrNull { it.kind == "call" && it.sides == "both" && !it.meDone && it.recording != null && it.lang != "en" }
 
     /** After a call: my side with the translator, then nothing. */
     private fun pendingPasses() {
@@ -1834,6 +1916,23 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
         /** Ids of my phrases in a call's history (0.24.4), above the cards' and the second pass's. */
         const val MINE_ID = 1_000_000
+        /** An English call's phrases, translated once at load (0.25.0): the journal's «mt_en_check». */
+        val EN_CHECKS = listOf(
+            "Thank you for calling. For service in English, press four.",
+            "Your appointment is on Tuesday, December eighth, at ten thirty in the morning.",
+        )
+        /** The call of 06.12 18:47 as recognized, and as said (0.25.0): the journal's «mt_he_check». */
+        val HE_CHECKS = listOf(
+            "למעבר לנציג בנושא אורתודנטי אנא פיטר, למעבר לנציג שירות אנא הקישו 4.",
+            "למעבר לנציג בנושא אורתודנטי",
+            "למעבר לנציג בנושא אורתודונטי",
+            "לקבלת שירות בוואטסאפ ההנהג ישו אחת, להשמעה וביטול מועד תור קיים, ההנאה הקישו 2.",
+            "לקבלת שירות בוואטסאפ אנא הקישו 1.",
+        )
+        val RU_EN_CHECKS = listOf(
+            "Здравствуйте, я хотел бы записаться к стоматологу на следующую неделю.",
+            "Мой номер ноль пять четыре, сто двадцать три, сорок пять, шестьдесят семь.",
+        )
         /** My phrases with numbers, translated once at load (0.24.3): the journal's «mt_numbers_check». */
         val NUMBER_CHECKS = listOf(
             "Раз-два три-четыре пять-шесть семь восемь девять десять, как хорошо меня слышно?",

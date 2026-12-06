@@ -40,7 +40,8 @@ class CallVoice(private val context: Context) {
             ready = status == TextToSpeech.SUCCESS
             line = if (ready) "Голоса: " + summary() else "TTS не запустился (код $status)"
             Trace.event("tts_voices", "ok" to ready, "engine" to tts?.defaultEngine,
-                "he" to voices("he").map { describe(it) }, "ru" to voices("ru").map { describe(it) })
+                "he" to voices("he").map { describe(it) }, "ru" to voices("ru").map { describe(it) },
+                "en" to voices("en").filter { it.locale.country == "US" && !it.isNetworkConnectionRequired }.map { describe(it) })
             done()
         }
     }
@@ -57,7 +58,8 @@ class CallVoice(private val context: Context) {
      * The voices to choose from in the settings (0.22.5, Igor 06.12: «надо выбирать голос TTS мною в настройках»): on
      * the phone only (a network voice is late in a call), named «he-il-x-heb-local» and the like.
      */
-    fun choices(lang: String): List<String> = voices(lang).filter { !it.isNetworkConnectionRequired && "-x-" in it.name }.map { it.name }
+    fun choices(lang: String): List<String> = voices(lang).filter { !it.isNetworkConnectionRequired && "-x-" in it.name &&
+        (lang != "en" || it.locale.country == "US") }.map { it.name }
 
     private fun summary(): String {
         val he = voices("he")
@@ -141,11 +143,22 @@ class CallVoice(private val context: Context) {
         val now = System.nanoTime()
         val item = if (menuDigit != null) LocalQueue.Item(card, text, voice, now, menu = menuDigit, repeat = repeat)
         else parts(text).let { LocalQueue.Item(card, it.first(), voice, now, it.drop(1)) }
-        val next = synchronized(lock) { queue.add(item) } ?: return
-        speakNow(t, next)
+        val (next, g) = synchronized(lock) { queue.add(item) to gen }
+        speakNow(t, next ?: return, g)
     }
 
-    private fun speakNow(t: TextToSpeech, l: LocalQueue.Item) {
+    /**
+     * Bumped by [stopLocal] (0.25.0): a phrase taken from the queue before the stop is not spoken after it. 06.12 18:47
+     * the next phrase was taken 39 ms before «Рация» was pressed, spoken 276 ms after it, and its «в вашем сервисе» was
+     * recognized as Igor's own words. Under [lock].
+     */
+    private var gen = 0
+    /** Tests only: runs between taking a phrase from the queue and speaking it, where 18:47's press fell. */
+    @Volatile internal var beforeSpeak: (() -> Unit)? = null
+    /** Phrases stopped by [stopLocal]: id → when, for the journal's «voice_to_me_end … stopped». */
+    private val stoppedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun speakNow(t: TextToSpeech, l: LocalQueue.Item, g: Int) {
         val rate = synchronized(lock) { queue.rate(l, System.nanoTime()) }
         t.voices?.firstOrNull { it.name == l.voice }?.let { t.voice = it }
         t.setSpeechRate(rate)
@@ -162,17 +175,29 @@ class CallVoice(private val context: Context) {
             override fun onError(id: String, code: Int) = finished(id, "error $code")
             override fun onStop(id: String, interrupted: Boolean) = finished(id, "stopped")
         })
+        beforeSpeak?.invoke()
         val id = "local-${System.nanoTime()}"
-        byId[id] = l
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, localVolume) }
-        if (t.speak(l.text, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) finished(id, "speak failed")
+        val ok = synchronized(lock) {
+            if (g != gen) {
+                Trace.event("voice_to_me_end", "card" to l.card, "how" to "stopped before start", "since_queued_ms" to (System.nanoTime() - l.queuedNs) / 1_000_000)
+                return
+            }
+            byId[id] = l
+            t.speak(l.text, TextToSpeech.QUEUE_ADD, params, id) == TextToSpeech.SUCCESS
+        }
+        if (!ok) finished(id, "speak failed")
     }
 
     private fun finished(id: String, how: String) {
+        stoppedAt.remove(id)?.let { at ->
+            Trace.event("voice_to_me_end", "how" to "stopped", "callback" to how, "after_stop_ms" to (System.nanoTime() - at) / 1_000_000)
+            return
+        }
         val l = byId.remove(id) ?: return
         Trace.event("voice_to_me_end", "card" to l.card, "how" to how, "since_queued_ms" to (System.nanoTime() - l.queuedNs) / 1_000_000)
-        val next = synchronized(lock) { queue.done(l, System.nanoTime()) }
-        if (next != null && how != "stopped") tts?.let { speakNow(it, next) }
+        val (next, g) = synchronized(lock) { queue.done(l, System.nanoTime()) to gen }
+        if (next != null && how != "stopped") tts?.let { speakNow(it, next, g) }
     }
 
     /** The loudness of [sayLocal], 0..1 (0.24.5: the balance against the other side); from the next phrase on. */
@@ -219,11 +244,23 @@ class CallVoice(private val context: Context) {
         }
     }
 
-    /** Stops what [sayLocal] is saying and drops the waiting phrases (Igor presses «Рация»). */
-    fun stopLocal() {
-        synchronized(lock) { queue.clear() }
+    /**
+     * Stops what [sayLocal] is saying and drops the waiting phrases (Igor presses «Рация»). Returns whether a phrase
+     * was being said or waited: then the microphone hears its tail for a moment ([MyVoice.echoUntil]).
+     */
+    fun stopLocal(): Boolean {
+        val now = System.nanoTime()
+        val was = synchronized(lock) {
+            val busy = queue.busy
+            queue.clear()
+            gen++
+            for (id in byId.keys) stoppedAt[id] = now
+            byId.clear()
+            busy
+        }
         runCatching { tts?.stop() }
-        byId.clear()
+        Trace.event("voice_to_me_stop", "was_speaking" to was, "stop_call_ms" to (System.nanoTime() - now) / 1_000_000)
+        return was
     }
 
     fun micMute(on: Boolean): String {
@@ -298,6 +335,12 @@ class CallVoice(private val context: Context) {
         /** What the voice says when Igor presses «Послушать» in the settings. */
         const val SAMPLE_HE = "שלום, אני מדבר דרך עוזר שמתרגם את השיחה. מה שלומך היום?"
         const val SAMPLE_RU = "Здравствуй, так ты будешь слышать собеседника по-русски."
+        const val SAMPLE_EN = "Hello, I'm speaking through a translator. How are you today?"
+        /**
+         * Google's US English voices on the phone that sound like a man (by Google's list: iob, iol, iom, tpd), the first
+         * one found is the default (0.25.0: «голос телефона en-US без сети, мужской»).
+         */
+        val EN_MALE = listOf("en-us-x-iom-local", "en-us-x-tpd-local", "en-us-x-iob-local", "en-us-x-iol-local")
 
         /** «Голос 2 · heb» for «he-il-x-heb-local», the second of `all`. */
         /** Google's Russian voices Igor chose by ear (06.12): a woman's and a man's. */

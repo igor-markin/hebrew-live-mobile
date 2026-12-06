@@ -36,7 +36,9 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
      */
     @Suppress("UNUSED_PARAMETER")
     fun generate(text: String, forced: String, pairs: List<Pair<String, String>>, close: Boolean = false, maxNew: Int? = null,
-                 why: String = "", frontier: Int? = null, upto: Int? = null): ClauseResult {
+                 why: String = "", frontier: Int? = null, upto: Int? = null, from: String = "he"): ClauseResult {
+        // English (0.25.0): straight to Russian; the Hebrew rules (dictated digits, greetings, genders) are Hebrew's
+        if (from != "he") return run(text, forced, close, maxNew, why, upto, from, "ru")
         // A dictated number (a phone, a card, a code): digits as heard, not the translator's guess (Pixel 28.11: a model
         // changed and dropped digits of a dictated number).
         LiveText.dictatedDigits(text)?.let { digits ->
