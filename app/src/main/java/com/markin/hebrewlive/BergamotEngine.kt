@@ -61,7 +61,10 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val t0 = System.nanoTime()
         // numbers and menus said in words, as the small models understand them (TranslatorText)
         val source = if (from == "he") TranslatorText.hebrew(text) else text
-        var out = NativeBergamot.translate(a, b, source).trim()
+        // the dictionary of terms (0.25.1): marks the translator keeps, the Russian after it
+        val (marked, terms) = if (from == "he" && to == "ru") com.markin.hebrewlive.live.Terms.mark(source) else source to emptyList()
+        var out = NativeBergamot.translate(a, b, marked).trim()
+        if (terms.isNotEmpty()) out = com.markin.hebrewlive.live.Terms.unmark(out, terms) ?: NativeBergamot.translate(a, b, source).trim()
         if (to == "ru") out = TranslatorText.russian(out)
         val ms = (System.nanoTime() - t0) / 1e6
         lastStats = MtStats(out.split(' ').count { it.isNotEmpty() }, ms, "eos")

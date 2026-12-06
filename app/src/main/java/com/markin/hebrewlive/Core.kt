@@ -529,6 +529,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                         Trace.event("mt_he_check", "he" to he, "en" to en, "en_ru" to en?.let { t.translateText(it, "en", "ru") },
                             "ru" to t.translateText(he, "he", "ru"))
                     }
+                    // which mark the translator keeps (0.25.1, the dictionary of terms)
+                    for (m in TERM_MARKS) {
+                        val he = "למעבר לנציג בנושא $m אנא הקישו 7."
+                        Trace.event("mt_term_check", "mark" to m, "he" to he, "en" to t.translateText(he, "he", "en"),
+                            "ru" to t.translateText(he, "he", "ru"))
+                    }
                 }
                 if (!sane || gen != loadGen) {
                     runCatching { t.close() }
@@ -1926,9 +1932,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "למעבר לנציג בנושא אורתודנטי אנא פיטר, למעבר לנציג שירות אנא הקישו 4.",
             "למעבר לנציג בנושא אורתודנטי",
             "למעבר לנציג בנושא אורתודונטי",
+            "למעבר לנציג בנושא אורתודנטיה אנא הקישו 7.",
+            "למעבר לנציג בנושא אורתודונטיה אנא הקישו 7.",
             "לקבלת שירות בוואטסאפ ההנהג ישו אחת, להשמעה וביטול מועד תור קיים, ההנאה הקישו 2.",
             "לקבלת שירות בוואטסאפ אנא הקישו 1.",
         )
+        val TERM_MARKS = listOf(com.markin.hebrewlive.live.Terms.markOf(0), "Q9301", "X1")
         val RU_EN_CHECKS = listOf(
             "Здравствуйте, я хотел бы записаться к стоматологу на следующую неделю.",
             "Мой номер ноль пять четыре, сто двадцать три, сорок пять, шестьдесят семь.",

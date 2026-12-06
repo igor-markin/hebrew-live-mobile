@@ -22,10 +22,12 @@ object MenuWords {
     private val NEAR = setOf("הקישור", "הקיישור", "הקישוש", "קישוש", "הקשוש", "קישור", "כישור", "הקיש", "הקישום", "קישום")
     /** «הקישו» and the number heard as one word. */
     private val GLUED = mapOf("הקישוחת" to "אחת", "קישוחת" to "אחת", "הקישותיים" to "שתיים")
-    private val PLEASE = setOf("אנה", "אנאה", "ענה", "הענה", "אמא", "אימא", "אנהג")
+    // «ההנאה הקישו 2» (the pleasure, press 2): Maccabi Dent, Pixel 06.12 18:47 (0.25.1)
+    private val PLEASE = setOf("אנה", "אנאה", "ענה", "הענה", "אמא", "אימא", "אנהג", "ההנאה")
     private val SPLIT = mapOf(
         "שו" to setOf("כי", "קי", "הקי"),
-        "ישו" to setOf("הענק", "ענק", "אנהג"),
+        // «ההנהג ישו אחת» (the driver Jesus one → «водитель Иисус»): Maccabi Dent, Pixel 06.12 18:47 (0.25.1)
+        "ישו" to setOf("הענק", "ענק", "אנהג", "ההנהג", "הנהג"),
         "ישוע" to setOf("הענק", "ענק", "אנהג"),
         // Maccabi Dent, Pixel 29.11: «ה-K שהוא 0», «ענקי שהוא אחת», «אנארקי שהוא שמונה».
         "שהוא" to setOf("ה-K", "ענקי", "הענקי", "אנארקי", "הענק", "ענק"),

@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 95
-        versionName = "0.25.0-pixel"
+        versionCode = 96
+        versionName = "0.25.1-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {
@@ -71,7 +71,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Host replay of a recorded call (ReplayTest): -Preplay.events=… -Preplay.model=… -Preplay.lib=<dir of a host build>.
         unitTests.all { test ->
-            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings", "screens.out",
+            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings", "screens.out", "corpus",
                 "robolectric.dependency.repo.url").forEach { key ->
                 project.findProperty(key)?.let { test.systemProperty(key, it) }
             }

@@ -133,6 +133,9 @@ object LiveText {
         Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})מכבי (?:דן|דהיית)(?=,?\\s+שלום(?!\\p{L}))") to "מכבי דנט",
         Regex("(?<=(?:^|\\s))בימין(?=\\s+[א-ו]['׳’](?!\\p{L}))") to "בימים",
         Regex("(?<=(?:^|\\s)[ו]?)חמיש(?!\\p{L})") to "חמש",
+        // Maccabi Dent, Pixel 06.12 18:47 (0.25.1): «בנושא אורתודנטי» went he→en as «Orthodox» → «православному»;
+        // spelled right it is «orthodontic» → «ортодонтскому» (the journal's mt_he_check of 0.25.0)
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})אורתודנטי(?!\\p{L})") to "אורתודונטי",
     )
 
     fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }
