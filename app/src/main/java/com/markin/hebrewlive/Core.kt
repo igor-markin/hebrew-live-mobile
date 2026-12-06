@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.provider.CallLog
 import android.provider.Settings
 import com.markin.hebrewlive.live.Card
+import com.markin.hebrewlive.live.Genders
 import com.markin.hebrewlive.live.IvrMenu
 import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.LiveText
@@ -722,6 +723,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 (history.get(name) ?: cardsOwner?.takeIf { it.id == name })?.let { owner -> engine.speed.main()?.let { owner.speed = it } }
             }
             val s = history.get(name) ?: cardsOwner?.takeIf { it.id == name } ?: return@post
+            if (s.kind == "call" && s.otherGender.isEmpty()) s.otherGender = LiveSettings.otherGender() ?: ""
             keep(s)
             pendingPasses()
         }
@@ -835,6 +837,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             if (translator == null) { withTranslator { pendingPasses() }; return }
             runPass(mine, mine = true)
         }
+    }
+
+    /** The other side's gender of a recorded call, set by the owner (Igor 06.12): its Russian is translated again. */
+    override fun setCallGender(id: String, gender: String) {
+        val s = history.get(id) ?: return
+        if (s.otherGender == gender) return
+        Trace.event("call_gender", "id" to id, "from" to s.otherGender, "to" to gender)
+        s.otherGender = gender
+        keep(s)
+        if (s.target == "ru" && s.lines.any { it.ru.isNotBlank() }) translateCall(id, "ru")
     }
 
     override fun redo(id: String) {
@@ -986,8 +998,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val lines = s.lines.toList()
                 val done = mutableMapOf<Pair<String, Int>, String>()
                 var n = 0
+                val call = s.kind == "call"
                 for (side in lines.map { it.side }.distinct()) {
                     val context = ArrayDeque<Pair<String, String>>()
+                    val other = s.otherGender.ifEmpty { null }
+                    mt.genders = {
+                        if (!call) Genders() else if (side == "me") Genders(LiveSettings.me, other, oneToOne = true)
+                        else Genders(other, LiveSettings.me, oneToOne = true)
+                    }
                     for (l in lines.filter { it.side == side }.sortedBy { it.at }) {
                         if (stop()) return@thread
                         n++
@@ -1041,7 +1059,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             try {
                 val pcm = Recorder.decode(app, s.recording!!, stop) ?: return@thread
                 val mt = engine.sentenceMt()
+                // genders (Igor 06.12): the other side's as set or heard, mine from the settings; one-to-one
+                var otherGender = s.otherGender
                 fun lines(samples: ShortArray, side: String, idBase: Int): List<History.Line>? {
+                    mt.genders = {
+                        if (side == "me") Genders(LiveSettings.me, otherGender.ifEmpty { null }, oneToOne = true)
+                        else Genders(otherGender.ifEmpty { null }, LiveSettings.me, oneToOne = true)
+                    }
+                    mt.onSpeaker = { g -> if (side == "other" && otherGender.isEmpty()) otherGender = g }
                     val phrases = engine.transcribe(samples, stop)
                     if (stop()) return null
                     val out = mutableListOf<History.Line>()
@@ -1078,7 +1103,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     s.lines += me
                     s.lines.sortBy { it.at }
                     s.meDone = true
-                    s.secondDone = false   // new lines: the second translation does them too
+                    s.secondDone = false
+                    if (s.otherGender.isEmpty()) s.otherGender = otherGender
                     keep(s)
                 }
                 ok = true

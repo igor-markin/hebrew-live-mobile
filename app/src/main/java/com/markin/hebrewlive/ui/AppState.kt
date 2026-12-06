@@ -173,6 +173,8 @@ interface AppActions {
     fun play(id: String, at: Double?) {}
     fun seek(id: String, delta: Double) {}
     fun redo(id: String) {}
+    /** The other side of a call is "m", "f" or "" (not known): its translation is done again with it. */
+    fun setCallGender(id: String, gender: String) {}
     fun shareCall(id: String) {}
     /** The call's recording recognized again, in `lang`: "auto", "he", "ru" or "en". The translation goes. */
     fun transcribeCall(id: String, lang: String) {}

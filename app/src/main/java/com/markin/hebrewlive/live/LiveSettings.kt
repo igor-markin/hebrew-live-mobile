@@ -20,6 +20,18 @@ object LiveSettings {
     var menu: Boolean
         get() = MenuWords.enabled
         set(value) { MenuWords.enabled = value }
+    /**
+     * Genders through English (0.20.0, Igor 06.12, [Gender]): `gender` the switch; `me` my gender ("m", "f"); `other`
+     * the other side's as the owner set it during a call ("" = not set, found from the Hebrew: [otherHeard]). A call
+     * speaks to one person: «вы» becomes «ты» unless the Hebrew speaks to many («в иврите нет обращения на вы»).
+     */
+    @Volatile var gender = true
+    @Volatile var me = "m"
+    @Volatile var other = ""
+    @Volatile var otherHeard = ""
+    /** The other side's gender now: as set, else as heard, else null. */
+    fun otherGender(): String? = other.ifEmpty { otherHeard }.ifEmpty { null }
+
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
 
@@ -32,7 +44,7 @@ object LiveSettings {
     const val context = 0
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "pause" to pause)
+        "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -42,6 +54,9 @@ object LiveSettings {
             "numbers" -> numbers = value.toBooleanStrictOrNull() ?: return false
             "menu" -> menu = value.toBooleanStrictOrNull() ?: return false
             "pause" -> pause = value.toDoubleOrNull()?.takeIf { it in 0.3..3.0 } ?: return false
+            "gender" -> gender = value.toBooleanStrictOrNull() ?: return false
+            "me" -> me = value.takeIf { it == "m" || it == "f" } ?: return false
+            "other" -> other = value.takeIf { it == "" || it == "m" || it == "f" } ?: return false
             else -> return false
         }
         return true

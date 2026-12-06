@@ -12,6 +12,9 @@ interface RawModel {
     fun lastCallInfo(): Map<String, Any?>
 }
 
+/** Whose speech it is: the speaker's and the addressee's gender ("m", "f"; "p" many), one-to-one (a call). */
+class Genders(val speaker: String? = null, val addressee: String? = null, val oneToOne: Boolean = false)
+
 class ClauseResult(val words: List<String>, val stop: String, val endMark: String? = null, val tokens: Int = 0)
 
 /**
@@ -22,6 +25,9 @@ class ClauseResult(val words: List<String>, val stop: String, val endMark: Strin
  */
 class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?>) -> Unit) {
     @Volatile var cancelled: () -> Boolean = { false }
+    /** The genders of this speech now ([Gender]); `onSpeaker` gets the speaker's gender when a sentence shows it. */
+    @Volatile var genders: () -> Genders = { Genders() }
+    @Volatile var onSpeaker: (String) -> Unit = {}
 
     /**
      * `text`: the open sentence's Hebrew; `forced`: its translation shown so far; `pairs`: not used (the translator
@@ -44,7 +50,25 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
         var result = run(text, forced, close, maxNew, why, upto, "he", "ru")
         val greeted = LiveText.greetingWords(text, result.words)
         if (greeted !== result.words) result = ClauseResult(greeted, result.stop, result.endMark, result.tokens)
-        return result
+        return gendered(text, forced, result, why)
+    }
+
+    /** The new words with the genders of the Hebrew and of the call ([Gender]); the shown words stay. */
+    private fun gendered(text: String, forced: String, result: ClauseResult, why: String): ClauseResult {
+        if (!LiveSettings.gender || result.words.isEmpty()) return result
+        val heard = Gender.speaker(text)
+        heard?.let { onSpeaker(it) }
+        val g = genders()
+        val toWhom = Gender.addressee(text)
+        val speaker = heard ?: g.speaker
+        val addressee = toWhom ?: g.addressee
+        val singular = toWhom == "m" || toWhom == "f" || g.oneToOne && toWhom == null && !Gender.plural(text)
+        val shown = words(forced)
+        val fixed = Gender.fix(shown + result.words, speaker, addressee, singular).drop(shown.size)
+        if (fixed == result.words) return result
+        trace(mapOf("ev" to "gender", "why" to why, "he" to text, "was" to result.words.joinToString(" "),
+            "now" to fixed.joinToString(" "), "speaker" to speaker, "addressee" to addressee, "singular" to singular))
+        return ClauseResult(fixed, result.stop, result.endMark, result.tokens)
     }
 
     /** An English phrase of the call in Russian, whole (the live screen shows English the recognizer heard: [Foreign]). */

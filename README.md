@@ -68,6 +68,15 @@ Hebrew to Russian is he→en then en→ru in one native call (`pivotMultiple`).
   final pass (always on) then translates the closed sentence whole.
 - Each load translates one check phrase; when it is not Russian (most letters not Cyrillic) the new translator is
   dropped. The journal's `mt_loaded` line has the phrase and the output.
+- Numbers and menus (`live/TranslatorText.kt`): the Hebrew the translator gets has numbers said in words as digits
+  («בין שמונה לשתם עשרה» → «בין 8 ל-12», «בשמונים ושמונה» → «ב-88», «עשר וחצי» → «10:30») and «יש להקיש/הקישו N» as
+  «לחצו N.», one menu item a sentence; the Russian has «НИШ» as «шекелей» and an English number word as digits.
+- Gender and «ты» (`live/Gender.kt`, Igor 06.12): English «I» and «you» lose them. The speaker's gender comes from the
+  Hebrew («אני חושבת») and holds for the call; the owner can set it on the live screen («Собеседник: М/Ж») and on the
+  call's screen (the call is then translated again); mine is the setting `me`. The Russian is mended word for word:
+  «я пришёл» → «я пришла», «ты ушла» → «ты ушёл» after «אתה», and «вы» → «ты» with its verbs when one person is spoken
+  to («в иврите нет обращения на вы»): a call unless the Hebrew says «אתם», «-תם», «-כם». The journal's `gender` line
+  has each change.
 - Speed: every call adds to `Speed.kt` (ms per translation, the slowest, how many); the live screen and each call
   of the history show it.
 - Measured 06.12 on 376 phrases of the Mac's test set (chrF++): Bergamot 53.5 against MiLMMT-1B 55.4 (difference

@@ -1,5 +1,6 @@
 package com.markin.hebrewlive
 
+import com.markin.hebrewlive.live.TranslatorText
 import java.io.File
 
 /** One translation: words written and the time it took. */
@@ -57,7 +58,10 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val (a, b) = route(from, to) ?: return null
         if (text.isBlank()) return ""
         val t0 = System.nanoTime()
-        val out = NativeBergamot.translate(a, b, text).trim()
+        // numbers and menus said in words, as the small models understand them (TranslatorText)
+        val source = if (from == "he") TranslatorText.hebrew(text) else text
+        var out = NativeBergamot.translate(a, b, source).trim()
+        if (to == "ru") out = TranslatorText.russian(out)
         val ms = (System.nanoTime() - t0) / 1e6
         lastStats = MtStats(out.split(' ').count { it.isNotEmpty() }, ms, "eos")
         return out

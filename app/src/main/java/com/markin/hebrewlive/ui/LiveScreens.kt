@@ -208,6 +208,24 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                     else -> "Слушаю собеседника"
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
+            // the other side's gender for «я пришла», «ты»: as heard, or set here (Igor 06.12); a tap goes Ж → М → as heard
+            if (s.kind == "call") {
+                state.tick   // drawn again after a tap
+                val set = actions.knob("other")
+                val heard = actions.knob("other_heard")
+                val label = when {
+                    set == "f" -> "✓ Собеседник: женщина"
+                    set == "m" -> "✓ Собеседник: мужчина"
+                    heard == "f" -> "Собеседник: женщина, по речи"
+                    heard == "m" -> "Собеседник: мужчина, по речи"
+                    else -> "Собеседник: М или Ж?"
+                }
+                Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, p.outlineSoft, RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) { actions.setKnob("other", when (set) { "" -> "f"; "f" -> "m"; else -> "" }) }
+                    .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T(label, 14.sp, if (set.isNotEmpty()) p.text else p.muted, FontWeight.Medium)
+                }
+            }
         }
         // the translator's speed in this session
         if (s != null && state.speedLine.isNotEmpty())
@@ -502,6 +520,10 @@ private fun TranscriptPanel(state: AppState, actions: AppActions, s: History.Ses
             if (s.transcript == "recording") s.lang else "") { open = null; actions.transcribeCall(s.id, it) }
         if (open == "translate") Choices("На какой язык?", listOf("ru" to "На русский"), s.target) {
             open = null; actions.translateCall(s.id, it)
+        }
+        // the other side's gender: «ты пришла», «вы» → «ты» (Igor 06.12); a pick translates the call again
+        if (s.kind == "call" && has) Choices("Собеседник", listOf("m" to "Мужчина", "f" to "Женщина", "" to "Не знаю"), s.otherGender) {
+            if (free) actions.setCallGender(s.id, it)
         }
     }
 }
