@@ -285,7 +285,7 @@ class ScreensTest {
         val asked = mutableListOf<String>()
         val st = ready().apply {
             heVoices = listOf("he-il-x-heb-local", "he-il-x-hec-local"); heVoice = "he-il-x-heb-local"
-            ruVoices = listOf("ru-ru-x-dfc-local", "ru-ru-x-rud-local"); ruVoice = "ru-ru-x-rud-local"
+            ruVoices = listOf("ru-ru-x-dfc-local", "ru-ru-x-rud-local"); ruVoice = "ru-ru-x-rud-local"; ruVoiceMale = "ru-ru-x-dfc-local"
         }
         val acts = object : AppActions {
             override fun voice(action: String, arg: String) { asked += if (arg.isEmpty()) action else "$action=$arg" }
@@ -294,10 +294,16 @@ class ScreensTest {
         rule.waitForIdle()
         save("settings-voices")
         rule.onNodeWithContentDescription("Голос 1 · heb, выбран").assertExists()
-        rule.onNodeWithContentDescription("Голос 2 · rud, выбран").assertExists()
+        // 0.23.3: a woman's and a man's Russian voice, each chosen in its own list
+        rule.onNodeWithContentDescription("Женский: Голос 2 · rud, выбран").performScrollTo().assertExists()
+        rule.onNodeWithContentDescription("Мужской: Голос 1 · dfc, выбран").performScrollTo().assertExists()
         rule.onNodeWithContentDescription("Послушать Голос 2 · hec").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Голос 2 · hec").performScrollTo().performClick()
-        org.junit.Assert.assertEquals(listOf("start", "sample_he=he-il-x-hec-local", "he=he-il-x-hec-local"), asked)
+        rule.onNodeWithContentDescription("Мужской: Голос 2 · rud").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Послушать Мужской: Голос 2 · rud").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Женский: Голос 1 · dfc").performScrollTo().performClick()
+        org.junit.Assert.assertEquals(listOf("start", "sample_he=he-il-x-hec-local", "he=he-il-x-hec-local",
+            "ru_m=ru-ru-x-rud-local", "sample_ru=ru-ru-x-rud-local", "ru=ru-ru-x-dfc-local"), asked)
     }
 
     /**

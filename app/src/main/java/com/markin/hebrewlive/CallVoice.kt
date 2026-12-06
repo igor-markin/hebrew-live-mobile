@@ -208,6 +208,13 @@ class CallVoice(private val context: Context) {
         const val SAMPLE_RU = "Здравствуй, так ты будешь слышать собеседника по-русски."
 
         /** «Голос 2 · heb» for «he-il-x-heb-local», the second of `all`. */
+        /** Google's Russian voices Igor chose by ear (06.12): a woman's and a man's. */
+        const val RU_FEMALE = "ru-ru-x-star02-local"
+        const val RU_MALE = "ru-ru-x-star05-local"
+
+        /** `wanted` when the phone has it, else the first voice (or "" with none). */
+        fun pick(list: List<String>, wanted: String): String = if (wanted in list) wanted else list.firstOrNull().orEmpty()
+
         fun label(name: String, all: List<String>): String {
             val code = name.substringAfter("-x-", name).substringBefore("-local")
             val n = all.indexOf(name)

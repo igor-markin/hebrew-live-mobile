@@ -145,7 +145,12 @@ class AppState {
     val mineLines = mutableStateListOf<MineUi>()
     /** The Russian recognizer for my own speech (Vosk small). */
     var ruPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
+    /**
+     * The Russian voice I hear the other side in (0.23.3, Igor 06.12: «русский язык - нужно разделение на мужской и
+     * женский. по умолчанию женский star02, мужской star05»): a woman's, also while the gender is not known, and a man's.
+     */
     var ruVoice by mutableStateOf("")
+    var ruVoiceMale by mutableStateOf("")
     /** BlueTTS (0.23): its models here; my voice recorded; why not ready; recording now (seconds, level dB); busy; result. */
     var blueReady by mutableStateOf(false)
     var blueMine by mutableStateOf(false)

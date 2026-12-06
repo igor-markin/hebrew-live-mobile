@@ -351,7 +351,8 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
     }
     "translation" -> "Иврит и размер текста"
     "voices" -> if (state.heVoice.isEmpty()) "Каким голосом тебя слышат на иврите и ты собеседника по-русски"
-        else "Тебя слышат: " + voiceLabel(state.heVoice, state.heVoices) + " · ты слышишь: " + voiceLabel(state.ruVoice, state.ruVoices)
+        else "Тебя слышат: " + voiceLabel(state.heVoice, state.heVoices) + " · ты слышишь: Ж " + voiceLabel(state.ruVoice, state.ruVoices) +
+            " / М " + voiceLabel(state.ruVoiceMale, state.ruVoices)
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
     "languages" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
@@ -424,7 +425,11 @@ private fun VoicesBlock(state: AppState, actions: AppActions) {
         "Нажми ▶, чтобы послушать, и на строку, чтобы выбрать.", 13.sp, p.muted, line = 18.sp,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     VoiceList("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice, actions)
-    VoiceList("ru", "Ты слышишь собеседника по-русски", "Этим голосом тебе звучит перевод собеседника", state.ruVoices, state.ruVoice, actions)
+    // 0.23.3 (Igor 06.12): a woman's and a man's Russian voice, by the other side's gender as set or heard
+    VoiceList("ru", "Ты слышишь собеседницу по-русски", "Женский голос: перевод собеседницы, и пока пол не ясен",
+        state.ruVoices, state.ruVoice, actions, prefix = "Женский: ")
+    VoiceList("ru", "Ты слышишь собеседника по-русски", "Мужской голос: перевод собеседника-мужчины",
+        state.ruVoices, state.ruVoiceMale, actions, prefix = "Мужской: ", choose = "ru_m")
 }
 
 /**
@@ -472,7 +477,8 @@ private fun voiceLabel(name: String, list: List<String>): String =
 
 /** One voice per row: a tap on the row chooses it (✓ and «выбран»), ▶ plays a sample in it without choosing. */
 @Composable
-private fun VoiceList(lang: String, title: String, hint: String, list: List<String>, value: String, actions: AppActions) {
+private fun VoiceList(lang: String, title: String, hint: String, list: List<String>, value: String, actions: AppActions,
+                      prefix: String = "", choose: String = lang) {
     if (list.isEmpty()) return
     val p = LocalPalette.current
     SectionTitle(title)
@@ -480,8 +486,8 @@ private fun VoiceList(lang: String, title: String, hint: String, list: List<Stri
     for (name in list) {
         val label = voiceLabel(name, list)
         val chosen = name == value
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.RadioButton) { actions.voice(lang, name) }
-            .semantics { contentDescription = label + if (chosen) ", выбран" else "" }
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.RadioButton) { actions.voice(choose, name) }
+            .semantics { contentDescription = prefix + label + if (chosen) ", выбран" else "" }
             .padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { if (chosen) Ico(Icons.Check, p.primary, 22.dp) }
@@ -489,7 +495,7 @@ private fun VoiceList(lang: String, title: String, hint: String, list: List<Stri
                 modifier = Modifier.weight(1f))
             Box(Modifier.size(48.dp).clip(CircleShape).background(p.secondaryBox)
                 .clickable(role = Role.Button) { actions.voice("sample_$lang", name) }
-                .semantics { contentDescription = "Послушать $label" }, contentAlignment = Alignment.Center) {
+                .semantics { contentDescription = "Послушать $prefix$label" }, contentAlignment = Alignment.Center) {
                 Ico(Icons.Play, p.onSecondaryBox, 22.dp)
             }
         }

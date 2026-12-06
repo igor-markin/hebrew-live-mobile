@@ -233,7 +233,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.showHebrew = prefs.getBoolean("show_hebrew", true)
         state.textSize = prefs.getString("text_size", "large") ?: "large"
         state.heVoice = prefs.getString("voice_he", "") ?: ""
-        state.ruVoice = prefs.getString("voice_ru", "") ?: ""
+        // a new key (0.23.3): the old single choice gives way to the woman's voice Igor chose, star02
+        state.ruVoice = prefs.getString("voice_ru_f", "") ?: ""
+        state.ruVoiceMale = prefs.getString("voice_ru_m", "") ?: ""
         state.modelsLine = modelsLine()
     }
 
@@ -255,7 +257,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
             "debug_wav" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); engine.keepWav = value.toBoolean() }
             "voice_he" -> { prefs.edit().putString(name, value).apply(); state.heVoice = value; myVoice.voiceName = value }
-            "voice_ru" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value }
+            "voice_ru_f" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value }
+            "voice_ru_m" -> { prefs.edit().putString(name, value).apply(); state.ruVoiceMale = value }
         }
         state.tick++
     }
@@ -524,11 +527,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     state.ruVoices = callVoice.choices("ru")
                     // the saved choice stays; only one the phone no longer has gives way to the first
                     if (state.heVoice !in state.heVoices) state.heVoice = state.heVoices.firstOrNull().orEmpty()
-                    if (state.ruVoice !in state.ruVoices) state.ruVoice = state.ruVoices.firstOrNull().orEmpty()
+                    if (state.ruVoice !in state.ruVoices) state.ruVoice = CallVoice.pick(state.ruVoices, CallVoice.RU_FEMALE)
+                    if (state.ruVoiceMale !in state.ruVoices) state.ruVoiceMale = CallVoice.pick(state.ruVoices, CallVoice.RU_MALE)
                 }
             }
             "he" -> setPref("voice_he", arg)
-            "ru" -> setPref("voice_ru", arg)
+            "ru" -> setPref("voice_ru_f", arg)
+            "ru_m" -> setPref("voice_ru_m", arg)
             "hear_he" -> callVoice.hear(CallVoice.PROBE_HE, state.heVoice)
             "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
             // ▶ in the settings: the voice of that row, chosen or not
@@ -645,9 +650,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     private fun speakToMe(card: Int, ru: String) {
-        val voice = state.ruVoice.takeIf { n -> meVoice.voices("ru").any { it.name == n } } ?: meVoice.voices("ru").firstOrNull()?.name ?: return
+        // the other side's gender as set or heard: a man's voice for a man, a woman's otherwise (0.23.3)
+        val gender = LiveSettings.otherGender()
+        val chosen = if (gender == "m") state.ruVoiceMale else state.ruVoice
+        val voice = chosen.takeIf { n -> meVoice.voices("ru").any { it.name == n } } ?: meVoice.voices("ru").firstOrNull()?.name ?: return
         meVoice.sayLocal(ru, voice)
-        Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice)
+        Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender)
     }
 
     /** Cards that finished while I held «Рация»: said after the release. Main thread only. */
