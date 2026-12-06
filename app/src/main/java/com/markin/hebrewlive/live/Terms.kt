@@ -12,8 +12,9 @@ object Terms {
     class Term(val he: Regex, val ru: String)
 
     val ENTRIES: List<Term> = listOf(
-        // «בנושא אורתודונטיה» went as «по теме олтодонтия» (the journal's mt_he_check of 0.25.1); Igor's yes 06.12 (0.25.2)
-        Term(Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})אורתודונטיה(?!\\p{L})"), "ортодонтия"),
+        // «בנושא אורתודונטיה» went as «по теме олтодонтия» (the journal's mt_he_check of 0.25.1); Igor's yes 06.12 (0.25.2).
+        // Only in a menu's «בנושא …» and «ל…» (0.25.3, Igor's yes): «מרפאת אורתודונטיה» is right without it
+        Term(Regex("(?:(?<=(?:^|\\s)ל)|(?<=(?:^|\\s)בנושא\\s))אורתודונטיה(?!\\p{L})"), "ортодонтии"),
     )
 
     /** The translator keeps a number as it is: the journal's «mt_term_check» measures which marks survive he→en→ru. */

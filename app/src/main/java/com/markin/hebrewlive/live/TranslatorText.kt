@@ -180,11 +180,14 @@ object TranslatorText {
         "eleven", "twelve").withIndex().associate { (i, w) -> w to i.toString() }
     private val LATIN = Regex("(?<![\\p{L}])[A-Za-z]+(?![\\p{L}])")
     private val NIS = Regex("(?<![\\p{L}])(НИШ|NIS|ILS)(?![\\p{L}])")
+    /** A menu's «press N» said as «щелкните N» (the call of 06.12, 0.25.2's «…ортодонтия щелкните 7»). */
+    private val CLICK = Regex("(?<![\\p{L}])([Щщ])[её]лкните(?=\\s+[0-9*#])")
 
     /** The Russian a translator call gives back. */
     fun russian(text: String): String {
         if (text.isBlank()) return text
         var out = NIS.replace(text, "шекелей")
+        out = CLICK.replace(out) { m -> if (m.groupValues[1] == "Щ") "Нажмите" else "нажмите" }
         if (out.count { it in 'а'..'я' || it in 'А'..'Я' } > 0)
             out = LATIN.replace(out) { m -> ENGLISH[m.value.lowercase()] ?: m.value }
         return out

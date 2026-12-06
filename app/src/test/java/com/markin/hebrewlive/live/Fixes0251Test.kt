@@ -54,10 +54,21 @@ class Fixes0251Test {
         val spelled = "למעבר לנציג בנושא אורתודונטיה אנא הקישו 7."
         val (marked, ru) = Terms.mark(spelled)
         assertEquals("למעבר לנציג בנושא 9301 אנא הקישו 7.", marked)
-        assertEquals(listOf("ортодонтия"), ru)
-        assertEquals("Чтобы перейти к представителю по теме ортодонтия, нажмите 7.",
+        assertEquals(listOf("ортодонтии"), ru)
+        assertEquals("Чтобы перейти к представителю по теме ортодонтии, нажмите 7.",
             Terms.unmark("Чтобы перейти к представителю по теме 9301, нажмите 7.", ru))
         assertEquals("ל9301 אנא הקישו 7.", Terms.mark("לאורתודונטיה אנא הקישו 7.").first)
         assertEquals("אורתודונטי", Terms.mark("אורתודונטי").first)
+        // 0.25.3: not in «מרפאת אורתודונטיה» («Ортодонтическая клиника» without it), nor after other prefixes
+        assertEquals("מרפאת אורתודונטיה", Terms.mark("מרפאת אורתודונטיה").first)
+        assertEquals("האורתודונטיה", Terms.mark("האורתודונטיה").first)
+    }
+
+    /** 0.25.2 said «…ортодонтия щелкните 7»: a menu's press is «нажмите». */
+    @Test fun clickIsPress() {
+        assertEquals("Чтобы перейти к представителю по теме ортодонтии нажмите 7.",
+            TranslatorText.russian("Чтобы перейти к представителю по теме ортодонтии щелкните 7."))
+        assertEquals("Нажмите 2.", TranslatorText.russian("Щёлкните 2."))
+        assertEquals("Щелкните по ссылке.", TranslatorText.russian("Щелкните по ссылке."))
     }
 }
