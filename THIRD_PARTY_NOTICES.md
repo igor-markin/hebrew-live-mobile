@@ -28,7 +28,7 @@ Checked on 2026-11-29 against the licence published by each project.
 | [libadb-android](https://github.com/MuntashirAkon/libadb-android) 3.1.1 (on-device adb client) | GPL-3.0-or-later OR Apache-2.0; used under Apache 2.0 |
 | [spake2-java](https://github.com/MuntashirAkon/spake2-java) 2.2.1 (adb pairing, a separate native library) | LGPL-3.0 |
 | [Conscrypt](https://github.com/google/conscrypt) 2.5.3 (TLS 1.3 for adb pairing) | Apache 2.0 |
-| [bergamot-translator](https://github.com/browsermt/bergamot-translator) with Marian, SentencePiece, ruy, ssplit, PCRE2 (pinned commit) | MPL 2.0 (Marian MIT, SentencePiece and ruy Apache 2.0, PCRE2 BSD) |
+| Firefox's translator engine v0.6.0 ([mozilla/translations](https://github.com/mozilla/translations) `inference/`, pinned commit) with its Marian fork, SentencePiece, ruy, ssplit, PCRE2 | MPL 2.0 (Marian MIT, SentencePiece and ruy Apache 2.0, PCRE2 BSD) |
 | [Bouncy Castle](https://www.bouncycastle.org/) bcprov 1.81 (the adb key's certificate) | MIT |
 | AndroidX, Jetpack Compose, Kotlin coroutines | Apache 2.0 |
 

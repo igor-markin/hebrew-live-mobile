@@ -23,7 +23,7 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
 | --- | --- | --- |
 | Recognition | zipformer2-66m streaming, sherpa-onnx | same model and hashes, sherpa-onnx 2.0.3 AAR, bundled in the APK (72 MB) |
 | Pauses | Silero VAD | sherpa-onnx endpoint rules |
-| Translation | MiLMMT-46-4B 4-bit MLX | bergamot-translator (pinned commit), Mozilla's he↔en and ru↔en models, through English |
+| Translation | MiLMMT-46-4B 4-bit MLX | Firefox's translator engine v0.6.0 (mozilla/translations, pinned commit), Mozilla's he↔en and ru↔en models, through English |
 | Live screen | `append_live.py`, `clause_mt.py` | `live/AppendLive.kt`, `live/ClauseMt.kt`, `BergamotEngine.chunk` |
 | Checks | weekday_guard, number_guard, menu_words, vocabulary | `live/WeekdayGuard.kt`, `NumberGuard.kt`, `MenuWords.kt`; `Vocabulary.kt` is kept but not used since 0.20.0 |
 | Audio | microphone, phone call via scrcpy | microphone; during a phone call the other side's voice via the app's own shell process (Wireless debugging) |
@@ -151,6 +151,12 @@ Igor 06.12: «полностью переходим на переводчик о
 Firefox runs these models with (beam 1, int8 shiftAlphaAll, shortlist). Mozilla trains only pairs with English, so
 Hebrew to Russian is he→en then en→ru in one native call (`pivotMultiple`).
 
+Since 0.24 the engine is v0.6.0 from the live repository mozilla/translations (`inference/`, what Firefox builds
+its translator from; Igor 06.12), instead of browsermt/bergamot-translator of 12.05.2024: the same API, the library
+target renamed to `bergamot-translator-source`. Checked 06.12 on the host build (x86, intgemm) with the phone's models
+and settings: 100 phrases of calls give the same Russian word for word, 1.7–2.7 s for both engines in 3 runs. The
+phone's ruy is not measured by that.
+
 - **Языки** in Настройки: one set per language, to and from English. Иврит is he→en 1.0 and en→he 1.0, Русский is
   en→ru 2.1 and ru→en 2.1 (`LangPacks`). A set downloads into `files/bergamot/<pair>/`, resumes after a break, is
   checked by SHA-256 and can be deleted (the translator is reloaded without it). A call needs both.
@@ -202,7 +208,7 @@ Every start goes to the journal as `shell_link`.
 ## Build
 
 ```sh
-./scripts/fetch-deps.sh     # bergamot-translator at a pinned commit, sherpa-onnx AAR, recognizer files; all SHA-256 checked
+./scripts/fetch-deps.sh     # the translator engine (mozilla/translations) at a pinned commit, sherpa-onnx AAR, recognizer files; all SHA-256 checked
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleRelease   # JDK 17+, Android SDK 36, NDK 28.2.13676358, CMake 3.31.6
 adb install -r app/build/outputs/apk/release/app-release.apk

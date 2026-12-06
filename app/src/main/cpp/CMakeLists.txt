@@ -8,7 +8,8 @@ if(NOT DEFINED BERGAMOT_SRC)
     message(FATAL_ERROR "BERGAMOT_SRC is not set; run scripts/fetch-deps.sh")
 endif()
 
-# The translator (0.20.0): Mozilla's bergamot-translator, the Marian engine of Firefox Translations, with its JNI bridge.
+# The translator: Firefox's engine (mozilla/translations inference/, v0.6.0 since 0.24) with its JNI bridge; its
+# library target is bergamot-translator-source (bergamot-translator before 0.24).
 set(COMPILE_PYTHON OFF CACHE BOOL "" FORCE)
 set(COMPILE_WASM OFF CACHE BOOL "" FORCE)
 set(COMPILE_TESTS OFF CACHE BOOL "" FORCE)
@@ -25,7 +26,7 @@ set(USE_DOXYGEN OFF CACHE BOOL "" FORCE)
 set(BUILD_ARCH "armv8.2-a" CACHE STRING "" FORCE)
 add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
 add_library(bergamot_jni SHARED bergamot_jni.cpp)
-target_link_libraries(bergamot_jni PRIVATE bergamot-translator log)
+target_link_libraries(bergamot_jni PRIVATE bergamot-translator-source log)
 target_link_options(bergamot_jni PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384 -s)
 
 # The English/Russian recognizer's bridge (sherpa-onnx C API).

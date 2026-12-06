@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Fetches pinned build inputs for the Android trial build and checks their SHA-256.
-# Nothing here is committed: bergamot-translator source, the sherpa-onnx AAR, ONNX Runtime's Java API and the recognizer model. The translator's
+# Nothing here is committed: the translator engine's source, the sherpa-onnx AAR, ONNX Runtime's Java API and the recognizer model. The translator's
 # language models are not here: the app downloads them (Настройки → Языки).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# bergamot-translator (Firefox's translator), main of 05.12.2026: it builds for arm64 Android (ruy for the int8 GEMM).
-BERGAMOT_COMMIT=9271618ebbdc5d21ac4dc4df9e72beb7ce644774
+# Firefox's translator engine, v0.6.0 (inference/BERGAMOT_VERSION), from the live repository mozilla/translations
+# (Igor 06.12: «Сборка версии 3.0 от июня 2025, это v0.6.0 из живого репозитория mozilla/translations»); before
+# 0.24 it was browsermt/bergamot-translator 9271618 of 12.05.2024. Built for arm64 Android with ruy for the int8 GEMM.
+TRANSLATIONS_COMMIT=69c16b73f5e907466799d79e14b8df2241479c41
 SHERPA_AAR=sherpa-onnx-2.0.3.aar
 SHERPA_AAR_SHA=4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
 ORT_AAR=onnxruntime-android-1.28.0.aar
@@ -18,14 +20,22 @@ check() {  # file sha
     echo "$2  $1" | shasum -a 256 -c - >/dev/null || { echo "SHA-256 mismatch: $1" >&2; rm -f "$1"; exit 1; }
 }
 
-if [ "$(git -C third_party/bergamot-translator rev-parse HEAD 2>/dev/null || true)" != "$BERGAMOT_COMMIT" ]; then
-    rm -rf third_party/bergamot-translator
+# only inference/ and the submodules it builds with (not emsdk, nccl, the websocket server)
+TR=third_party/translations
+if [ "$(git -C $TR rev-parse HEAD 2>/dev/null || true)" != "$TRANSLATIONS_COMMIT" ]; then
+    rm -rf $TR third_party/bergamot-translator
     mkdir -p third_party
-    git init -q third_party/bergamot-translator
-    git -C third_party/bergamot-translator remote add origin https://github.com/browsermt/bergamot-translator
-    git -C third_party/bergamot-translator fetch -q --depth 1 origin "$BERGAMOT_COMMIT"
-    git -C third_party/bergamot-translator checkout -q FETCH_HEAD
-    git -C third_party/bergamot-translator submodule update -q --init --recursive --depth 1
+    git init -q $TR
+    git -C $TR remote add origin https://github.com/mozilla/translations
+    git -C $TR sparse-checkout set inference
+    git -C $TR fetch -q --depth 1 --filter=blob:none origin "$TRANSLATIONS_COMMIT"
+    git -C $TR checkout -q FETCH_HEAD
+    for m in inference/3rd_party/ssplit-cpp inference/marian-fork/src/3rd_party/sentencepiece \
+             inference/marian-fork/src/3rd_party/ruy inference/marian-fork/src/3rd_party/simd_utils \
+             inference/marian-fork/src/3rd_party/intgemm inference/marian-fork/src/3rd_party/onnxjs \
+             inference/marian-fork/src/3rd_party/fbgemm; do
+        git -C $TR submodule update -q --init --recursive --depth 1 "$m"
+    done
 fi
 
 mkdir -p app/libs

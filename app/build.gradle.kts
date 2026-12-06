@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// bergamot-translator checkout used for the native translator (scripts/fetch-deps.sh pins the commit).
-val bergamotSrc = rootProject.file("third_party/bergamot-translator").absolutePath
+// Firefox's translator engine (mozilla/translations inference/, v0.6.0; scripts/fetch-deps.sh pins the commit).
+val bergamotSrc = rootProject.file("third_party/translations/inference").absolutePath
 // -Pvocabulary=/path/vocabulary.json: the desktop app's word list, built into the APK. It holds family names,
 // so it is never in the repository; without it the app runs with an empty list.
 val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 86
-        versionName = "0.23.4-pixel"
+        versionCode = 87
+        versionName = "0.24.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {
