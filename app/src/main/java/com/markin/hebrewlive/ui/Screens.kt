@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,12 +52,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
-import com.markin.hebrewlive.Catalog
+import com.markin.hebrewlive.LangPack
+import com.markin.hebrewlive.LangPacks
 import com.markin.hebrewlive.Core
 import com.markin.hebrewlive.History
-import com.markin.hebrewlive.ModelSpec
-import com.markin.hebrewlive.Speed
-import com.markin.hebrewlive.live.LiveSettings
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -320,8 +317,7 @@ private val SECTIONS = listOf(
     Triple("calls", Icons.Phone, "Звонки"),
     Triple("translation", Icons.Translate, "Перевод"),
     Triple("records", Icons.Mic, "Записи"),
-    Triple("models", Icons.Layers, "Модели"),
-    Triple("speed", Icons.Gauge, "Скорость"),
+    Triple("languages", Icons.Layers, "Языки"),
     Triple("log", Icons.Doc, "Журнал"),
 )
 
@@ -335,7 +331,7 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
             for ((route, icon, title) in SECTIONS) SectionRow(icon, title, sectionHint(state, route)) { go("settings/$route") }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.outlineSoft)
             SectionRow(Icons.Lock, "Проверить разрешения", "Микрофон, звук звонка, панель, уведомления, пробный звонок") { go("setup") }
-            SectionRow(Icons.Gear, "Для отладки", "Замеры, время ожидания, проверки перевода") { go("debug") }
+            SectionRow(Icons.Gear, "Для отладки", "Время ожидания, проверки перевода") { go("debug") }
             T("Версия ${state.version}", 12.sp, p.muted, modifier = Modifier.padding(16.dp))
         }
         BottomNav("settings", go)
@@ -349,11 +345,10 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
         CallAccessUi.NOT_PAIRED -> "не настроен"
         CallAccessUi.OFF -> "выключен"
     }
-    "translation" -> "Чистовик, второй перевод, иврит и размер текста"
+    "translation" -> "Иврит и размер текста"
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
-    "models" -> state.modelsLine.ifEmpty { "Какая модель что делает, скачать и удалить" }
-    "speed" -> "KleidiAI, догадки, замер скорости"
+    "languages" -> state.modelsLine.ifEmpty { "Наборы языков переводчика: скачать и удалить" }
     else -> "Сохранить, отправить или очистить журнал"
 }
 
@@ -368,8 +363,7 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
                 "calls" -> CallsBlock(state, actions, go)
                 "translation" -> TranslationBlock(state, actions)
                 "records" -> RecordsBlock(state, actions)
-                "models" -> ModelsBlock(state, actions)
-                "speed" -> SpeedBlock(state, actions)
+                "languages" -> LanguagesBlock(state, actions)
                 "log" -> LogBlock(state, actions)
             }
             Spacer(Modifier.height(24.dp))
@@ -397,17 +391,10 @@ private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Uni
 @Composable
 private fun TranslationBlock(state: AppState, actions: AppActions) {
     watch(state)
-    SectionTitle("Во время звонка")
-    SwitchRow("Чистовик", "Перевести карточку целиком, когда процессор свободен", state.finalPass) { actions.setPref("final_pass", it.toString()) }
-    SectionTitle("После звонка")
-    SwitchRow("Второй перевод", "Модель второго перевода переводит иврит звонка заново, точнее. " +
-        "Пока она работает, первая модель выгружена; новый звонок её останавливает",
-        actions.knob("second_pass") == "true") { actions.setKnob("second_pass", it.toString()) }
     SectionTitle("На экране")
     SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
     ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
         listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
-    SettingRow("Словарь имён и слов", state.vocabularyLine.ifEmpty { "Загружается" })
 }
 
 @Composable
@@ -427,122 +414,46 @@ private fun RecordsBlock(state: AppState, actions: AppActions) {
 private inline fun watch(state: AppState) { state.tick }
 
 /**
- * The catalog (0.19.0): for each task its model, then the models with their state and button. Files of models no longer
- * in the catalog (the spare ones, 0.19.4) are «Файлы прошлых моделей»; the shortlists moved to «Скорость».
+ * The language sets of the translator (0.20.0, Igor 06.12): Bergamot translates through English, so each language is
+ * one set (to and from English), downloaded and deleted here. Then the English/Russian speech, memory and old files.
  */
 @Composable
-private fun ModelsBlock(state: AppState, actions: AppActions) {
+private fun LanguagesBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
-    var deleting by remember { mutableStateOf<ModelSpec?>(null) }
+    var deleting by remember { mutableStateOf<LangPack?>(null) }
     watch(state)
-    SectionTitle("Какая модель что делает")
-    for (task in Catalog.TASKS) {
-        val have = Catalog.forTask(task).filter { it.id in state.downloaded }
-        val now = actions.knob("model:$task")
-        ChoiceRow(Catalog.taskTitle(task), null, now,
-            (have + listOfNotNull(Catalog.byId(now)?.takeIf { it !in have })).map { it.id to it.label + if (it.id in state.downloaded) "" else " (не скачана)" }) {
-            actions.chooseModel(task, it)
-        }
-    }
-    SectionTitle("Память")
-    if (state.memLine.isNotEmpty()) T(state.memLine, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    SwitchRow("Выгружать модели после звонка", "Во время звонка в памяти только распознавание и модель перевода; после звонка она закрывается",
-        actions.knob("unload") == "true") { actions.setKnob("unload", it.toString()) }
-    // 0.19.3 (Igor 01.12: «кнопка гарантированной выгрузки всех моделей»): always here, not only when the 1B sat idle
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(if (state.unloading) "Выгружаю…" else "Выгрузить все модели", icon = Icons.Layers, minHeight = 48.dp, enabled = !state.unloading,
-            container = p.secondaryBox, content = p.onSecondaryBox) { actions.unloadAll() }
-        T(state.unloadLine.ifEmpty { "Останавливает фоновый перевод старых звонков и замеры, закрывает все модели, даже распознавание. " +
-            "Следующий звонок загрузит их заново" }, 13.sp, p.muted, line = 18.sp)
-    }
-    SectionTitle("Файлы моделей")
-    for (m in Catalog.ALL) {
-        val ui = state.models[m.id] ?: ModelUi("", null, null, false)
+    SectionTitle("Наборы языков переводчика")
+    T("Переводчик Firefox (Bergamot) переводит через английский: с иврита на русский нужны оба набора. " +
+        "Наборы скачиваются с сервера Mozilla", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    for (lp in LangPacks.ALL) {
+        val ui = state.models[lp.lang] ?: ModelUi("", null, null, false)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            T(m.label, 16.sp, p.text, FontWeight.Medium)
-            T(listOf(ui.line, m.note).filter { it.isNotBlank() }.joinToString(" · "),
-                13.sp, p.muted, line = 18.sp)
+            T(lp.label, 16.sp, p.text, FontWeight.Medium)
+            T(ui.line, 13.sp, p.muted, line = 18.sp)
             ui.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
             ui.action?.let { label ->
-                if (label == "Удалить") Btn(label, icon = Icons.Trash, minHeight = 44.dp, container = p.secondaryBox, content = p.onSecondaryBox) { deleting = m }
-                else Btn(label, minHeight = 44.dp) { actions.modelAction(m.id) }
+                if (label == "Удалить") Btn(label, icon = Icons.Trash, minHeight = 44.dp, container = p.secondaryBox, content = p.onSecondaryBox) { deleting = lp }
+                else Btn(label, minHeight = 44.dp) { actions.modelAction(lp.lang) }
             }
         }
     }
     PackBlock(state, actions)
+    SectionTitle("Память")
+    if (state.memLine.isNotEmpty()) T(state.memLine, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    if (state.speedLine.isNotEmpty()) T("Скорость перевода в последнем звонке: ${state.speedLine}", 13.sp, p.muted, line = 18.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     SectionTitle("Место")
     SettingRow("Занято на телефоне", state.modelsLine)
     if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         T(state.oldLine, 14.sp, p.muted)
         Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
     }
-    deleting?.let { m ->
+    deleting?.let { lp ->
         AlertDialog(onDismissRequest = { deleting = null },
-            title = { Text("Удалить ${m.label}?") },
-            text = { Text("Файл модели удалится с телефона (${Core.gb(m.size)}). Скачать его можно снова.") },
-            confirmButton = { TextButton({ deleting = null; actions.deleteModel(m.id) }) { Text("Удалить") } },
+            title = { Text("Удалить набор «${lp.label}»?") },
+            text = { Text("Файлы удалятся с телефона (${Core.mb(lp.size)}). Без набора перевод с этим языком не работает. Скачать его можно снова.") },
+            confirmButton = { TextButton({ deleting = null; actions.deleteModel(lp.lang) }) { Text("Удалить") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Оставить") } })
-    }
-}
-
-/** The guesses and «Замер скорости» (0.19.0): the switches to compare, and the numbers to compare them by. */
-@Composable
-private fun SpeedBlock(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    watch(state)
-    SwitchRow("Угадывать по прошлому переводу", "Повторный перевод фразы быстрее",
-        actions.knob("guess") == "true") { actions.setKnob("guess", it.toString()) }
-    SwitchRow("Угадывать по черновику 1B", "Второй перевод 4B берёт перевод 1B как догадку: быстрее, где они совпадают",
-        actions.knob("draft_guess") == "true") { actions.setKnob("draft_guess", it.toString()) }
-    val translators = Catalog.ALL.filter { it.isTranslator && it.id in state.downloaded }
-    if (translators.isNotEmpty()) SectionTitle("Шортлист: выходной слой только для букв перевода")
-    for (m in translators) ChoiceRow(m.label, null, actions.knob("shortlist:${m.id}"),
-        LiveSettings.SHORTLISTS.map { it to Speed.shortlistName(it).replaceFirstChar { c -> c.uppercase() } }) {
-        actions.setKnob("shortlist:${m.id}", it)
-    }
-    SectionTitle("Замеры")
-    val busy = state.benchRunning
-    fun result(which: String) = state.benchLine.takeIf { state.benchWhich == which && it.isNotEmpty() }
-    var pick by rememberSaveable { mutableStateOf("") }
-    val chosen = translators.firstOrNull { it.id == pick } ?: translators.firstOrNull()
-    TestCard("Скорость модели", "20 одних и тех же фраз: сначала половина, потом целиком, с переключателями как сейчас",
-        "Замерить", running = busy && state.benchWhich == "speed", enabled = !busy && chosen != null,
-        result = if (chosen == null) "Нет скачанной модели перевода" else result("speed"), onRun = { chosen?.let { actions.benchSpeed(it.id) } }) {
-        if (translators.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // the chosen one is filled and has a check mark: not by colour alone
-            for (m in translators) Pill((if (m.id == chosen?.id) "✓ " else "") + m.label, filled = m.id == chosen?.id) { pick = m.id }
-        }
-    }
-    if ("gemma4-e4b-q4km" in state.downloaded) {
-        TestCard("Подсказки в звонке", "Gemma 4 E4B пишет карточки ответов для звонка в Маккаби Дент (2–4 минуты), потом подбирает " +
-            "карточки к 15 репликам регистратуры: сначала одна, потом рядом с моделью перевода",
-            "Замерить", running = busy && state.benchWhich == "prompter", enabled = !busy, result = result("prompter"), onRun = { actions.benchPrompter() })
-    }
-    if (state.speedLine.isNotEmpty()) T("В этом звонке: ${state.speedLine}", 13.sp, p.muted, line = 18.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-    // 0.19.3 (Igor 01.12: «прошлые замеры не скрываются»): folded until opened
-    if (state.benchHistory.isNotEmpty()) {
-        var open by rememberSaveable { mutableStateOf(false) }
-        SettingRow("Прошлые замеры: ${state.benchHistory.size}", if (open) "Скрыть" else "Показать", onClick = { open = !open }) {
-            Box(Modifier.rotate(if (open) 180f else 0f)) { Ico(Icons.CaretDown, p.muted, 20.dp) }
-        }
-        if (open) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (line in state.benchHistory) T(line, 12.sp, p.muted, line = 17.sp)
-        }
-    }
-}
-
-/** One test of «Скорость» (0.19.3, Igor 01.12: «тесты сделаны некрасиво»): what it does, its button, its own result. */
-@Composable
-private fun TestCard(title: String, hint: String, button: String, running: Boolean, enabled: Boolean, result: String?, onRun: () -> Unit,
-                     extra: @Composable () -> Unit = {}) {
-    val p = LocalPalette.current
-    BoxCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), border = BorderStroke(1.dp, p.outlineSoft)) {
-        T(title, 16.sp, p.text, FontWeight.Medium)
-        T(hint, 13.sp, p.muted, line = 18.sp)
-        extra()
-        Btn(if (running) "Замеряю…" else button, icon = Icons.Gauge, minHeight = 44.dp, enabled = enabled) { onRun() }
-        if (!result.isNullOrEmpty()) T(result, 14.sp, p.text, line = 20.sp)
     }
 }
 
@@ -634,7 +545,7 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 if (!state.notificationsAllowed) LinkBtn("Разрешить") { actions.requestNotifications() }
             }
             val m = state.model
-            Step(if (m.ready) StepState.DONE else StepState.LOADING, "Модели", if (m.ready && state.asrReady) "Загружены" else m.line) {
+            Step(if (m.ready) StepState.DONE else StepState.LOADING, "Распознавание и переводчик", if (m.ready && state.asrReady) "Загружены" else m.line) {
                 m.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), color = p.primary, trackColor = p.secondaryBox) }
                 m.action?.let { LinkBtn(it) { actions.modelAction() } }
             }
@@ -724,12 +635,6 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             SectionTitle("Время")
             ChoiceRow("Ждать слово", "Сколько непереведённое слово ждёт перевода", actions.knob("deadline"),
                 listOf("1.5", "2.0", "3.0", "4.5").map { it to it.removeSuffix(".0").replace('.', ',') + " с" }) { actions.setKnob("deadline", it) }
-            ChoiceRow("Контекст", "Сколько прошлых предложений видит переводчик", actions.knob("context"),
-                listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("context", it) }
-            ChoiceRow("Контекст второго перевода", "Сколько прошлых предложений видит модель второго перевода после звонка",
-                actions.knob("second_context"), listOf("0" to "Нет", "1" to "1 предложение", "2" to "2 предложения")) { actions.setKnob("second_context", it) }
-            ChoiceRow("Потоки второго перевода", "Сколько ядер процессора занимает второй перевод после звонка",
-                actions.knob("second_threads"), listOf("4" to "4", "6" to "6")) { actions.setKnob("second_threads", it) }
             ChoiceRow("Пауза в речи", "Тишина, которая закрывает фразу (с нового перевода)", actions.knob("pause"),
                 listOf("0.5", "0.8", "1.0", "1.2", "1.5").map { it to it.replace('.', ',') + " с" }) { actions.setKnob("pause", it) }
             SectionTitle("Проверки")
@@ -737,7 +642,6 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Triple("weekdays", "Дни недели", "День, которого нет в иврите, исправляется"),
                 Triple("numbers", "Числа", "Число, до которого иврит ещё не дошёл, убирается"),
                 Triple("menu", "Меню «нажмите»", "Исправляет «нажмите 2» в голосовых меню"),
-                Triple("vocabulary", "Словарь", "Имена и термины"),
             )) {
                 val on = actions.knob(name) == "true"
                 SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) }

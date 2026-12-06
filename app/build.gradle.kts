@@ -4,18 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// llama.cpp checkout used for the native translator (scripts/fetch-deps.sh pins the commit).
-val llamaSrc = rootProject.file("third_party/llama.cpp").absolutePath
+// bergamot-translator checkout used for the native translator (scripts/fetch-deps.sh pins the commit).
+val bergamotSrc = rootProject.file("third_party/bergamot-translator").absolutePath
 // -Pvocabulary=/path/vocabulary.json: the desktop app's word list, built into the APK. It holds family names,
 // so it is never in the repository; without it the app runs with an empty list.
 val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
 val vocabularyDir = layout.buildDirectory.dir("generated/vocabulary")
-// -Pbergamot=true (trial 05.12.2026): the APK «Hebrew Live B» (com.markin.hebrewlive.bergamot, beside the main app) with
-// Firefox's translator: libbergamot_jni.so and Mozilla's he→en, en→ru models from scripts/build-bergamot.sh (not committed).
-val bergamot = (project.findProperty("bergamot") as String?) == "true"
-val bergamotOut = rootProject.file("third_party/bergamot-out")
-// Arm KleidiAI micro-kernels (sources from scripts/fetch-deps.sh): the translator is built with them (only so since 0.19.4).
-val kleidiaiSrc = rootProject.file("third_party/kleidiai").absolutePath
 
 android {
     namespace = "com.markin.hebrewlive"
@@ -32,37 +26,15 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 64
-        versionName = "0.19.4.0-pixel"
+        versionCode = 65
+        versionName = "0.20.0.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
-        buildConfigField("boolean", "BERGAMOT", bergamot.toString())
-        if (bergamot) {
-            applicationIdSuffix = ".bergamot"
-            versionNameSuffix = "-bergamot"
-            manifestPlaceholders["appLabel"] = "Hebrew Live B"
-        } else {
-            manifestPlaceholders["appLabel"] = "Hebrew Live"
-        }
+        manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {
             cmake {
                 arguments += listOf(
                     "-DCMAKE_BUILD_TYPE=Release",
-                    "-DLLAMA_SRC=$llamaSrc",
-                    "-DBUILD_SHARED_LIBS=OFF",
-                    "-DLLAMA_BUILD_COMMON=OFF",
-                    "-DLLAMA_BUILD_TESTS=OFF",
-                    "-DLLAMA_BUILD_EXAMPLES=OFF",
-                    "-DLLAMA_BUILD_TOOLS=OFF",
-                    "-DLLAMA_BUILD_SERVER=OFF",
-                    "-DLLAMA_OPENSSL=OFF",
-                    "-DLLAMA_CURL=OFF",
-                    "-DGGML_NATIVE=OFF",
-                    "-DGGML_OPENMP=OFF",
-                    "-DGGML_LLAMAFILE=OFF",
-                    "-DKLEIDIAI_SRC=$kleidiaiSrc",
-                    "-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=$kleidiaiSrc",
-                    // Tensor G5 cores are Armv9.2; NEON dotprod/i8mm kernels (no SVE) are the well-tested path.
-                    "-DGGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm+fp16",
+                    "-DBERGAMOT_SRC=$bergamotSrc",
                 )
                 cppFlags += "-O3"
             }
@@ -92,10 +64,6 @@ android {
     }
 
     sourceSets["main"].assets.srcDir(vocabularyDir)
-    if (bergamot) {
-        sourceSets["main"].assets.srcDir(File(bergamotOut, "assets"))
-        sourceSets["main"].jniLibs.srcDir(File(bergamotOut, "jniLibs"))
-    }
 
     testOptions {
         unitTests.isReturnDefaultValues = true
@@ -116,7 +84,7 @@ android {
 
     androidResources {
         // Keep the recognizer files uncompressed so sherpa-onnx can read them from assets quickly.
-        noCompress += listOf("onnx", "txt", "bin", "spm")
+        noCompress += listOf("onnx", "txt")
     }
 
     lint {

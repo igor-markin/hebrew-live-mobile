@@ -1,8 +1,7 @@
 package com.markin.hebrewlive
 
 /**
- * JNI bridge to Mozilla's bergamot-translator (bergamot/bergamot_jni.cpp, libbergamot_jni.so from
- * scripts/build-bergamot.sh): the Marian engine of Firefox Translations. A handle is one translation model.
+ * JNI bridge to Mozilla's bergamot-translator (cpp/bergamot_jni.cpp, built with the app): the Marian engine of Firefox Translations. A handle is one translation model.
  */
 object NativeBergamot {
     init {

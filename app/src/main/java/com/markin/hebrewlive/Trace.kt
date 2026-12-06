@@ -57,21 +57,20 @@ object Trace {
         event("app_start",
             "version" to BuildConfig.VERSION_NAME,
             "version_code" to BuildConfig.VERSION_CODE,
-            "library" to NativeTranslator.library,
+            "translator" to "bergamot",
             "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "soc" to "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}",
             "android" to Build.VERSION.RELEASE,
             "sdk" to Build.VERSION.SDK_INT,
             "cores" to Runtime.getRuntime().availableProcessors(),
             "core_max_mhz" to coreMhz("cpuinfo_max_freq"),
-            "llama_system" to try { NativeTranslator.systemInfo() } catch (e: Throwable) { e.toString() },
             "pid" to Process.myPid(),
         )
         lastExit()
     }
 
     /**
-     * How the previous launch ended, when it crashed or was killed: a native crash (llama.cpp's GGML_ASSERT) leaves
+     * How the previous launch ended, when it crashed or was killed: a native crash leaves
      * nothing in this journal, so its abort message and frames are taken from the system's record of it.
      */
     private fun lastExit() {

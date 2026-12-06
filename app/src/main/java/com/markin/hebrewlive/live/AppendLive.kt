@@ -345,7 +345,6 @@ class AppendLive(
     }
 
     /** New Russian words a call may add for `n` Hebrew words when more Hebrew is in view (median 1.33 per word on the journals). */
-    private fun frontierWords(n: Int) = Math.ceil(FRONTIER_RATIO * n).toInt() + 1
 
     /** Seconds a call for `words` Hebrew words is expected to take: the slowest recent rate. */
     private fun estimate(words: Int): Double {
@@ -638,13 +637,8 @@ class AppendLive(
             } else if (close) {
                 result = mt.generate(text, forced, context, close = true, why = "close")
             } else {
-                val relative = upto - c.base
-                // nothing heard after: a cap on new words; else the stand-in for AlignAtt
-                val cap = if (relative == words.size) LiveText.newWordsCap(upto - c.covered) else null
-                // AlignAtt stops by the attention at the first word after `upto`; without it, a count of words
-                val frontier = if (cap == null && !LiveSettings.alignAttNow) frontierWords(upto - c.covered) else null
-                val until = if (cap == null && LiveSettings.alignAttNow) relative else null
-                result = mt.generate(text, forced, context, maxNew = cap, why = why, frontier = frontier, upto = until)
+                // the translator covers exactly the words up to `upto` (0.20.0, Bergamot: no attention, no word count)
+                result = mt.generate(text, forced, context, why = why, upto = upto - c.base)
             }
             if (close && result.words.isEmpty() && c.out.isEmpty() && context.isNotEmpty() && LiveText.speech(text)) {
                 // Nothing at all for real words: the context made the model think them translated. Without it, it
@@ -906,7 +900,6 @@ class AppendLive(
         const val PAUSE_JOIN = .5  // a word within this many seconds of the card's last word goes on in the same card
         const val HOLD_LAG = 2.5   // how long after that a held card waits for such a word
         const val CONTEXT = 2      // most previous sentences the panel gives the translator (desktop: 4)
-        const val FRONTIER_RATIO = 1.4
         const val SAFETY = .3      // seconds kept in reserve before the deadline
         const val QUIET = 1.0      // seconds without a newer word after which the last word may be translated
         const val REACH = 3        // words after a call's Hebrew whose number its translation may already have

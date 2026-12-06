@@ -4,66 +4,31 @@ project("hebrewlive" C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(NOT DEFINED LLAMA_SRC)
-    message(FATAL_ERROR "LLAMA_SRC is not set; run scripts/fetch-deps.sh")
+if(NOT DEFINED BERGAMOT_SRC)
+    message(FATAL_ERROR "BERGAMOT_SRC is not set; run scripts/fetch-deps.sh")
 endif()
 
-# The translator: libhebrewlive_kleidiai.so, llama.cpp with Arm KleidiAI. Since 0.19.4 it is the only one (Igor 01.12:
-# «только с KleidiAI»); the plain libhebrewlive.so and its switch are gone. llama.cpp is still built as its own
-# project (ExternalProject) with GGML_CPU_KLEIDIAI=ON, exactly as for 0.19.0–0.19.3, and the translator links its
-# static libraries.
-if(NOT DEFINED KLEIDIAI_SRC)
-    message(FATAL_ERROR "KLEIDIAI_SRC is not set; run scripts/fetch-deps.sh")
-endif()
-include(ExternalProject)
-set(KAI_BIN ${CMAKE_CURRENT_BINARY_DIR}/build-llama-kleidiai)
-set(KAI_LIBS
-    ${KAI_BIN}/src/libllama.a
-    ${KAI_BIN}/ggml/src/libggml.a
-    ${KAI_BIN}/ggml/src/libggml-cpu.a
-    ${KAI_BIN}/ggml/src/libggml-base.a
-    ${KAI_BIN}/_deps/kleidiai-build/libkleidiai.a)
-ExternalProject_Add(llama_kleidiai
-    SOURCE_DIR ${LLAMA_SRC}
-    BINARY_DIR ${KAI_BIN}
-    CMAKE_GENERATOR ${CMAKE_GENERATOR}
-    CMAKE_ARGS
-        -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
-        -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-        -DANDROID_ABI=${ANDROID_ABI}
-        -DANDROID_PLATFORM=${ANDROID_PLATFORM}
-        -DANDROID_NDK=${ANDROID_NDK}
-        -DCMAKE_ANDROID_ARCH_ABI=${CMAKE_ANDROID_ARCH_ABI}
-        -DCMAKE_BUILD_TYPE=Release
-        -DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}
-        -DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}
-        -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-        -DBUILD_SHARED_LIBS=OFF
-        -DLLAMA_BUILD_COMMON=OFF
-        -DLLAMA_BUILD_TESTS=OFF
-        -DLLAMA_BUILD_EXAMPLES=OFF
-        -DLLAMA_BUILD_TOOLS=OFF
-        -DLLAMA_BUILD_SERVER=OFF
-        -DLLAMA_OPENSSL=OFF
-        -DLLAMA_CURL=OFF
-        -DGGML_NATIVE=OFF
-        -DGGML_OPENMP=OFF
-        -DGGML_LLAMAFILE=OFF
-        -DGGML_CPU_KLEIDIAI=ON
-        -DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=${KLEIDIAI_SRC}
-        -DGGML_CPU_ARM_ARCH=${GGML_CPU_ARM_ARCH}
-    BUILD_COMMAND ${CMAKE_COMMAND} --build ${KAI_BIN} --target llama ggml ggml-cpu ggml-base kleidiai
-    INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS ${KAI_LIBS}
-    BUILD_ALWAYS OFF)
+# The translator (0.20.0): Mozilla's bergamot-translator, the Marian engine of Firefox Translations, with its JNI bridge.
+set(COMPILE_PYTHON OFF CACHE BOOL "" FORCE)
+set(COMPILE_WASM OFF CACHE BOOL "" FORCE)
+set(COMPILE_TESTS OFF CACHE BOOL "" FORCE)
+set(COMPILE_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(SSPLIT_COMPILE_LIBRARY_ONLY ON CACHE BOOL "" FORCE)
+set(SSPLIT_USE_INTERNAL_PCRE2 ON CACHE BOOL "" FORCE)
+set(COMPILE_LIBRARY_ONLY ON CACHE BOOL "" FORCE)
+set(USE_MKL OFF CACHE BOOL "" FORCE)
+set(GIT_SUBMODULE OFF CACHE BOOL "" FORCE)
+set(USE_SENTENCEPIECE ON CACHE BOOL "" FORCE)
+set(USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(USE_FBGEMM OFF CACHE BOOL "" FORCE)
+set(USE_DOXYGEN OFF CACHE BOOL "" FORCE)
+set(BUILD_ARCH "armv8.2-a" CACHE STRING "" FORCE)
+add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
+add_library(bergamot_jni SHARED bergamot_jni.cpp)
+target_link_libraries(bergamot_jni PRIVATE bergamot-translator log)
+target_link_options(bergamot_jni PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384 -s)
 
-add_library(hebrewlive_kleidiai SHARED translator_jni.cpp)
-add_dependencies(hebrewlive_kleidiai llama_kleidiai)
-target_compile_options(hebrewlive_kleidiai PRIVATE -Wno-deprecated-declarations)
-target_include_directories(hebrewlive_kleidiai PRIVATE ${LLAMA_SRC}/include ${LLAMA_SRC}/ggml/include)
-target_link_libraries(hebrewlive_kleidiai -Wl,--start-group ${KAI_LIBS} -Wl,--end-group android log dl)
-
-# The English/Russian recognizer's bridge (sherpa-onnx C API): no llama.cpp in it, so it is one library for both.
+# The English/Russian recognizer's bridge (sherpa-onnx C API).
 add_library(hebrewforeign SHARED foreign_jni.cpp)
 target_compile_options(hebrewforeign PRIVATE -Wno-deprecated-declarations)
 target_link_libraries(hebrewforeign android log dl)

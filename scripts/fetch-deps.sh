@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Fetches pinned build inputs for the Android trial build and checks their SHA-256.
-# Nothing here is committed: llama.cpp source, the sherpa-onnx AAR and the recognizer model.
+# Nothing here is committed: bergamot-translator source, the sherpa-onnx AAR and the recognizer model. The translator's
+# language models are not here: the app downloads them (Настройки → Языки).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-LLAMA_COMMIT=2a8bf0f593472159d8805e9c2a6efb482634db05
-KLEIDIAI_COMMIT=c80157210987eedaab2509638ef5e15950c53a8c  # tag v1.32.0, the version llama.cpp pins
+# bergamot-translator (Firefox's translator), main of 05.12.2026: it builds for arm64 Android (ruy for the int8 GEMM).
+BERGAMOT_COMMIT=9271618ebbdc5d21ac4dc4df9e72beb7ce644774
 SHERPA_AAR=sherpa-onnx-2.0.3.aar
 SHERPA_AAR_SHA=4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
 ASR_REPO=ivrit-ai/zipformer2-66m-streaming-he
@@ -15,29 +16,14 @@ check() {  # file sha
     echo "$2  $1" | shasum -a 256 -c - >/dev/null || { echo "SHA-256 mismatch: $1" >&2; rm -f "$1"; exit 1; }
 }
 
-if [ ! -d third_party/llama.cpp/.git ]; then
+if [ "$(git -C third_party/bergamot-translator rev-parse HEAD 2>/dev/null || true)" != "$BERGAMOT_COMMIT" ]; then
+    rm -rf third_party/bergamot-translator
     mkdir -p third_party
-    git init -q third_party/llama.cpp
-    git -C third_party/llama.cpp remote add origin https://github.com/ggml-org/llama.cpp
-fi
-if [ "$(git -C third_party/llama.cpp rev-parse HEAD 2>/dev/null || true)" != "$LLAMA_COMMIT" ]; then
-    git -C third_party/llama.cpp fetch -q --depth 1 origin "$LLAMA_COMMIT"
-    git -C third_party/llama.cpp checkout -q FETCH_HEAD
-fi
-# Our llama.cpp changes: the output layer limited to the target language's tokens (llama_set_output_rows).
-for p in "$PWD"/patches/llama-*.patch; do
-    if ! git -C third_party/llama.cpp apply --reverse --check "$p" 2>/dev/null; then
-        git -C third_party/llama.cpp apply "$p"
-    fi
-done
-
-# KleidiAI: the translator is built with it (the only translator since 0.19.4), so it is always needed.
-if [ "$(git -C third_party/kleidiai rev-parse HEAD 2>/dev/null || true)" != "$KLEIDIAI_COMMIT" ]; then
-    rm -rf third_party/kleidiai
-    git init -q third_party/kleidiai
-    git -C third_party/kleidiai remote add origin https://github.com/ARM-software/kleidiai
-    git -C third_party/kleidiai fetch -q --depth 1 origin "$KLEIDIAI_COMMIT"
-    git -C third_party/kleidiai checkout -q FETCH_HEAD
+    git init -q third_party/bergamot-translator
+    git -C third_party/bergamot-translator remote add origin https://github.com/browsermt/bergamot-translator
+    git -C third_party/bergamot-translator fetch -q --depth 1 origin "$BERGAMOT_COMMIT"
+    git -C third_party/bergamot-translator checkout -q FETCH_HEAD
+    git -C third_party/bergamot-translator submodule update -q --init --recursive --depth 1
 fi
 
 mkdir -p app/libs
