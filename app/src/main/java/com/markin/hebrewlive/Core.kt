@@ -705,13 +705,22 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (ru.isEmpty() || !(LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) return
         if (!saidToMe.add(snap.id)) return
         // menu items short, button first: «девять — перевод к оператору…» (0.24.3, Igor 06.12: «меню не озвучивается и
-        // это устроено криво. не каждый смотрит на экран»); the menu's second round is not said again
+        // это устроено криво. не каждый смотрит на экран»).
+        // The same button again within [MENU_REPEAT_MS] is not said twice; the menu's next round is (0.24.6, Igor 06.12
+        // «меню перестаёт озвучиваться само по себе»: the call 18:25 said the first round and skipped the next two).
+        // A card with several buttons is said whole: the item is only its last one (card 21 of that call: 1, 2, 3, 7).
         val item = com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at, spokenRu(snap))
-        if (item != null && !menuSaid.add(item.digit)) {
-            Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item said already", "digit" to item.digit.toString())
-            return
+        val several = item != null && com.markin.hebrewlive.live.IvrMenu.presses(snap.hebrew, spokenRu(snap) ?: snap.russian) > 1
+        val now = SystemClock.elapsedRealtime()
+        if (item != null && !several) {
+            val before = menuSaid[item.digit]
+            if (before != null && now - before < MENU_REPEAT_MS) {
+                Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item said ${now - before} ms ago", "digit" to item.digit.toString())
+                return
+            }
+            menuSaid[item.digit] = now
         }
-        val say = ToMe(snap.id, item?.spoken ?: ru, item?.digit)
+        val say = if (several) ToMe(snap.id, ru) else ToMe(snap.id, item?.spoken ?: ru, item?.digit)
         if (!meVoice.ready) return
         // while I hold «Рация» I talk: the phrase waits for the release (Igor 06.12 13:57: «голос перебивает меня»)
         if (myVoice.held) {
@@ -725,8 +734,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** One phrase for me: a card's Russian, or a menu item as said («девять — …») with its button. */
     private data class ToMe(val card: Int, val text: String, val digit: Char? = null)
 
-    /** The menu's buttons said to me since the menu began (a press or a new call starts it again). Main thread only. */
-    private val menuSaid = HashSet<Char>()
+    /** When each menu button was last said to me (elapsedRealtime); a press or a new call clears it. Main thread only. */
+    private val menuSaid = HashMap<Char, Long>()
 
     /** What the other side said in Russian in this card: all of it for a Russian card, its Russian phrases otherwise. */
     private fun spokenRu(snap: CardUi): String? =
@@ -1805,6 +1814,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     companion object {
         const val BALANCE_FLOOR = 0.15f
+        /** A menu item heard again sooner than this is the same round (the ASR's second pass, an echo), not said again. */
+        const val MENU_REPEAT_MS = 30_000L
 
         /** (the other side, the translator) at a balance of 0..100. */
         fun balanceGains(v: Int): Pair<Float, Float> = when {

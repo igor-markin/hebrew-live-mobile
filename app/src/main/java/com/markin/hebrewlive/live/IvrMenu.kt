@@ -55,6 +55,22 @@ class IvrMenu {
          * side said in Russian in this card (a Russian card, or Russian phrases in a Hebrew one), when there is any:
          * Maccabi Dent says its Russian item in Russian, with the number as a word («…, нажмите девять», 06.12 16:28).
          */
+        /**
+         * How many buttons a card names: «press N» in the Hebrew (after [MenuWords.fix]) or in the Russian, whichever
+         * finds more (0.24.6: one card of the call 18:25 held 1, 2, 3 and 7).
+         */
+        fun presses(hebrewWords: List<String>, russian: String): Int {
+            val fixed = if (hebrewWords.isEmpty()) emptyList() else MenuWords.fix(hebrewWords.joinToString(" ")).split(" ")
+            var he = 0
+            for ((i, w) in fixed.withIndex()) {
+                val joined = w.trim { c -> c in ".,?!…:;\"" }.startsWith("הקישו-") && MenuWords.digit(w) != null
+                if (joined || MenuWords.isVerb(w) && i + 1 < fixed.size && MenuWords.digit(fixed[i + 1]) != null) he++
+            }
+            val ru = PRESS_RU.findAll(ruDigits(russian)).count()
+            return maxOf(he, ru)
+        }
+        private val PRESS_RU = Regex("(?iu)(?:нажмите|наберите|нажми|выберите)\\s+(?:на\\s+)?(?:кнопку\\s+|цифру\\s+|клавишу\\s+)?[«\"]?[0-9*#]")
+
         fun parse(cardId: Int, hebrewWords: List<String>, russian: String, at: Double, spokenRu: String? = null): Item? =
             parseHebrew(cardId, hebrewWords, russian, at) ?: spokenRu?.takeIf { it.isNotBlank() }?.let { parseRussian(cardId, it, at) }
 

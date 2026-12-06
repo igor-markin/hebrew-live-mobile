@@ -182,6 +182,29 @@ class ScreensTest {
         rule.onNodeWithText("Переводчик 100 %").assertExists()
         save("overlay-mic")
     }
+    /** 0.24.6: the text I am saying wraps whole instead of running off the line. */
+    @Test fun livePartialWraps() {
+        val long = "Здравствуйте, я хотел бы записаться к стоматологу на следующую неделю, лучше во вторник или в среду после обеда"
+        shot("live-partial", inCall().apply { mineMode = "hold"; minePartial = long }, "live")
+        rule.onNodeWithText("Я: $long…").assertExists()
+        rule.onNodeWithContentDescription("Держи и говори · или нажми один раз").assertExists()
+    }
+    /** 0.24.6: a woman by default, one tap makes a man. */
+    @Test fun genderButtonToggles() {
+        val got = mutableListOf<String>()
+        var other = "f"
+        val st = inCall()
+        val acts = object : AppActions by actions {
+            override fun knob(name: String) = if (name == "other") other else actions.knob(name)
+            override fun setKnob(name: String, value: String): Boolean { got += "$name=$value"; other = value; st.tick++; return true }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("♀ Женщина").assertExists().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("other=m"), got)
+        rule.onNodeWithText("♂ Мужчина").assertExists()
+    }
     @Test fun liveDark() = shot("live-dark", inCall(), "live", dark = true)
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)
     /** 0.13: a menu with Russian and English in it, and a card in Russian. */

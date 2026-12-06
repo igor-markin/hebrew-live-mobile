@@ -292,7 +292,7 @@ class LiveEngine(
     fun start(mode: Mode = Mode.MIC, name: String? = null) {
         if (recording) return
         this.mode = mode
-        LiveSettings.other = ""; LiveSettings.otherHeard = ""   // a new call: its own speaker
+        LiveSettings.other = "f"; LiveSettings.otherHeard = ""   // a new call: a woman until switched (0.24.6, Igor 06.12)
         translating = true
         val gen = ++generation
         recording = true
