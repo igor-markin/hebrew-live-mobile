@@ -717,6 +717,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (session?.kind == "call") return
         if (session != null) stopSession()
         state.mineLines.clear()
+        myVoice.newCall()
         begin("call")
     }
 

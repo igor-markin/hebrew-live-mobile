@@ -69,13 +69,12 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     }
 
     /**
-     * My own phrase in `from`, said to one person of `gender` ("m", "f", null: unknown), in Hebrew (0.22, [MyText]):
-     * through English with «I told her:» or «I told him:» in front, cut off after; without the label when its Hebrew is
-     * not found. Null where a set is missing.
+     * My own phrase in `from`, said to one person of `gender` ("f"; else a man) in Hebrew (0.22, [MyText]): through
+     * English with «Madam,» or «Sir,» in front, cut off after; without it when its Hebrew is not found. Null where a
+     * set is missing.
      */
     fun addressed(text: String, from: String, gender: String?): String? {
         lastAddressed = null
-        if (gender == null) return translateText(text, from, "he")
         val en = translateText(text, from, "en") ?: return null
         val b = models["enhe"] ?: return null
         val t0 = System.nanoTime()

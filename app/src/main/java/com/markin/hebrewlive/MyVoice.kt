@@ -56,7 +56,7 @@ class MyVoice(
     @Volatile private var loop: Thread? = null
     @Volatile private var generation = 0
     private val speaker = Executors.newSingleThreadExecutor { Thread(it, "my-voice-speak") }
-    private var nextId = 1
+    private val ids = java.util.concurrent.atomic.AtomicInteger(1)
 
     /** Sets the mode; not on the main thread (the redirect and the recognizer take up to two seconds). */
     @Synchronized
@@ -82,6 +82,34 @@ class MyVoice(
         mode = want
         held = false
         listener.onMode(want, line(want))
+        if (!introduced) {
+            introduced = true
+            speak(INTRO_RU, INTRO)
+        }
+    }
+
+    /**
+     * The warning once a call, at the first switch to «Перевожу» or «Рация» (Igor 06.12: «здороваюсь сам, потом говорю
+     * рега и надо воспроизвести что-то типа заготовки, очень коротко»).
+     */
+    @Volatile private var introduced = false
+
+    /** A new call: its first switch says [INTRO] again. */
+    fun newCall() {
+        introduced = false
+    }
+
+    /** Says a ready Hebrew phrase into the call, in turn after the others. */
+    private fun speak(ru: String, he: String) {
+        val id = ids.getAndIncrement()
+        listener.onLine(Line(id, ru, he, "говорю…"))
+        speaker.execute {
+            val name = voiceName.takeIf { n -> voice.voices("he").any { it.name == n } } ?: voice.voices("he").first().name
+            val out = if (mode == Mode.OFF) "звонок уже не через приложение" else voice.toCall(he, name, 0)
+            val ok = out.contains("; ok: ")
+            listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))
+            Trace.event("my_voice_said", "ru" to ru, "he" to he, "voice" to name, "result" to out, "ready" to true)
+        }
     }
 
     private fun line(m: Mode) = when (m) {
@@ -210,7 +238,7 @@ class MyVoice(
 
     /** Translates and speaks one phrase, in turn after the earlier ones. */
     private fun say(heard: String) {
-        val id = nextId++
+        val id = ids.getAndIncrement()
         val ru = MyText.sentence(heard)
         listener.onLine(Line(id, ru, null, "перевожу…"))
         speaker.execute {
@@ -256,6 +284,9 @@ class MyVoice(
     )
 
     companion object {
+        /** «Я говорю через помощника с искусственным интеллектом, который переводит наш разговор. Возможны задержки на секунду-две.» */
+        const val INTRO = "אני מדבר דרך עוזר בינה מלאכותית שמתרגם את השיחה שלנו. ייתכנו עיכובים של שנייה או שתיים."
+        const val INTRO_RU = "Предупреждение: говорю через помощника с ИИ, который переводит разговор; возможны задержки на секунду-две"
         /** Seconds of silence after my words that send the phrase in «Перевожу». */
         const val PAUSE = 0.8f
     }

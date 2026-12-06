@@ -97,10 +97,12 @@ the button is held, sent on release). In the last two the call goes through the 
 earpiece stayed silent in 0.21.1.2), so the other side hears only the Hebrew voice. `MyVoice.kt`: the microphone from
 the shell process (`ICallAudio.startMine`, VOICE_COMMUNICATION, else VOICE_RECOGNITION) → Vosk small streaming Russian
 (`VoskPack.kt`, 28.6 MB, downloaded in the settings) → Bergamot ru→en→he → the phone's Hebrew voice into the call
-(`CallVoice.toCall`, the uplink injection track). The other side's gender (the chip «Собеседник», else as heard) goes
-in as a label in front of the English, «I told her:» or «I told him:», and the label's Hebrew is cut off
-(`MyText.kt`, after Moryossef et al. 2019, «Filling Gender & Number Gaps in Neural Machine Translation with Black-box
-Context Injection»). Journal: `my_voice_*`.
+(`CallVoice.toCall`, the uplink injection track). The other side's gender (the chip «Собеседник», else as heard, else
+a man) goes in as an address in front of the English, «Madam,» or «Sir,», and its Hebrew is cut off (`MyText.kt`,
+after Moryossef et al. 2019). Measured on the tiny en→he model (host build, 12 phrases): «I told her:» changed nothing,
+«Madam,» gave the feminine in all 10 phrases with a gender. The first switch of a call says a ready warning
+(`MyVoice.INTRO`: «I speak through an AI assistant that translates our conversation; there may be delays of a second
+or two»). The relay prefers connected headphones to the loudspeaker. Journal: `my_voice_*`.
 
 ## Translator: Bergamot (0.20.0)
 

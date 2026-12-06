@@ -279,6 +279,7 @@ class CallAudioService() : ICallAudio.Stub() {
     /** The relay of the other side's voice to Igor while the call is redirected; null when not. */
     @Volatile private var relay: Thread? = null
     @Volatile private var relayOn = false
+    @Volatile private var relayTo = ""
     @Volatile private var relayLine = ""
     @Volatile private var relayRecord: AudioRecord? = null
     /** When the app last said the call goes on (each `redirect(true)`); the watchdog ends the redirect without it. */
@@ -329,8 +330,18 @@ class CallAudioService() : ICallAudio.Stub() {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), rate / 5 * 2))
                     .build().also { t ->
-                        if (out == 1) audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                            .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { t.setPreferredDevice(it) }
+                        // 0.22 (Igor 06.12 «может быть в наушниках опыт будет лучше?»): headphones when connected, so
+                        // the other side's voice does not reach my microphone; else the loudspeaker
+                        if (out == 1) {
+                            val all = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                            val dev = HEADPHONES.firstNotNullOfOrNull { type -> all.firstOrNull { it.type == type } }
+                                ?: all.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                            dev?.let { t.setPreferredDevice(it) }
+                            relayTo = when (dev?.type) {
+                                null, android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "динамик"
+                                else -> "наушники ${dev.productName}"
+                            }
+                        } else relayTo = "трубка"
                     }
             } catch (e: Throwable) {
                 record.release()
@@ -348,7 +359,7 @@ class CallAudioService() : ICallAudio.Stub() {
             // which follows the call, says every 2 s that it goes on.
             Thread({ watchdog() }, "call-redirect-watch").start()
             Thread.sleep(1500)
-            "вкл (${if (out == 0) "трубка" else "динамик"}): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
+            "вкл ($relayTo): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
                 "громкость звонка ${audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}; $relayLine"
         }
     }
@@ -531,6 +542,12 @@ class CallAudioService() : ICallAudio.Stub() {
         private const val USAGE_CALL_ASSISTANT = 17
         /** AudioManager.MODE_CALL_REDIRECT (API 33): the call's audio goes through an app, not the phone's mic. */
         private const val MODE_CALL_REDIRECT = 5
+        /** Outputs the relay prefers to the loudspeaker, in this order. */
+        private val HEADPHONES = intArrayOf(
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            android.media.AudioDeviceInfo.TYPE_USB_HEADSET, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        )
         /** The redirect ends when the app has not confirmed the call for this long. */
         private const val ALIVE_NS = 6_000_000_000L
 

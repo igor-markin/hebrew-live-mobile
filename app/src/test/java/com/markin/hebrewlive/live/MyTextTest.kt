@@ -15,18 +15,20 @@ class MyTextTest {
         assertEquals("", MyText.sentence("   "))
     }
 
-    @Test fun theLabelFollowsTheOtherSide() {
-        assertEquals("I told her: ", MyText.label("f"))
-        assertEquals("I told him: ", MyText.label("m"))
+    @Test fun theAddressFollowsTheOtherSide() {
+        assertEquals("Madam, ", MyText.label("f"))
+        assertEquals("Sir, ", MyText.label("m"))
+        assertEquals("Sir, ", MyText.label(null))   // unknown: Hebrew's default, the masculine
     }
 
-    @Test fun theLabelIsCutOff() {
-        // «I told her: can you call me back tomorrow?»
-        assertEquals("את יכולה להתקשר אליי מחר?", MyText.cutLabel("אמרתי לה: את יכולה להתקשר אליי מחר?"))
-        // «I told him: can you call me back tomorrow?»
-        assertEquals("אתה יכול להתקשר אליי מחר?", MyText.cutLabel("אמרתי לו: אתה יכול להתקשר אליי מחר?"))
-        // no label in the Hebrew: the caller translates without it
+    /** Outputs of the phone's en→he model with the address in front (host build, 06.12). */
+    @Test fun theAddressIsCutOff() {
+        // «Madam, can you call me back tomorrow?»
+        assertEquals("את יכולה להתקשר אליי מחר?", MyText.cutLabel("גברתי, את יכולה להתקשר אליי מחר?"))
+        // «Sir, wait a minute, I'll check.»
+        assertEquals("חכה רגע, אני אבדוק.", MyText.cutLabel("אדוני, חכה רגע, אני אבדוק."))
+        // no address in the Hebrew: the caller translates without it
         assertNull(MyText.cutLabel("את יכולה להתקשר אליי מחר?"))
-        assertNull(MyText.cutLabel("אמרתי לה:"))
+        assertNull(MyText.cutLabel("גברתי,"))
     }
 }
