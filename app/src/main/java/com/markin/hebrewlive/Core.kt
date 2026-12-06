@@ -558,14 +558,33 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (ru.isEmpty() || !(LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) return
         if (!saidToMe.add(snap.id)) return
         if (!meVoice.ready) return
+        // while I hold «Рация» I talk: the phrase waits for the release (Igor 06.12 13:57: «голос перебивает меня»)
+        if (myVoice.held) {
+            heldForMe += snap.id to ru
+            Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "waits" to "held")
+            return
+        }
+        speakToMe(snap.id, ru)
+    }
+
+    private fun speakToMe(card: Int, ru: String) {
         val voice = state.ruVoice.takeIf { n -> meVoice.voices("ru").any { it.name == n } } ?: meVoice.voices("ru").firstOrNull()?.name ?: return
         meVoice.sayLocal(ru, voice)
-        Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "voice" to voice)
+        Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice)
     }
+
+    /** Cards that finished while I held «Рация»: said after the release. Main thread only. */
+    private val heldForMe = mutableListOf<Pair<Int, String>>()
 
     override fun mineHold(down: Boolean) {
         if (down) meVoice.stopLocal()
         myVoice.held = down
+        if (!down && heldForMe.isNotEmpty()) {
+            val waiting = heldForMe.toList()
+            heldForMe.clear()
+            // after my phrase has gone out: its Hebrew is louder than the Russian under it
+            main.postDelayed({ waiting.forEach { (card, ru) -> speakToMe(card, ru) } }, 300)
+        }
         Trace.event("my_voice_hold", "down" to down)
     }
 
@@ -740,6 +759,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (session != null) stopSession()
         state.mineLines.clear()
         saidToMe.clear()
+        heldForMe.clear()
         myVoice.newCall()
         begin("call")
     }

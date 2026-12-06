@@ -115,6 +115,10 @@ a phrase to its Hebrew. «Madam,» in front left «you» masculine when it came 
 side's finished cards in Russian to Igor alone while the call goes through the app (`voice_to_me`, its own TTS engine);
 in «Перевожу» the microphone is not listened to while it speaks, and pressing «Рация» stops it.
 
+Call at 13:53 (0.22.3): the feminine held («את שומעת», «ואת יכולה», «שאת הולכת»), but 4 of 9 Russian phrases started
+while Igor held «Рация» («голос перебивает меня»): a card that closes while the button is held now waits for its
+release (0.22.4).
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator
