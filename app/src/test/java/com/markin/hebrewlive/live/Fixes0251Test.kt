@@ -34,7 +34,7 @@ class Fixes0251Test {
     @Test fun orthodontic() {
         assertEquals("למעבר לנציג בנושא אורתודונטי אנא הקישו 4.", fix("למעבר לנציג בנושא אורתודנטי אנא הקישו 4."))
         assertEquals("האורתודונטי", LiveText.heardFix("האורתודנטי"))
-        assertEquals("אורתודנטיה", LiveText.heardFix("אורתודנטיה"))
+        assertEquals("אורתודונטיה", LiveText.heardFix("אורתודנטיה"))
     }
 
     @Test fun termsMarkAndUnmark() {
@@ -45,5 +45,19 @@ class Fixes0251Test {
         assertNull(Terms.unmark("Добро пожаловать", ru))
         assertNull(Terms.unmark("9301 и 9301", ru))
         assertEquals("שלום" to emptyList<String>(), Terms.mark("שלום"))
+    }
+
+    /** 0.25.2, Igor's yes 06.12: menu item 7 of Maccabi Dent, as recognized and as spelled. */
+    @Test fun orthodontia() {
+        val heard = fix("למעבר לנציג בנושא אורתודנטיה אנא הקישו 7.")
+        assertEquals("למעבר לנציג בנושא אורתודונטיה אנא הקישו 7.", heard)
+        val spelled = "למעבר לנציג בנושא אורתודונטיה אנא הקישו 7."
+        val (marked, ru) = Terms.mark(spelled)
+        assertEquals("למעבר לנציג בנושא 9301 אנא הקישו 7.", marked)
+        assertEquals(listOf("ортодонтия"), ru)
+        assertEquals("Чтобы перейти к представителю по теме ортодонтия, нажмите 7.",
+            Terms.unmark("Чтобы перейти к представителю по теме 9301, нажмите 7.", ru))
+        assertEquals("ל9301 אנא הקישו 7.", Terms.mark("לאורתודונטיה אנא הקישו 7.").first)
+        assertEquals("אורתודונטי", Terms.mark("אורתודונטי").first)
     }
 }

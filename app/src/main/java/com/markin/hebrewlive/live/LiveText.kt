@@ -136,6 +136,8 @@ object LiveText {
         // Maccabi Dent, Pixel 06.12 18:47 (0.25.1): «בנושא אורתודנטי» went he→en as «Orthodox» → «православному»;
         // spelled right it is «orthodontic» → «ортодонтскому» (the journal's mt_he_check of 0.25.0)
         Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})אורתודנטי(?!\\p{L})") to "אורתודונטי",
+        // Maccabi Dent's menu item 7 as recognized (0.25.2, Igor's yes 06.12): then the term of [Terms]
+        Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})אורתודנטיה(?!\\p{L})") to "אורתודונטיה",
     )
 
     fun heardFix(text: String): String = HEARD_AS.fold(text) { t, (re, to) -> re.replace(t, to) }

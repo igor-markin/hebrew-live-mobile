@@ -11,8 +11,10 @@ package com.markin.hebrewlive.live
 object Terms {
     class Term(val he: Regex, val ru: String)
 
-    /** Empty in 0.25.1: the one measured mistake («אורתודנטי» → «православный») is a mishearing, fixed in heardFix. */
-    val ENTRIES: List<Term> = emptyList()
+    val ENTRIES: List<Term> = listOf(
+        // «בנושא אורתודונטיה» went as «по теме олтодонтия» (the journal's mt_he_check of 0.25.1); Igor's yes 06.12 (0.25.2)
+        Term(Regex("(?<=(?:^|\\s)[ובלמהשכ]{0,2})אורתודונטיה(?!\\p{L})"), "ортодонтия"),
+    )
 
     /** The translator keeps a number as it is: the journal's «mt_term_check» measures which marks survive he→en→ru. */
     fun markOf(i: Int) = (MARK_BASE + i).toString()
