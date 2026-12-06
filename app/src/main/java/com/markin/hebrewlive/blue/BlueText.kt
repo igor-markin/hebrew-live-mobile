@@ -14,7 +14,8 @@ object BlueText {
             "\\x{1f1e6}-\\x{1f1ff}]+"
     )
     private val AFFRICATES = listOf(
-        Regex("(?U)t͡s|t͡s|ts(?=[^\\w]|$)", RegexOption.IGNORE_CASE) to "ʦ",
+        // Python's \w is Unicode's; Android's ICU refuses Java's (?U), so the word characters are spelled out (0.23.2).
+        Regex("t͡s|t͡s|ts(?=[^\\p{L}\\p{M}\\p{Nd}\\p{Pc}]|$)", RegexOption.IGNORE_CASE) to "ʦ",
         Regex("t͡ʃ|t͡ʃ|tʃ", RegexOption.IGNORE_CASE) to "ʧ",
         Regex("d͡ʒ|d͡ʒ|dʒ", RegexOption.IGNORE_CASE) to "ʤ",
         Regex("d͡z|d͡z|dz", RegexOption.IGNORE_CASE) to "ʣ",
