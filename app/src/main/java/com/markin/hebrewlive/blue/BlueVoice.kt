@@ -106,10 +106,20 @@ class BlueVoice(private val context: Context) {
         return result
     }
 
-    /** Plays `text` in `name` to me only (the ▶ of the settings). Not on the main thread. */
-    fun hear(text: String, name: String) {
-        val (pcm, _) = runCatching { synth(text, name, null) }.getOrElse { Trace.error("blue_hear", it); return }
+    /**
+     * Plays `text` in `name` to me only (the ▶ of the settings) and says how long it took, the models' load apart, so
+     * the speed is seen on the phone. Not on the main thread.
+     */
+    fun hear(text: String, name: String): String {
+        val t0 = SystemClock.elapsedRealtime()
+        val loaded = tts != null
+        runCatching { engine() }.getOrElse { Trace.error("blue_load", it); return "BlueTTS не загрузился: ${it.message}" }
+        val loadMs = SystemClock.elapsedRealtime() - t0
+        val t1 = SystemClock.elapsedRealtime()
+        val (pcm, info) = runCatching { synth(text, name, null) }.getOrElse { Trace.error("blue_hear", it); return "BlueTTS: ${it.message}" }
+        val synthMs = SystemClock.elapsedRealtime() - t1
         play(pcm, CALL_RATE)
+        return "${label(name)}: фраза готова за $synthMs мс ($info)" + if (loaded) "" else "; загрузка моделей $loadMs мс, один раз"
     }
 
     @Volatile var recording = false

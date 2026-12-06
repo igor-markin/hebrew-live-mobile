@@ -533,7 +533,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
             // ▶ in the settings: the voice of that row, chosen or not
             "sample_he" -> arg.ifEmpty { state.heVoice }.let { name ->
-                if (name.startsWith("blue:")) blueWork("Готовлю пример…", clear = true) { blue.hear(CallVoice.SAMPLE_HE, name); "" }
+                if (name.startsWith("blue:")) blueWork("Готовлю пример…") { blue.hear(CallVoice.SAMPLE_HE, name) }
                 else callVoice.hear(CallVoice.SAMPLE_HE, name)
             }
             // «Мой голос» (0.23): 15 s from the microphone, or stop early
@@ -592,7 +592,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     /** Work of BlueTTS off the main thread, with a line while it goes (the first use loads the models, seconds). */
-    private fun blueWork(what: String, clear: Boolean = false, work: () -> String) {
+    private fun blueWork(what: String, work: () -> String) {
         if (state.blueBusy) return
         state.blueBusy = true
         state.blueResult = what
@@ -600,7 +600,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             val out = runCatching(work).getOrElse { Trace.error("blue_work", it); "Не получилось: ${it.message}" }
             main.post {
                 state.blueBusy = false
-                state.blueResult = if (clear && out.isEmpty()) "" else out
+                state.blueResult = out
             }
         }
     }
