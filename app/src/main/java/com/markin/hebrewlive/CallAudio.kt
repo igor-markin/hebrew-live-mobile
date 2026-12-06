@@ -87,9 +87,31 @@ class CallAudio(private val context: Context) {
             if (fd == null) {
                 lastError = s.info()
                 null
-            } else CallStream(s, fd, MediaRecorder.AudioSource.VOICE_UPLINK, second = true)
+            } else CallStream(s, fd, MediaRecorder.AudioSource.VOICE_UPLINK, slot = 1)
         } catch (e: Throwable) {
             lastError = e.toString()
+            null
+        }
+    }
+
+    /**
+     * My own voice from the microphone during a call through the app (0.22, [MyVoice]): VOICE_COMMUNICATION (echo
+     * cancelling where the phone has it), else VOICE_RECOGNITION. Null with [lastError] when neither opens.
+     */
+    fun openMine(): CallStream? {
+        val s = service ?: run {
+            lastError = "нет служебного процесса"
+            return null
+        }
+        return try {
+            for (source in intArrayOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.VOICE_RECOGNITION)) {
+                val fd = s.startMine(source)
+                if (fd != null) return CallStream(s, fd, source, slot = 2)
+                lastError = s.info()
+            }
+            null
+        } catch (e: Throwable) {
+            lastError = "$e (старый служебный процесс?)"
             null
         }
     }
@@ -122,7 +144,7 @@ class CallAudio(private val context: Context) {
 }
 
 /** PCM from the shell process; read() fills whole 100 ms blocks. */
-class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int, private val second: Boolean = false) : AudioInput {
+class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int, private val slot: Int = 0) : AudioInput {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(fd)
     private val bytes = ByteArray(LiveEngine.RATE / 10 * 2)
     private var checked = 0L
@@ -132,6 +154,7 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
         get() = when (source) {
             MediaRecorder.AudioSource.VOICE_DOWNLINK -> "звонок, голос собеседника"
             MediaRecorder.AudioSource.VOICE_UPLINK -> "звонок, мой голос"
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.VOICE_RECOGNITION -> "мой микрофон"
             else -> "звонок, обе стороны"
         }
 
@@ -173,7 +196,11 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
             closed = true
         }
         try {
-            if (second) service.stopSecond() else service.stop()
+            when (slot) {
+                1 -> service.stopSecond()
+                2 -> service.stopMine()
+                else -> service.stop()
+            }
         } catch (_: Throwable) {
         }
         try {

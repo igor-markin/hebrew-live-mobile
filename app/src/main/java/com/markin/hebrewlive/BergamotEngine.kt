@@ -1,5 +1,6 @@
 package com.markin.hebrewlive
 
+import com.markin.hebrewlive.live.MyText
 import com.markin.hebrewlive.live.TranslatorText
 import java.io.File
 
@@ -66,6 +67,28 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         lastStats = MtStats(out.split(' ').count { it.isNotEmpty() }, ms, "eos")
         return out
     }
+
+    /**
+     * My own phrase in `from`, said to one person of `gender` ("m", "f", null: unknown), in Hebrew (0.22, [MyText]):
+     * through English with «I told her:» or «I told him:» in front, cut off after; without the label when its Hebrew is
+     * not found. Null where a set is missing.
+     */
+    fun addressed(text: String, from: String, gender: String?): String? {
+        lastAddressed = null
+        if (gender == null) return translateText(text, from, "he")
+        val en = translateText(text, from, "en") ?: return null
+        val b = models["enhe"] ?: return null
+        val t0 = System.nanoTime()
+        val labelled = NativeBergamot.translate(b, 0L, MyText.label(gender) + en).trim()
+        val cut = MyText.cutLabel(labelled)
+        lastAddressed = Addressed(en, labelled, cut != null, (System.nanoTime() - t0) / 1_000_000)
+        return cut ?: translateText(en, "en", "he")
+    }
+
+    /** The last [addressed] call, for the journal. */
+    data class Addressed(val english: String, val labelled: String, val cut: Boolean, val ms: Long)
+    @Volatile var lastAddressed: Addressed? = null
+        private set
 
     /** The open sentence as far as the earlier calls translated it. */
     private var covered = 0

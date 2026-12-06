@@ -603,6 +603,21 @@ private fun PackBlock(state: AppState, actions: AppActions) {
     }
 }
 
+/** The Russian recognizer for my own speech in a call (0.22): its state, progress and button. */
+@Composable
+private fun RuPackBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Распознавание твоей речи (русский)", 16.sp, p.text, FontWeight.Medium)
+        T(state.ruPack.line, 14.sp, p.muted, line = 20.sp)
+        state.ruPack.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
+        state.ruPack.action?.let { label ->
+            if (label == "Удалить") Btn(label, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.ruPackAction(delete = true) }
+            else Btn(label, minHeight = 48.dp) { actions.ruPackAction() }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Для отладки
 
 /**
@@ -673,6 +688,7 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
             }
             PackBlock(state, actions)
+            RuPackBlock(state, actions)
             VoiceProbe(state, actions)
             SectionTitle("Проверки")
             for ((name, title, hint) in listOf(

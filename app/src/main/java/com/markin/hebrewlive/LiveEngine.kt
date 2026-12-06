@@ -115,6 +115,21 @@ class LiveEngine(
         while (translator == null && translatorLoading && SystemClock.elapsedRealtime() < until) Thread.sleep(50)
     }
 
+    /**
+     * My own Russian phrase in Hebrew, said to the other side of `gender` (0.22, [MyVoice]), between the live screen's
+     * calls. Null without a translator or its sets.
+     */
+    fun translateMine(ru: String, gender: String?): String? {
+        awaitTranslator()
+        return synchronized(callLock) {
+            val t = translator ?: return@synchronized null
+            val out = t.addressed(ru, "ru", gender)
+            Trace.event("my_voice_mt", "ru" to ru, "gender" to gender, "he" to out,
+                "en" to t.lastAddressed?.english, "labelled" to t.lastAddressed?.labelled, "label_cut" to t.lastAddressed?.cut)
+            out
+        }
+    }
+
     /** The translator attached now, if any. */
     val attached: BergamotEngine? get() = translator
 

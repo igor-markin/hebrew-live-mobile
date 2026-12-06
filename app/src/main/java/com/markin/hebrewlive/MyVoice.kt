@@ -1,0 +1,262 @@
+package com.markin.hebrewlive
+
+import android.os.SystemClock
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import com.markin.hebrewlive.live.LiveSettings
+import com.markin.hebrewlive.live.MyText
+import java.util.concurrent.Executors
+
+/**
+ * My Russian speech, in Hebrew, into the call (0.22, Igor 06.12: «Я говорю на русском -> моментальный перевод на иврит
+ * и озвучка через TTS на иврите собеседнику. Мой голос оригинальный не слышит человек!»).
+ *
+ * The call goes through the app ([CallVoice.redirect], loudspeaker: the only output heard on the Pixel 06.12): the
+ * other side hears only what the app plays into the call. My microphone ([CallAudio.openMine]) → Vosk small Russian
+ * ([VoskPack]) → Bergamot ru→en→he, said to a man or a woman ([LiveEngine.translateMine]) → the phone's Hebrew voice
+ * into the call ([CallVoice.toCall]).
+ *
+ * Modes (Igor 12:14–12:18: «переключатель или режим рации», «типа голосовые сообщения делаю»): [Mode.OFF] «Говорю
+ * сам», the call as usual; [Mode.AUTO] «Перевожу», every phrase after a pause; [Mode.HOLD] «Рация», only what is said
+ * while the button is held, sent on release.
+ */
+class MyVoice(
+    private val voice: CallVoice,
+    private val calls: CallAudio,
+    private val engine: LiveEngine,
+    private val pack: VoskPack,
+    private val listener: Listener,
+) {
+    enum class Mode { OFF, AUTO, HOLD }
+
+    /** One phrase of mine: as heard, in Hebrew (null while translating), and what became of it. */
+    data class Line(val id: Int, val ru: String, val he: String?, val status: String)
+
+    interface Listener {
+        fun onMode(mode: Mode, line: String)
+        fun onLine(line: Line)
+        fun onPartial(text: String?)
+    }
+
+    @Volatile var mode = Mode.OFF
+        private set
+    /** The «Рация» button is held now. */
+    @Volatile var held = false
+    /** The phone's Hebrew voice for the other side ([CallVoice.voices]); empty: the first one. */
+    @Volatile var voiceName = ""
+
+    private var recognizer: OnlineRecognizer? = null
+    @Volatile private var input: CallStream? = null
+    @Volatile private var loop: Thread? = null
+    @Volatile private var generation = 0
+    private val speaker = Executors.newSingleThreadExecutor { Thread(it, "my-voice-speak") }
+    private var nextId = 1
+
+    /** Sets the mode; not on the main thread (the redirect and the recognizer take up to two seconds). */
+    @Synchronized
+    fun set(want: Mode) {
+        if (want == mode) return
+        Trace.event("my_voice_mode", "from" to mode.name, "to" to want.name)
+        if (want == Mode.OFF) {
+            stopLocked("выключено")
+            return
+        }
+        if (mode != Mode.OFF) {   // AUTO ↔ HOLD: the same microphone and redirect, another rule
+            mode = want
+            held = false
+            listener.onMode(want, line(want))
+            return
+        }
+        val why = startLocked()
+        if (why != null) {
+            Trace.event("my_voice_failed", "why" to why)
+            stopLocked(why)
+            return
+        }
+        mode = want
+        held = false
+        listener.onMode(want, line(want))
+    }
+
+    private fun line(m: Mode) = when (m) {
+        Mode.OFF -> "Собеседник слышит тебя"
+        Mode.AUTO -> "Собеседник слышит только перевод. Говори по-русски, после паузы фраза уходит на иврите"
+        Mode.HOLD -> "Собеседник слышит только перевод. Держи кнопку, пока говоришь; отпустишь — фраза уйдёт на иврите"
+    }
+
+    /** Null when everything started, else why not. */
+    private fun startLocked(): String? {
+        if (!pack.isReady()) return "Сначала скачай распознавание русского в настройках"
+        if (!CallWatch.anyCall) return "Приложение не видит звонка"
+        if (engine.attached?.can("ru", "he") != true) return "Нет перевода с русского на иврит: скачай русский и иврит в настройках"
+        if (!voice.ready) {
+            val came = java.util.concurrent.CountDownLatch(1)
+            voice.start { came.countDown() }
+            came.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            if (!voice.ready) return "Голос телефона не запустился: ${voice.line}"
+        }
+        if (voice.voices("he").isEmpty()) return "В телефоне нет голоса на иврите"
+        val rec = try {
+            recognizer ?: OnlineRecognizer(null, config()).also { recognizer = it }
+        } catch (e: Throwable) {
+            Trace.error("my_voice_asr", e)
+            return "Распознавание русского не загрузилось: ${e.message}"
+        }
+        val r = voice.redirect(true, 1)
+        if (!r.startsWith("вкл") && !r.startsWith("уже вкл")) return "Звонок через приложение не включился: $r"
+        val stream = calls.openMine() ?: return "Микрофон не открылся: ${calls.lastError}"
+        input = stream
+        val gen = ++generation
+        loop = Thread({ listen(rec, stream, gen) }, "my-voice").also { it.start() }
+        return null
+    }
+
+    /** The call ended or the owner turned it off. */
+    @Synchronized
+    fun stop(why: String) {
+        if (mode != Mode.OFF || input != null) stopLocked(why)
+    }
+
+    private fun stopLocked(why: String) {
+        generation++
+        mode = Mode.OFF
+        held = false
+        input?.close()
+        input = null
+        loop = null
+        val r = voice.redirect(false)
+        Trace.event("my_voice_stop", "why" to why, "redirect" to r)
+        listener.onPartial(null)
+        listener.onMode(Mode.OFF, if (why == "выключено") line(Mode.OFF) else why)
+    }
+
+    private fun listen(rec: OnlineRecognizer, input: CallStream, gen: Int) {
+        val chunk = ShortArray(LiveEngine.RATE / 10)
+        var stream: OnlineStream = rec.createStream("")
+        var wasHeld = false
+        var heardMs = 0L
+        var peakDb = -90.0
+        var lastLog = SystemClock.elapsedRealtime()
+        var secEnergy = 0.0
+        var secSamples = 0
+        fun finish(reason: String, flush: Boolean) {
+            if (flush) {
+                stream.acceptWaveform(FloatArray(LiveEngine.RATE * 3 / 10), LiveEngine.RATE)   // the last word's tail
+                stream.inputFinished()
+            }
+            while (rec.isReady(stream)) rec.decode(stream)
+            val text = rec.getResult(stream).text.trim()
+            if (flush) {
+                stream.release()
+                stream = rec.createStream("")
+            } else rec.reset(stream)
+            listener.onPartial(null)
+            // silence long enough to reset the stream is not a phrase
+            if (text.isNotEmpty() || reason != "pause")
+                Trace.event("my_voice_heard", "reason" to reason, "text" to text, "speech_ms" to heardMs, "peak_db" to peakDb)
+            heardMs = 0
+            peakDb = -90.0
+            if (text.isNotEmpty()) say(text)
+        }
+        try {
+            while (generation == gen) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                if (n == 0) continue
+                var energy = 0.0
+                for (i in 0 until n) energy += chunk[i].toDouble() * chunk[i] / (32768.0 * 32768.0)
+                secEnergy += energy
+                secSamples += n
+                val db = 10 * Math.log10(energy / n + 1e-9)
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastLog >= 1000) {
+                    Trace.event("my_voice_audio", "mean_db" to 10 * Math.log10(secEnergy / maxOf(secSamples, 1) + 1e-9),
+                        "mode" to mode.name, "held" to held, "source" to input.label)
+                    lastLog = now
+                    secEnergy = 0.0
+                    secSamples = 0
+                }
+                val hold = mode == Mode.HOLD
+                if (hold && !held) {
+                    if (wasHeld) {
+                        wasHeld = false
+                        finish("released", flush = true)
+                    }
+                    continue
+                }
+                if (hold) wasHeld = true
+                peakDb = maxOf(peakDb, db)
+                heardMs += n * 1000L / LiveEngine.RATE
+                stream.acceptWaveform(FloatArray(n) { chunk[it] / 32768f }, LiveEngine.RATE)
+                while (rec.isReady(stream)) rec.decode(stream)
+                val partial = rec.getResult(stream).text.trim()
+                listener.onPartial(partial.ifEmpty { null })
+                if (!hold && rec.isEndpoint(stream)) finish("pause", flush = false)
+            }
+        } catch (e: Throwable) {
+            Trace.error("my_voice_listen", e)
+        } finally {
+            stream.release()
+            input.close()
+            listener.onPartial(null)
+        }
+    }
+
+    /** Translates and speaks one phrase, in turn after the earlier ones. */
+    private fun say(heard: String) {
+        val id = nextId++
+        val ru = MyText.sentence(heard)
+        listener.onLine(Line(id, ru, null, "перевожу…"))
+        speaker.execute {
+            val other = LiveSettings.otherGender()
+            val t0 = SystemClock.elapsedRealtime()
+            val he = runCatching { engine.translateMine(ru, other) }.getOrElse { Trace.error("my_voice_mt", it); null }
+            val mtMs = SystemClock.elapsedRealtime() - t0
+            if (he.isNullOrBlank()) {
+                listener.onLine(Line(id, ru, null, "не перевелось"))
+                Trace.event("my_voice_said", "ru" to ru, "he" to he, "mt_ms" to mtMs, "result" to "no translation")
+                return@execute
+            }
+            listener.onLine(Line(id, ru, he, "говорю…"))
+            val name = voiceName.takeIf { n -> voice.voices("he").any { it.name == n } } ?: voice.voices("he").first().name
+            val out = if (mode == Mode.OFF) "звонок уже не через приложение" else voice.toCall(he, name, 0)
+            // CallAudioService.playToCall answers «ok: …» when the whole phrase went into the call
+            val ok = out.contains("; ok: ")
+            listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))
+            Trace.event("my_voice_said", "ru" to ru, "he" to he, "other" to other, "mt_ms" to mtMs, "voice" to name,
+                "result" to out)
+        }
+    }
+
+    private fun config() = OnlineRecognizerConfig(
+        featConfig = FeatureConfig(sampleRate = LiveEngine.RATE, featureDim = 80, dither = 0f),
+        modelConfig = OnlineModelConfig(
+            transducer = OnlineTransducerModelConfig(
+                encoder = pack.file("encoder.int8.onnx").path,
+                decoder = pack.file("decoder.onnx").path,
+                joiner = pack.file("joiner.int8.onnx").path,
+            ),
+            tokens = pack.file("tokens.txt").path,
+            numThreads = 2,
+            provider = "cpu",
+        ),
+        endpointConfig = EndpointConfig(
+            rule1 = EndpointRule(false, 2.4f, 0f),
+            rule2 = EndpointRule(true, PAUSE, 0f),
+            rule3 = EndpointRule(false, 0f, 20f),
+        ),
+        enableEndpoint = true,
+        decodingMethod = "greedy_search",
+    )
+
+    companion object {
+        /** Seconds of silence after my words that send the phrase in «Перевожу». */
+        const val PAUSE = 0.8f
+    }
+}

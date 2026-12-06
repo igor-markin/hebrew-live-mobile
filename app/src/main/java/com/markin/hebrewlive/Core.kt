@@ -54,6 +54,29 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     val calls = CallAudio(app)
     private val sessionsDir = File(app.getExternalFilesDir(null), "sessions")
     val engine = LiveEngine(app.assets, audio, calls, sessionsDir, this)
+    /** My Russian speech in Hebrew into the call (0.22). */
+    val ruPack = VoskPack(app)
+    @Volatile private var ruPackBusy = false
+    private val myVoice = MyVoice(callVoice, calls, engine, ruPack, object : MyVoice.Listener {
+        override fun onMode(mode: MyVoice.Mode, line: String) {
+            main.post {
+                state.mineMode = mode.name.lowercase()
+                state.mineLine = line
+                changed()
+            }
+        }
+        override fun onLine(line: MyVoice.Line) {
+            main.post {
+                val ui = com.markin.hebrewlive.ui.MineUi(line.id, line.ru, line.he, line.status)
+                val at = state.mineLines.indexOfFirst { it.id == line.id }
+                if (at >= 0) state.mineLines[at] = ui else state.mineLines.add(ui)
+                while (state.mineLines.size > 20) state.mineLines.removeAt(0)
+            }
+        }
+        override fun onPartial(text: String?) {
+            main.post { state.minePartial = text }
+        }
+    })
     val history = History(File(app.filesDir, "history"))
     private var translator: BergamotEngine? = null
     @Volatile private var loadGen = 0
@@ -104,6 +127,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         // Bergamot is small (about 100 MB with both sets) and loads in a second: loaded from the start and kept
         loadTranslator()
         refreshPack()
+        refreshRuPack()
         if (pack.isReady()) loadPack()
         main.postDelayed(object : Runnable {
             override fun run() {
@@ -500,6 +524,79 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    // ---------- my voice in the call (0.22) ----------
+
+    override fun mine(mode: String) {
+        val want = when (mode) {
+            "auto" -> MyVoice.Mode.AUTO
+            "hold" -> MyVoice.Mode.HOLD
+            else -> MyVoice.Mode.OFF
+        }
+        if (want != MyVoice.Mode.OFF) state.mineLine = "Включаю…"
+        myVoice.voiceName = state.heVoice
+        thread(name = "my-voice-mode") {
+            runCatching { myVoice.set(want) }.onFailure {
+                Trace.error("my_voice_mode", it)
+                main.post { state.mineLine = "Не получилось: ${it.message}" }
+            }
+        }
+    }
+
+    override fun mineHold(down: Boolean) {
+        myVoice.held = down
+        Trace.event("my_voice_hold", "down" to down)
+    }
+
+    private fun refreshRuPack() {
+        state.ruPack = when {
+            ruPackBusy -> state.ruPack
+            ruPack.isReady() -> ModelUi("Скачано (${mb(VoskPack.SIZE)}): твою русскую речь в звонке перевожу на иврит", "Удалить", null, true)
+            else -> {
+                val part = ruPack.downloadedBytes()
+                if (part > 0) ModelUi("Скачано ${mb(part)} из ${mb(VoskPack.SIZE)}", "Докачать", part.toFloat() / VoskPack.SIZE, false)
+                else ModelUi("Не скачано. Нужно, чтобы в звонке переводить твою речь на иврит. Модель ${mb(VoskPack.SIZE)}.", "Скачать", null, false)
+            }
+        }
+    }
+
+    override fun ruPackAction(delete: Boolean) {
+        if (ruPackBusy) {
+            ruPack.cancelled = true
+            return
+        }
+        if (delete) {
+            if (myVoice.mode != MyVoice.Mode.OFF) {
+                state.ruPack = state.ruPack.copy(line = "Сначала выключи перевод своей речи")
+                return
+            }
+            thread(name = "ru-pack-delete") {
+                val freed = ruPack.delete()
+                Trace.event("ru_pack_deleted", "bytes" to freed)
+                main.post { refreshRuPack() }
+            }
+            return
+        }
+        ruPackBusy = true
+        state.ruPack = ModelUi("Подключаюсь к huggingface.co…", "Стоп", state.ruPack.progress ?: 0f, false)
+        thread(name = "ru-pack") {
+            try {
+                Trace.event("ru_pack_download", "bytes" to VoskPack.SIZE)
+                ruPack.download { done, total ->
+                    main.post { state.ruPack = ModelUi("Скачано ${mb(done)} из ${mb(total)} (${percent(done, total)})", "Стоп", done.toFloat() / maxOf(total, 1), false) }
+                }
+                Trace.event("ru_pack_downloaded", "bytes" to VoskPack.SIZE)
+                main.post { ruPackBusy = false; refreshRuPack() }
+            } catch (e: Throwable) {
+                Trace.error("ru_pack_download", e)
+                main.post {
+                    ruPackBusy = false
+                    refreshRuPack()
+                    state.ruPack = state.ruPack.copy(line = "Не скачалось: ${e.message}")
+                }
+            }
+        }
+    }
+
     override fun cleanup() {
         val names = store.oldFiles().map { it.name }
         thread(name = "cleanup") {
@@ -619,6 +716,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     fun callStarted() {
         if (session?.kind == "call") return
         if (session != null) stopSession()
+        state.mineLines.clear()
         begin("call")
     }
 
@@ -716,6 +814,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.partial = null
         changed()
         thread(name = "session-stop") {
+            if (s.kind == "call") runCatching { myVoice.stop("Звонок закончился") }.onFailure { Trace.error("my_voice_stop", it) }
             runCatching { engine.stop() }.onFailure { Trace.error("engine_stop", it) }
             engine.tap = null
             runCatching { sec?.close() }

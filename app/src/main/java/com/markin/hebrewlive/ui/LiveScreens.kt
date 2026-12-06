@@ -249,6 +249,7 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             }
         }
         if (state.menu.isNotEmpty() && s?.kind == "call") MenuStrip(state, actions) { go("menu") }
+        if (s?.kind == "call") MineBar(state, actions)
         val big = bigFont()
         FlowRow(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -266,6 +267,56 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                         container = p.secondaryBox, content = p.onSecondaryBox, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.togglePause() }
                     Btn("Закончить", Modifier.weight(1.4f), icon = Icons.Stop, container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.stopSession() }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * My voice in the call (0.22, Igor 06.12): «Говорю сам» (the other side hears me), «Перевожу» (every phrase after a
+ * pause goes into the call in Hebrew), «Рация» (only what I say while holding the button). The chosen mode has a ✓,
+ * not only a colour (Igor does not tell colours apart).
+ */
+@Composable
+private fun MineBar(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().background(p.bg).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.mineLines.takeLast(2).forEach { l ->
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.secondaryBox).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T("Я: ${l.ru}", 14.sp, p.onSecondaryBox, line = 20.sp)
+                l.he?.let { T(it, 16.sp, p.onSecondaryBox, FontWeight.Medium, line = 22.sp) }
+                T(l.status, 12.sp, p.muted, line = 16.sp)
+            }
+        }
+        state.minePartial?.let { T("Я: $it…", 14.sp, p.muted, line = 20.sp) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((mode, label) in listOf("off" to "Говорю сам", "auto" to "Перевожу", "hold" to "Рация")) {
+                val on = state.mineMode == mode
+                Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(if (on) p.primaryBox else p.bg)
+                    .border(1.dp, if (on) p.primary else p.outlineSoft, RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { actions.mine(mode) }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    T(if (on) "✓ $label" else label, 14.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
+                }
+            }
+        }
+        if (state.mineLine.isNotEmpty()) T(state.mineLine, 13.sp, p.muted, line = 18.sp)
+        if (state.mineMode == "hold") {
+            var down by remember { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(32.dp)).background(if (down) p.warn else p.primaryBox)
+                .semantics { contentDescription = "Держи и говори" }
+                .pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        down = true
+                        actions.mineHold(true)
+                        try { tryAwaitRelease() } finally {
+                            down = false
+                            actions.mineHold(false)
+                        }
+                    })
+                }, contentAlignment = Alignment.Center) {
+                T(if (down) "● Говорю… отпусти, чтобы отправить" else "Держи и говори", 16.sp, if (down) p.onWarn else p.onPrimaryBox, FontWeight.Medium)
             }
         }
     }

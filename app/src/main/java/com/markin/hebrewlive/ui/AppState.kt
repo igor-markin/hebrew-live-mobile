@@ -32,6 +32,9 @@ data class CardUi(
 /** One English or Russian phrase of a card: as heard, and in Russian (null while it is being translated). */
 data class SpeechUi(val lang: String, val text: String, val ru: String?)
 
+/** One phrase of mine sent into the call in Hebrew (0.22): as heard, in Hebrew, and what became of it. */
+data class MineUi(val id: Int, val ru: String, val he: String?, val status: String)
+
 /** One button of the answering machine's menu. */
 data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
 
@@ -135,6 +138,13 @@ class AppState {
     var heVoices by mutableStateOf(emptyList<String>())
     var ruVoices by mutableStateOf(emptyList<String>())
     var heVoice by mutableStateOf("")
+    /** My voice in the call (0.22): "off" «Говорю сам», "auto" «Перевожу», "hold" «Рация»; what it does now. */
+    var mineMode by mutableStateOf("off")
+    var mineLine by mutableStateOf("")
+    var minePartial by mutableStateOf<String?>(null)
+    val mineLines = mutableStateListOf<MineUi>()
+    /** The Russian recognizer for my own speech (Vosk small). */
+    var ruPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
     var ruVoice by mutableStateOf("")
 
     val ready: Boolean
@@ -167,6 +177,12 @@ interface AppActions {
     fun deleteModel(id: String) {}
     /** Download, stop or delete the language pack. */
     fun speechAction(delete: Boolean = false) {}
+    /** The Russian recognizer for my own speech: download, stop, or delete. */
+    fun ruPackAction(delete: Boolean = false) {}
+    /** My voice in the call: "off", "auto", "hold". */
+    fun mine(mode: String) {}
+    /** The «Рация» button is pressed (true) or released. */
+    fun mineHold(down: Boolean) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */
     fun setLanguage(id: Int, lang: String) {}
     fun setPref(name: String, value: String) {}

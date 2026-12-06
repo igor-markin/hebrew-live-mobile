@@ -43,6 +43,7 @@ class CallAudioService() : ICallAudio.Stub() {
 
     private var first: Slot? = null
     private var second: Slot? = null
+    private var mine: Slot? = null
     @Volatile private var info = "не запускалась"
 
     override fun start(source: Int): ParcelFileDescriptor? = withShellIdentity {
@@ -70,6 +71,24 @@ class CallAudioService() : ICallAudio.Stub() {
         synchronized(this) {
             second?.stop()
             second = null
+        }
+    }
+
+    override fun startMine(source: Int): ParcelFileDescriptor? = withShellIdentity {
+        synchronized(this) {
+            mine?.stop()
+            mine = null
+            ShellEnv.prepare()
+            val (slot, fd) = begin(source, "мой ") ?: return@withShellIdentity null
+            mine = slot
+            fd
+        }
+    }
+
+    override fun stopMine() = withShellIdentity {
+        synchronized(this) {
+            mine?.stop()
+            mine = null
         }
     }
 
@@ -412,7 +431,11 @@ class CallAudioService() : ICallAudio.Stub() {
     }
 
     override fun destroy() {
-        synchronized(this) { stopRelayLocked() }
+        synchronized(this) {
+            stopRelayLocked()
+            mine?.stop()
+            mine = null
+        }
         stop()
         System.exit(0)
     }

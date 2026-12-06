@@ -89,6 +89,19 @@ mode and the relay stayed after the call. 0.21.1.3: the app, which follows calls
 2 s (`redirect(true)` again) and turns the redirect off when the call is gone; the shell ends it after 6 s without a
 confirmation.
 
+## My voice in Hebrew (0.22)
+
+The call screen has three modes (Igor 06.12: «переключатель или режим рации», «типа голосовые сообщения делаю»):
+«Говорю сам» (the call as usual), «Перевожу» (every phrase after a 0.8 s pause) and «Рация» (only what is said while
+the button is held, sent on release). In the last two the call goes through the app, relayed to the loudspeaker (the
+earpiece stayed silent in 0.21.1.2), so the other side hears only the Hebrew voice. `MyVoice.kt`: the microphone from
+the shell process (`ICallAudio.startMine`, VOICE_COMMUNICATION, else VOICE_RECOGNITION) → Vosk small streaming Russian
+(`VoskPack.kt`, 28.6 MB, downloaded in the settings) → Bergamot ru→en→he → the phone's Hebrew voice into the call
+(`CallVoice.toCall`, the uplink injection track). The other side's gender (the chip «Собеседник», else as heard) goes
+in as a label in front of the English, «I told her:» or «I told him:», and the label's Hebrew is cut off
+(`MyText.kt`, after Moryossef et al. 2019, «Filling Gender & Number Gaps in Neural Machine Translation with Black-box
+Context Injection»). Journal: `my_voice_*`.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

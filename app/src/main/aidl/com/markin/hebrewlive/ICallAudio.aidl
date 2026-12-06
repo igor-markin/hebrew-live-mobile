@@ -39,6 +39,11 @@ interface ICallAudio {
     // the dialer. While on, the app calls it again every 2 s while the call goes on; 6 s without it, 10 minutes, or
     // the end of this process end it. Returns the state after.
     String redirect(boolean on, int output) = 13;
+    // My own voice for the translation into Hebrew (0.22, Igor 06.12): a third recording beside the other two, of
+    // `source` (VOICE_COMMUNICATION: the microphone, with echo cancelling where the phone has it), during a call
+    // through the app. Same pipe format; null when it could not start ([info] says why).
+    ParcelFileDescriptor startMine(int source) = 14;
+    void stopMine() = 15;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }
