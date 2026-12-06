@@ -83,6 +83,12 @@ downlink that never came). 0.21.1.2: a watchdog asks Telecom every 0.5 s and giv
 earpiece («Через приложение: трубка») or the loudspeaker as media («…: динамик»), and logs the other side's level and
 the route every second (logcat `HebrewLiveCall`).
 
+Call at 12:53 (0.21.1.2): in the redirect the app hears Igor (`micLevel` −29 dBFS, not muted) and the Hebrew phrase
+goes out. But the watchdog could not ask Telecom from the shell process («SystemFeaturesCache not initialized»), so the
+mode and the relay stayed after the call. 0.21.1.3: the app, which follows calls (`CallWatch`), confirms the call every
+2 s (`redirect(true)` again) and turns the redirect off when the call is gone; the shell ends it after 6 s without a
+confirmation.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

@@ -262,6 +262,8 @@ class CallAudioService() : ICallAudio.Stub() {
     @Volatile private var relayOn = false
     @Volatile private var relayLine = ""
     @Volatile private var relayRecord: AudioRecord? = null
+    /** When the app last said the call goes on (each `redirect(true)`); the watchdog ends the redirect without it. */
+    @Volatile private var relayAlive = 0L
 
     @SuppressLint("MissingPermission")
     override fun redirect(on: Boolean, out: Int): String = withShellIdentity {
@@ -271,10 +273,12 @@ class CallAudioService() : ICallAudio.Stub() {
                 stopRelayLocked()
                 return@withShellIdentity "выкл: mode ${audio.mode}; $relayLine"
             }
-            if (relay != null) return@withShellIdentity "уже вкл: mode ${audio.mode}; $relayLine"
+            if (relay != null) {
+                relayAlive = System.nanoTime()
+                return@withShellIdentity "уже вкл: mode ${audio.mode}; $relayLine"
+            }
             val before = audio.mode
             if (before != AudioManager.MODE_IN_CALL && before != MODE_CALL_REDIRECT) return@withShellIdentity "нет звонка (mode $before)"
-            if (!callOn()) return@withShellIdentity "нет звонка (Telecom)"
             val interceptable = runCatching {
                 AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) as Boolean
             }.getOrElse { return@withShellIdentity "interceptable: ${describe(it)}" }
@@ -315,25 +319,19 @@ class CallAudioService() : ICallAudio.Stub() {
                 return@withShellIdentity "output: ${describe(e)}; mode ${audio.mode}"
             }
             relayOn = true
+            relayAlive = System.nanoTime()
             relayRecord = record
             relayLine = "запускается"
             relay = Thread({ relayLoop(record, track, rate) }, "call-redirect").also { it.start() }
             // A blocked read() must not keep the mode when the call ends (Pixel 06.12 12:27: the call ended while
-            // redirected and the mode stayed CALL_REDIRECT until the process died): the watchdog does not read.
+            // redirected and the mode stayed CALL_REDIRECT until the process died): the watchdog does not read. It
+            // cannot ask Telecom either (12:53: «SystemFeaturesCache not initialized» in this process), so the app,
+            // which follows the call, says every 2 s that it goes on.
             Thread({ watchdog() }, "call-redirect-watch").start()
             Thread.sleep(1500)
             "вкл (${if (out == 0) "трубка" else "динамик"}): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
                 "громкость звонка ${audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}; $relayLine"
         }
-    }
-
-    /** Telecom says a call is on; true when it cannot tell, so a failure never cuts a call short. */
-    @SuppressLint("MissingPermission")
-    private fun callOn(): Boolean = try {
-        ShellContext.instance.getSystemService(android.telecom.TelecomManager::class.java).isInCall
-    } catch (e: Throwable) {
-        Log.w(TAG, "isInCall", e)
-        true
     }
 
     private fun watchdog() {
@@ -342,7 +340,7 @@ class CallAudioService() : ICallAudio.Stub() {
             Thread.sleep(500)
             if (!relayOn) return
             val why = when {
-                !callOn() -> "звонок кончился"
+                System.nanoTime() - relayAlive > ALIVE_NS -> "приложение не подтвердило звонок за 6 с"
                 System.nanoTime() > until -> "10 минут"
                 else -> null
             } ?: continue
@@ -510,6 +508,8 @@ class CallAudioService() : ICallAudio.Stub() {
         private const val USAGE_CALL_ASSISTANT = 17
         /** AudioManager.MODE_CALL_REDIRECT (API 33): the call's audio goes through an app, not the phone's mic. */
         private const val MODE_CALL_REDIRECT = 5
+        /** The redirect ends when the app has not confirmed the call for this long. */
+        private const val ALIVE_NS = 6_000_000_000L
 
         /** The error with its causes, so a reflection failure says what actually went wrong. */
         fun describe(e: Throwable): String {

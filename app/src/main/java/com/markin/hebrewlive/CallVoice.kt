@@ -109,12 +109,45 @@ class CallVoice(private val context: Context) {
         return out
     }
 
-    /** Call through the app on or off ([ICallAudio.redirect]). */
+    @Volatile private var keepAlive: Thread? = null
+
+    /**
+     * Call through the app on or off ([ICallAudio.redirect]). While on, tells the shell process every 2 s that the
+     * call goes on, as long as [CallWatch] follows one; when the call is gone it turns the redirect off, so the phone
+     * never stays in MODE_CALL_REDIRECT after a call (Pixel 06.12 12:53).
+     */
     fun redirect(on: Boolean, out: Int = 0): String {
         val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        if (on && !CallWatch.anyCall) return "приложение не видит звонка (CallWatch bound ${CallWatch.bound})"
+        if (!on) keepAlive?.interrupt()
         val res = runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
         Trace.event("call_voice_redirect", "on" to on, "out" to out, "result" to res)
+        if (on && res.startsWith("вкл")) keepAlive = Thread({ confirmCall(out) }, "call-redirect-alive").also { it.start() }
         return res
+    }
+
+    private fun confirmCall(out: Int) {
+        try {
+            while (true) {
+                Thread.sleep(2000)
+                val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return
+                if (!CallWatch.anyCall) {
+                    val res = runCatching { s.redirect(false, out) }.getOrElse { "binder: ${it.message}" }
+                    Trace.event("call_voice_redirect", "on" to false, "why" to "call ended", "result" to res)
+                    return
+                }
+                val res = runCatching { s.redirect(true, out) }.getOrElse { "binder: ${it.message}" }
+                if (!res.startsWith("уже вкл")) {
+                    Trace.event("call_voice_redirect", "alive" to false, "result" to res)
+                    // the shell ended it (or a new one started): do not leave a fresh redirect behind
+                    if (res.startsWith("вкл")) runCatching { s.redirect(false, out) }
+                    return
+                }
+            }
+        } catch (_: InterruptedException) {
+        } finally {
+            if (keepAlive === Thread.currentThread()) keepAlive = null
+        }
     }
 
     fun micLevel(): String {

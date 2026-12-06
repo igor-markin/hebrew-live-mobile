@@ -36,8 +36,8 @@ interface ICallAudio {
     // app could not hear Igor while the other side did not). `on`: the audio mode becomes MODE_CALL_REDIRECT, the
     // other side's voice (getCallDownlinkExtractionAudioRecord) is relayed to Igor (`output` 0 the earpiece, 1 the
     // loudspeaker), the microphone no longer feeds the call and stays free for the app. `off` gives the mode back to
-    // the dialer. Ends by itself with the call (a watchdog asks Telecom), after 10 minutes, or with this process.
-    // Returns the state after.
+    // the dialer. While on, the app calls it again every 2 s while the call goes on; 6 s without it, 10 minutes, or
+    // the end of this process end it. Returns the state after.
     String redirect(boolean on, int output) = 13;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
