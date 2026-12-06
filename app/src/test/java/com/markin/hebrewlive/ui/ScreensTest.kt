@@ -135,9 +135,29 @@ class ScreensTest {
     @Test fun liveLanguages() { shot("live-languages", languages(), "live"); rule.onNodeWithText("СОБЕСЕДНИК · 0:13 · ПО-АНГЛИЙСКИ").assertExists() }
     @Test fun packButtonReachesTheActions() {
         val pressed = mutableListOf<Boolean>()
-        val st = ready().apply { speechPack = ModelUi("Не скачаны", "Скачать", null, false) }
+        val st = ready().apply {
+            speechPack = ModelUi("Не скачаны", "Скачать", null, false)
+            ruPack = ModelUi("Скачано", "Удалить", null, true)
+        }
         val acts = object : AppActions {
             override fun speechAction(delete: Boolean) { pressed += delete; st.speechPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Скачать").performScrollTo().performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals(listOf(false), pressed)
+        rule.onNodeWithText("Подключаюсь…").assertExists()
+    }
+    /** 0.22: the Russian recognizer for my own speech has its own button. */
+    @Test fun ruPackButtonReachesTheActions() {
+        val pressed = mutableListOf<Boolean>()
+        val st = ready().apply {
+            speechPack = ModelUi("Загружены", "Удалить", null, true)
+            ruPack = ModelUi("Не скачано", "Скачать", null, false)
+        }
+        val acts = object : AppActions {
+            override fun ruPackAction(delete: Boolean) { pressed += delete; st.ruPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
         rule.waitForIdle()
