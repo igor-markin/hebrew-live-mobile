@@ -280,7 +280,7 @@ class ScreensTest {
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
 
-    /** 0.22.5 (Igor 06.12): both voices of a call are chosen in the settings, each heard first. */
+    /** 0.22.5 (Igor 06.12): both voices of a call are chosen in the settings; ▶ plays a voice without choosing it. */
     @Test fun settingsVoices() {
         val asked = mutableListOf<String>()
         val st = ready().apply {
@@ -293,14 +293,11 @@ class ScreensTest {
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/voices") } }
         rule.waitForIdle()
         save("settings-voices")
-        rule.onNodeWithText("Голос 1 · heb").assertExists()
-        rule.onNodeWithText("Голос 2 · rud").assertExists()
-        rule.onAllNodesWithText("Послушать")[1].performClick()
-        rule.onNodeWithText("Голос 1 · heb").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Голос 2 · hec").performClick()
-        rule.waitForIdle()
-        org.junit.Assert.assertEquals(listOf("start", "sample_ru", "he=he-il-x-hec-local"), asked)
+        rule.onNodeWithContentDescription("Голос 1 · heb, выбран").assertExists()
+        rule.onNodeWithContentDescription("Голос 2 · rud, выбран").assertExists()
+        rule.onNodeWithContentDescription("Послушать Голос 2 · hec").performClick()
+        rule.onNodeWithContentDescription("Голос 2 · hec").performClick()
+        org.junit.Assert.assertEquals(listOf("start", "sample_he=he-il-x-hec-local", "he=he-il-x-hec-local"), asked)
     }
 
     /** The journal: one tap to Downloads. */

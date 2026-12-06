@@ -407,7 +407,8 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
 /**
  * The voices in a call (0.22.5, Igor 06.12: «для собеседника я тоже хочу выбирать голос», «надо выбирать голос TTS
  * мною в настройках»): the Hebrew one the other side hears instead of me, the Russian one I hear the other side in.
- * Only the phone's own voices; which is a man's is heard, not written in their names.
+ * Only the phone's own voices; which is a man's is heard, not written in their names. Each voice has its own ▶, so it is
+ * heard before it is chosen (Igor 06.12 14:32: «прослушивание по кнопке play нужно, без переключения в списке»).
  */
 @Composable
 private fun VoicesBlock(state: AppState, actions: AppActions) {
@@ -417,21 +418,38 @@ private fun VoicesBlock(state: AppState, actions: AppActions) {
         T(state.voiceLine.ifEmpty { "Загружаю голоса телефона…" }, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(16.dp))
         return
     }
-    T("Голоса телефона, работают без интернета. Мужской или женский, по названию не видно: нажми «Послушать».",
-        13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    for ((lang, title, hint, list, value) in listOf(
-        VoiceSlot("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice),
-        VoiceSlot("ru", "Ты слышишь собеседника по-русски", "Этим голосом тебе звучит перевод собеседника", state.ruVoices, state.ruVoice),
-    )) {
-        if (list.isEmpty()) continue
-        ChoiceRow(title, hint, value, list.map { it to CallVoice.label(it, list) }) { actions.voice(lang, it) }
-        Btn("Послушать", Modifier.fillMaxWidth().padding(horizontal = 16.dp), icon = Icons.Play, minHeight = 44.dp,
-            container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("sample_$lang") }
-        Spacer(Modifier.height(8.dp))
-    }
+    T("Голоса телефона, работают без интернета. Мужской или женский, по названию не видно: нажми ▶, чтобы послушать, " +
+        "и на строку, чтобы выбрать.", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    VoiceList("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice, actions)
+    VoiceList("ru", "Ты слышишь собеседника по-русски", "Этим голосом тебе звучит перевод собеседника", state.ruVoices, state.ruVoice, actions)
 }
 
-private data class VoiceSlot(val lang: String, val title: String, val hint: String, val list: List<String>, val value: String)
+/** One voice per row: a tap on the row chooses it (✓ and «выбран»), ▶ plays a sample in it without choosing. */
+@Composable
+private fun VoiceList(lang: String, title: String, hint: String, list: List<String>, value: String, actions: AppActions) {
+    if (list.isEmpty()) return
+    val p = LocalPalette.current
+    SectionTitle(title)
+    T(hint, 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    for (name in list) {
+        val label = CallVoice.label(name, list)
+        val chosen = name == value
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.RadioButton) { actions.voice(lang, name) }
+            .semantics { contentDescription = label + if (chosen) ", выбран" else "" }
+            .padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { if (chosen) Ico(Icons.Check, p.primary, 22.dp) }
+            T(label + if (chosen) " · выбран" else "", 16.sp, p.text, if (chosen) FontWeight.Medium else FontWeight.Normal,
+                modifier = Modifier.weight(1f))
+            Box(Modifier.size(48.dp).clip(CircleShape).background(p.secondaryBox)
+                .clickable(role = Role.Button) { actions.voice("sample_$lang", name) }
+                .semantics { contentDescription = "Послушать $label" }, contentAlignment = Alignment.Center) {
+                Ico(Icons.Play, p.onSecondaryBox, 22.dp)
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
 
 @Composable
 private fun RecordsBlock(state: AppState, actions: AppActions) {

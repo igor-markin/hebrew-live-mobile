@@ -522,8 +522,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "ru" -> setPref("voice_ru", arg)
             "hear_he" -> callVoice.hear(CallVoice.PROBE_HE, state.heVoice)
             "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
-            "sample_he" -> callVoice.hear(CallVoice.SAMPLE_HE, state.heVoice)
-            "sample_ru" -> callVoice.hear(CallVoice.SAMPLE_RU, state.ruVoice)
+            // ▶ in the settings: the voice of that row, chosen or not
+            "sample_he" -> callVoice.hear(CallVoice.SAMPLE_HE, arg.ifEmpty { state.heVoice })
+            "sample_ru" -> callVoice.hear(CallVoice.SAMPLE_RU, arg.ifEmpty { state.ruVoice })
             "call0" -> busy("В звонок, способ 1") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 0) }
             "call1" -> busy("В звонок, способ 2") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 1) }
             "mute_on" -> busy("Микрофон выключен") { callVoice.micMute(true) }
