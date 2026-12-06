@@ -69,6 +69,13 @@ microphones, and the shell user holds CALL_AUDIO_INTERCEPTION, MODIFY_PHONE_STAT
 USAGE_CALL_ASSISTANT), mutes and unmutes the microphone and measures its level (`call_voice*` in the journal). Whether
 the other side hears the phrase, and not Igor, with the microphone muted is what the probe is for.
 
+Calls on 06.12 (0.21.0.1): the other side heard the phrase both ways, and did not hear Igor with the microphone muted.
+But muting silences every capture: `micLevel` gave −120 dBFS, and the call recording had no Igor in it. So 0.21.1
+probes the call through the app: «Звонок через приложение» (`ICallAudio.redirect`) sets MODE_CALL_REDIRECT from the
+shell process, relays the other side (`getCallDownlinkExtractionAudioRecord`) to the earpiece and leaves the
+microphone to the app, while «В звонок 1» still injects into the uplink. It ends with the call, after 10 minutes, with
+«Звонок как обычно», or with the shell process (the mode request dies with its binder). Journal: `call_voice_redirect`.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

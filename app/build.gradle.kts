@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 71
-        versionName = "0.21.0.1-pixel"
+        versionCode = 72
+        versionName = "0.21.1.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {

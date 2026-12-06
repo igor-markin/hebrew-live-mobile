@@ -32,6 +32,12 @@ interface ICallAudio {
     String micMute(boolean on) = 11;
     // The microphone's level over `ms` (VOICE_RECOGNITION), in dBFS, and the audio route, for the probe.
     String micLevel(int ms) = 12;
+    // Call through the app (0.21.1 probe, Pixel 06.12: muting the microphone silences every capture, -120 dBFS, so the
+    // app could not hear Igor while the other side did not). `on`: the audio mode becomes MODE_CALL_REDIRECT, the
+    // other side's voice (getCallDownlinkExtractionAudioRecord) is relayed to the earpiece, the microphone no longer
+    // feeds the call and stays free for the app. `off` gives the mode back to the dialer. Ends by itself with the call,
+    // after 10 minutes, or with this process. Returns the state after.
+    String redirect(boolean on) = 13;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }

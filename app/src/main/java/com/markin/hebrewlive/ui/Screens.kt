@@ -615,7 +615,8 @@ private fun VoiceProbe(state: AppState, actions: AppActions) {
     LaunchedEffect(Unit) { actions.voice("start") }
     SectionTitle("Голос в звонок (проба)")
     T(state.voiceLine.ifEmpty { "Загружаю голоса…" } + "\nВо время звонка: «В звонок» говорит собеседнику фразу на иврите. " +
-        "Спроси, слышит ли он её и слышит ли тебя, когда микрофон выключен.", 13.sp, p.muted, line = 18.sp,
+        "Спроси, слышит ли он её и слышит ли тебя, когда микрофон выключен. «Звонок через приложение»: собеседник " +
+        "слышит только «В звонок», тебя не слышит, а приложение слышит тебя.", 13.sp, p.muted, line = 18.sp,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     if (state.heVoices.isNotEmpty()) ChoiceRow("Голос иврита", null, state.heVoice, state.heVoices.map { it to it }) { actions.voice("he", it) }
     if (state.ruVoices.isNotEmpty()) ChoiceRow("Голос русского", null, state.ruVoice, state.ruVoices.map { it to it }) { actions.voice("ru", it) }
@@ -634,6 +635,12 @@ private fun VoiceProbe(state: AppState, actions: AppActions) {
             val b = Modifier.weight(1f)
             Btn("Выкл. мой микрофон", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("mute_on") }
             Btn("Вкл. микрофон", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("mute_off") }
+        }
+        // 0.21.1: muting silences the app too (Pixel 06.12, -120 dBFS), so the call goes through the app instead
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val b = Modifier.weight(1f)
+            Btn("Звонок через приложение", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("redirect_on") }
+            Btn("Звонок как обычно", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("redirect_off") }
         }
         Btn("Уровень моего микрофона", Modifier.fillMaxWidth(), minHeight = 48.dp, size = 14.sp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("level") }
         if (state.voiceResult.isNotEmpty()) T(state.voiceResult, 13.sp, p.text, line = 18.sp)
