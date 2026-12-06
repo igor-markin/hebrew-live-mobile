@@ -44,4 +44,17 @@ class CallVoiceTest {
         org.junit.Assert.assertEquals("ru-RU-language", CallVoice.ruVoiceFor("", "f", listOf("ru-RU-language")))
         org.junit.Assert.assertNull(CallVoice.ruVoiceFor("", "f", emptyList()))
     }
+
+    /** 0.24.3: a long phrase in parts of up to 90 characters (the 277-character ad of 06.12 16:28). */
+    @Test fun longPhraseInParts() {
+        val ad = "Хотите сэкономить время, не ожидая на линии в приложении Maccabi Dent, ты можешь выполнить различные действия быстро и легко, скоординировать и отменить встречу, связаться с клиникой, ввести медицинский файл, присоединиться к листу ожидания, посмотреть очереди и многое другое."
+        val parts = CallVoice.parts(ad)
+        assertEquals(ad, parts.joinToString(" "))
+        org.junit.Assert.assertTrue(parts.toString(), parts.all { it.length <= CallVoice.PART })
+        org.junit.Assert.assertTrue(parts.size in 3..5)
+        assertEquals(listOf("Звонки."), CallVoice.parts("Звонки."))
+        val noCommas = "слово ".repeat(40).trim()
+        assertEquals(noCommas, CallVoice.parts(noCommas).joinToString(" "))
+        org.junit.Assert.assertTrue(CallVoice.parts(noCommas).all { it.length <= CallVoice.PART })
+    }
 }

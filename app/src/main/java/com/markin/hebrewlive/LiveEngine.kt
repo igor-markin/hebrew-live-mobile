@@ -123,8 +123,10 @@ class LiveEngine(
         awaitTranslator()
         return synchronized(callLock) {
             val t = translator ?: return@synchronized null
-            val out = t.addressed(ru, "ru", gender)
-            Trace.event("my_voice_mt", "ru" to ru, "gender" to gender, "he" to out,
+            // number words as digits (0.24.3): «раз-два» went out as «פעם או פעמיים»
+            val src = com.markin.hebrewlive.live.RuNumbers.digits(ru)
+            val out = t.addressed(src, "ru", gender)
+            Trace.event("my_voice_mt", "ru" to ru, "ru_digits" to src.takeIf { it != ru }, "gender" to gender, "he" to out,
                 "en" to t.lastAddressed?.english, "labelled" to t.lastAddressed?.labelled, "label_cut" to t.lastAddressed?.cut)
             out
         }

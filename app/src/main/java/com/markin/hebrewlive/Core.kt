@@ -460,6 +460,15 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 Trace.event("mt_loaded", "model" to t.modelName, "pairs" to t.pairs.sorted(), "load_ms" to loadMs,
                     "check_ms" to t.lastStats.genMs, "check_he" to CHECK_PHRASE, "check_ru" to check, "check_ok" to sane)
                 Trace.system("mt_loaded")
+                if (sane && t.can("ru", "en")) runCatching {
+                    // 0.24.3: how my numbers go into Hebrew, as they are and as digits (the journal shows both)
+                    for (ru in NUMBER_CHECKS) {
+                        val digits = com.markin.hebrewlive.live.RuNumbers.digits(ru)
+                        Trace.event("mt_numbers_check", "ru" to ru, "he_words" to t.addressed(ru, "ru", "f"),
+                            "ru_digits" to digits, "he_digits" to t.addressed(digits, "ru", "f"),
+                            "spoken" to t.addressed(digits, "ru", "f")?.let { com.markin.hebrewlive.blue.BlueText.spellNumbers(it) })
+                    }
+                }
                 if (!sane || gen != loadGen) {
                     runCatching { t.close() }
                     main.post {
@@ -658,33 +667,44 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val ru = snap.russian.trim()
         if (ru.isEmpty() || !(LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) return
         if (!saidToMe.add(snap.id)) return
-        // the answering machine's menu items are on the screen; said aloud they only pile up (Igor 06.12 16:17)
-        if (com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at, spokenRu(snap)) != null) {
-            Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item")
+        // menu items short, button first: «девять — перевод к оператору…» (0.24.3, Igor 06.12: «меню не озвучивается и
+        // это устроено криво. не каждый смотрит на экран»); the menu's second round is not said again
+        val item = com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at, spokenRu(snap))
+        if (item != null && !menuSaid.add(item.digit)) {
+            Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item said already", "digit" to item.digit.toString())
             return
         }
+        val say = ToMe(snap.id, item?.spoken ?: ru, item?.digit)
         if (!meVoice.ready) return
         // while I hold «Рация» I talk: the phrase waits for the release (Igor 06.12 13:57: «голос перебивает меня»)
         if (myVoice.held) {
-            heldForMe += snap.id to ru
-            Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "waits" to "held")
+            heldForMe += say
+            Trace.event("voice_to_me", "card" to snap.id, "ru" to say.text, "waits" to "held")
             return
         }
-        speakToMe(snap.id, ru)
+        speakToMe(say)
     }
+
+    /** One phrase for me: a card's Russian, or a menu item as said («девять — …») with its button. */
+    private data class ToMe(val card: Int, val text: String, val digit: Char? = null)
+
+    /** The menu's buttons said to me since the menu began (a press or a new call starts it again). Main thread only. */
+    private val menuSaid = HashSet<Char>()
 
     /** What the other side said in Russian in this card: all of it for a Russian card, its Russian phrases otherwise. */
     private fun spokenRu(snap: CardUi): String? =
         if (snap.lang == "ru") snap.russian
         else snap.speech.filter { it.lang == "ru" }.joinToString(" ") { it.text }.ifBlank { null }
 
-    private fun speakToMe(card: Int, ru: String) {
+    private fun speakToMe(say: ToMe) {
+        val card = say.card
+        val ru = say.text
         // the other side's gender as set or heard: a man's voice for a man, a woman's otherwise (0.23.3)
         val gender = LiveSettings.otherGender()
         val chosen = if (gender == "m") state.ruVoiceMale else state.ruVoice
         val voice = CallVoice.ruVoiceFor(chosen, gender, meVoice.voices("ru").map { it.name }) ?: return
-        meVoice.sayLocal(ru, voice, card)
-        Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender)
+        meVoice.sayLocal(ru, voice, card, say.digit)
+        Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender, "menu" to say.digit?.toString())
     }
 
     /** «Рация» or «Перевожу» was pressed and has not started yet. Main thread only. */
@@ -693,7 +713,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private val startingForMe = mutableListOf<Pair<CardUi, String>>()
 
     /** Cards that finished while I held «Рация»: said after the release. Main thread only. */
-    private val heldForMe = mutableListOf<Pair<Int, String>>()
+    private val heldForMe = mutableListOf<ToMe>()
 
     override fun mineHold(down: Boolean) {
         if (down) meVoice.stopLocal()
@@ -702,7 +722,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             val waiting = heldForMe.toList()
             heldForMe.clear()
             // after my phrase has gone out: its Hebrew is louder than the Russian under it
-            main.postDelayed({ waiting.forEach { (card, ru) -> speakToMe(card, ru) } }, 300)
+            // (and after the microphone's tail, MyVoice.TAIL_MS, so the Russian is not heard as mine)
+            main.postDelayed({ waiting.forEach { speakToMe(it) } }, MyVoice.TAIL_MS + 300)
         }
         Trace.event("my_voice_hold", "down" to down)
     }
@@ -910,6 +931,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         cardsOwner = s
         startedAt = SystemClock.elapsedRealtime()
         menu.reset()
+        menuSaid.clear()
         state.cards.clear()
         state.menu.clear()
         state.partial = null
@@ -1071,6 +1093,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 state.note = if (ok) "Нажал $digit. Если меню не ответило, нажми $digit на звонилке"
                 else "Не получилось нажать $digit. Нажми $digit на звонилке"
                 menu.reset()
+                menuSaid.clear()
                 state.menu.clear()
                 main.postDelayed({ if (state.note?.contains(digit) == true) state.note = null }, 6000)
             }
@@ -1687,6 +1710,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     companion object {
+        /** My phrases with numbers, translated once at load (0.24.3): the journal's «mt_numbers_check». */
+        val NUMBER_CHECKS = listOf(
+            "Раз-два три-четыре пять-шесть семь восемь девять десять, как хорошо меня слышно?",
+            "Запишите меня на двадцать пятое мая в десять утра.",
+            "Мой номер ноль пять четыре, сто двадцать три, сорок пять, шестьдесят семь.",
+        )
         private const val CHECK_PHRASE = "שלום, אני רוצה לקבוע תור לרופא שיניים ביום שלישי בשעה עשר בבוקר"
 
         fun gb(bytes: Long) = String.format(Locale("ru"), "%.1f ГБ", bytes / 1e9)

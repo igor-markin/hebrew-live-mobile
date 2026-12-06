@@ -209,6 +209,7 @@ class MyVoice(
         val chunk = ShortArray(LiveEngine.RATE / 10)
         var stream: OnlineStream = rec.createStream("")
         var wasHeld = false
+        var tailUntil = 0L
         var wasQuiet = false
         var heardMs = 0L
         var peakDb = -90.0
@@ -300,14 +301,22 @@ class MyVoice(
                     wasQuiet = false
                     rec.reset(stream)
                 }
+                // After the release the microphone is heard TAIL_MS more (0.24.3): the last word ends as the finger
+                // lifts («как хорошо меня слы», 06.12 16:48, «слышно» cut), and only then the phrase goes out
                 if (hold && !held) {
                     if (wasHeld) {
-                        wasHeld = false
-                        finish("released", flush = true)
-                    }
-                    continue
+                        if (tailUntil == 0L) tailUntil = now + TAIL_MS
+                        if (now >= tailUntil) {
+                            wasHeld = false
+                            tailUntil = 0L
+                            finish("released", flush = true)
+                            continue
+                        }
+                    } else continue
+                } else if (hold) {
+                    wasHeld = true
+                    tailUntil = 0L
                 }
-                if (hold) wasHeld = true
                 peakDb = maxOf(peakDb, db)
                 heardMs += n * 1000L / LiveEngine.RATE
                 stream.acceptWaveform(FloatArray(n) { chunk[it] / 32768f }, LiveEngine.RATE)
@@ -381,5 +390,7 @@ class MyVoice(
         const val PAUSE = 0.8f
         /** A microphone source with no sound for this long is replaced by the next one. */
         const val DEAD_MS = 2500L
+        /** How long the microphone is heard after «Рация» is released (0.24.3). */
+        const val TAIL_MS = 500L
     }
 }

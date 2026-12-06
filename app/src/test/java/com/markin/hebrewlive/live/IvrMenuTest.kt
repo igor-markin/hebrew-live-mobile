@@ -115,4 +115,13 @@ class IvrMenuTest {
             assertEquals("Обслуживания на русском языке", item?.label)
         }
     }
+
+    /** 0.24.3: a menu item said to Igor, button first, the subject whole. */
+    @Test fun spokenItem() {
+        val spoken = "Для перевода звонка к оператору, говорящему на русском языке, нажмите девять."
+        val item = IvrMenu.parse(13, he("עוד לי"), spoken, 70.0, spoken)!!
+        assertEquals("девять — перевода звонка к оператору, говорящему на русском языке", item.spoken)
+        val wa = IvrMenu.parse(6, he("לשירות בוואטסאפ הקישו 1"), "Для обслуживания в WhatsApp нажмите 1.", 0.0)!!
+        assertEquals("один — обслуживания в WhatsApp", wa.spoken)
+    }
 }

@@ -6,7 +6,10 @@ package com.markin.hebrewlive.live
  */
 class IvrMenu {
     /** One button of the menu: the digit, its subject in Russian and in Hebrew, and the card it was heard in. */
-    data class Item(val digit: Char, val label: String, val hebrew: String, val card: Int, val at: Double)
+    data class Item(val digit: Char, val label: String, val hebrew: String, val card: Int, val at: Double, val full: String = label) {
+        /** As said to Igor (0.24.3, Igor 06.12: «не каждый смотрит на экран»): «девять — перевод к оператору…». */
+        val spoken: String get() = spokenDigit(digit) + (full.takeIf { it.isNotEmpty() }?.let { " — " + it.replaceFirstChar { c -> c.lowercaseChar() } } ?: "")
+    }
 
     private val items = linkedMapOf<Char, Item>()
     /** The card of the item heard last: «звучит сейчас». */
@@ -67,7 +70,7 @@ class IvrMenu {
                     ?: PRESS_FIRST.find(t)?.takeIf { it.groupValues[2].isNotBlank() &&
                         t.substring(0, it.range.first).trim().trimEnd(',').lowercase() in setOf("", "пожалуйста") }?.groupValues?.get(1)?.firstOrNull()
                     ?: continue
-                return Item(digit, label(s, digit), "", cardId, at)
+                return Item(digit, label(s, digit), "", cardId, at, label(s, digit, Int.MAX_VALUE))
             }
             return null
         }
@@ -97,7 +100,7 @@ class IvrMenu {
             val subject = fixed.subList(0, maxOf(0, verb)).map { it.trim { c -> c in ".,?!…:;\"" } }
                 .dropWhile { it in HEBREW_LEAD }.dropLastWhile { it in HEBREW_LEAD }
             val sentence = lastSentenceWith(russian, digit)
-            return Item(digit, label(sentence, digit), subject.takeLast(6).joinToString(" "), cardId, at)
+            return Item(digit, label(sentence, digit), subject.takeLast(6).joinToString(" "), cardId, at, label(sentence, digit, Int.MAX_VALUE))
         }
 
         /** «הקישו 1 למוקד המידע»: the button first, its subject after it. */
@@ -108,7 +111,8 @@ class IvrMenu {
             val subject = fixed.subList(at1 + 1, fixed.size).map { it.trim { c -> c in ".,?!…:;\"" } }
                 .filter { it.isNotEmpty() }.dropLastWhile { it in HEBREW_LEAD }
             if (subject.isEmpty()) return null
-            return Item(digit, label(lastSentenceWith(russian, digit), digit), subject.take(6).joinToString(" "), cardId, at)
+            val sentence = lastSentenceWith(russian, digit)
+            return Item(digit, label(sentence, digit), subject.take(6).joinToString(" "), cardId, at, label(sentence, digit, Int.MAX_VALUE))
         }
 
         /** The Russian sentence that names this digit, the whole text if none does. */
@@ -118,12 +122,12 @@ class IvrMenu {
         }
 
         /** «Чтобы получить ссылку на приложение, нажмите 5.» → «Получить ссылку на приложение». */
-        fun label(sentence: String, digit: Char): String {
+        fun label(sentence: String, digit: Char, max: Int = MAX): String {
             val s = sentence.trim().trimEnd('.', '!', '…', ' ')
             val before = PRESS_AFTER.find(s)?.takeIf { it.groupValues[2].firstOrNull() == digit }?.groupValues?.get(1)
             val after = PRESS_FIRST.find(s)?.takeIf { it.groupValues[1].firstOrNull() == digit }?.groupValues?.get(2)
             var subject = listOfNotNull(before, after).map { clean(it) }.firstOrNull { it.isNotEmpty() } ?: return ""
-            if (subject.length > MAX) subject = subject.take(MAX).substringBeforeLast(' ') + "…"
+            if (subject.length > max) subject = subject.take(max).substringBeforeLast(' ') + "…"
             return subject.replaceFirstChar { it.uppercaseChar() }
         }
 
@@ -145,5 +149,13 @@ class IvrMenu {
         private val THEN_TAIL = Regex("(?iu)[,\\s]+(?:затем|потом|после этого)$")
 
         const val MAX = 48
+
+        /** The button as a word, for speaking: «девять», «звёздочка». */
+        fun spokenDigit(d: Char): String = when (d) {
+            in '0'..'9' -> listOf("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять")[d - '0']
+            '*' -> "звёздочка"
+            '#' -> "решётка"
+            else -> d.toString()
+        }
     }
 }

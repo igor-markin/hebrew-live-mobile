@@ -112,44 +112,73 @@ class CallVoice(private val context: Context) {
      * The other side's translation said to Igor (0.24.1, after the call of 06.12 16:13, where the queue fell ~20 s
      * behind an answering machine): one phrase speaks, at most one waits, and a newer phrase takes the waiting one's
      * place; the one speaking is not cut. Each phrase is logged when it starts and ends, with its card.
+     *
+     * 0.24.3 (Igor 06.12: «чиним длинные фразы», «меню не озвучивается и это устроено криво»):
+     * - a long phrase is said in parts of up to [PART] characters; its rest waits like a phrase, so a newer one
+     *   replaces it (the call of 06.12 16:27: a 270-character ad took 13 s, and the phrase after it waited 7 s);
+     * - a part said while another phrase waits, or a phrase that waited, is said at [CATCH_UP_RATE];
+     * - menu items are never dropped: those waiting are said together, first, «один — WhatsApp; два — запись».
      */
-    private class Local(val card: Int, val text: String, val voice: String, val queuedNs: Long)
+    private class Local(val card: Int, val text: String, val voice: String, val queuedNs: Long, val rest: List<String> = emptyList(),
+                        val menu: Boolean = false, val part: Int = 0)
 
     private val lock = Any()
     /** The phrase the phone says now, and the one waiting after it. */
     private var speaking: Local? = null
     private var waiting: Local? = null
+    /** Menu items waiting, by button: said together before [waiting]. */
+    private val menuWaiting = linkedMapOf<Char, Local>()
     private val byId = java.util.concurrent.ConcurrentHashMap<String, Local>()
 
     /** The phone speaks a [sayLocal] phrase now (or has one waiting). */
-    val speakingLocal: Boolean get() = synchronized(lock) { speaking != null || waiting != null }
+    val speakingLocal: Boolean get() = synchronized(lock) { speaking != null || waiting != null || menuWaiting.isNotEmpty() }
 
     /**
-     * Speaks `text` in `voice` to Igor only (0.22.3: the other side's translation in Russian) at [LOCAL_RATE]. Only on
-     * an instance of its own: [toCall] on the same engine would take its «done» for its own.
+     * Speaks `text` in `voice` to Igor only (0.22.3: the other side's translation in Russian). Only on an instance of
+     * its own: [toCall] on the same engine would take its «done» for its own. `menuDigit`: the text is that menu item.
      */
-    fun sayLocal(text: String, voice: String, card: Int = -1) {
+    fun sayLocal(text: String, voice: String, card: Int = -1, menuDigit: Char? = null) {
         val t = tts ?: return
-        val l = Local(card, text, voice, System.nanoTime())
+        val now = System.nanoTime()
+        val next: Local
         synchronized(lock) {
-            if (speaking != null) {
-                waiting?.let { Trace.event("voice_to_me_dropped", "card" to it.card, "by" to card, "chars" to it.text.length) }
-                waiting = l
-                return
+            if (menuDigit != null) {
+                val l = Local(card, text, voice, now, menu = true)
+                if (speaking != null) {
+                    menuWaiting.remove(menuDigit)
+                    menuWaiting[menuDigit] = l
+                    return
+                }
+                next = l
+            } else {
+                val parts = parts(text)
+                val l = Local(card, parts.first(), voice, now, parts.drop(1))
+                if (speaking != null) {
+                    waiting?.let { w ->
+                        Trace.event("voice_to_me_dropped", "card" to w.card, "by" to card,
+                            "chars" to (w.text.length + w.rest.sumOf { it.length + 1 }), "part" to w.part)
+                    }
+                    waiting = l
+                    return
+                }
+                next = l
             }
-            speaking = l
+            speaking = next
         }
-        speakNow(t, l)
+        speakNow(t, next)
     }
 
     private fun speakNow(t: TextToSpeech, l: Local) {
+        val waited = (System.nanoTime() - l.queuedNs) / 1_000_000
+        val behind = synchronized(lock) { waiting != null || menuWaiting.isNotEmpty() }
+        val rate = if (!l.menu && (behind || waited > CATCH_UP_AFTER_MS)) CATCH_UP_RATE else LOCAL_RATE
         t.voices?.firstOrNull { it.name == l.voice }?.let { t.voice = it }
-        t.setSpeechRate(LOCAL_RATE)
+        t.setSpeechRate(rate)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) {
                 val x = byId[id] ?: return
                 Trace.event("voice_to_me_start", "card" to x.card, "waited_ms" to (System.nanoTime() - x.queuedNs) / 1_000_000,
-                    "chars" to x.text.length, "voice" to x.voice, "rate" to LOCAL_RATE)
+                    "chars" to x.text.length, "part" to x.part, "rest" to x.rest.size, "menu" to x.menu, "voice" to x.voice, "rate" to rate)
             }
             override fun onDone(id: String) = finished(id, "done")
             @Deprecated("old API") override fun onError(id: String) = finished(id, "error")
@@ -166,16 +195,24 @@ class CallVoice(private val context: Context) {
         Trace.event("voice_to_me_end", "card" to l.card, "how" to how, "since_queued_ms" to (System.nanoTime() - l.queuedNs) / 1_000_000)
         val next = synchronized(lock) {
             if (speaking !== l) return
-            speaking = waiting
-            waiting = null
+            // the rest of a long phrase waits like a phrase: a newer one has replaced it already, or replaces it later
+            if (l.rest.isNotEmpty() && waiting == null) waiting = Local(l.card, l.rest.first(), l.voice, System.nanoTime(), l.rest.drop(1), part = l.part + 1)
+            speaking = when {
+                menuWaiting.isNotEmpty() -> {
+                    val items = menuWaiting.values.toList()
+                    menuWaiting.clear()
+                    Local(items.last().card, items.joinToString("; ") { it.text }, items.last().voice, items.first().queuedNs, menu = true)
+                }
+                else -> waiting.also { waiting = null }
+            }
             speaking
         }
         if (next != null && how != "stopped") tts?.let { speakNow(it, next) }
     }
 
-    /** Stops what [sayLocal] is saying and drops the waiting phrase (Igor presses «Рация»). */
+    /** Stops what [sayLocal] is saying and drops the waiting phrases (Igor presses «Рация»). */
     fun stopLocal() {
-        synchronized(lock) { speaking = null; waiting = null }
+        synchronized(lock) { speaking = null; waiting = null; menuWaiting.clear() }
         runCatching { tts?.stop() }
         byId.clear()
     }
@@ -256,6 +293,35 @@ class CallVoice(private val context: Context) {
         const val RU_MALE = "ru-ru-x-star05-local"
         /** Speech rate of the translation said to Igor (0.24.1): 1.4× of the voice's own. */
         const val LOCAL_RATE = 1.4f
+        /** Faster, while another phrase waits or for one that waited (0.24.3). */
+        const val CATCH_UP_RATE = 1.8f
+        const val CATCH_UP_AFTER_MS = 1500L
+        /** The longest part of a long phrase said at once: ~4 s at 1.4× (0.24.3). */
+        const val PART = 90
+
+        /**
+         * A phrase in parts of up to `max` characters, at sentence ends, then at commas and semicolons; a part with
+         * no such place is cut at a space.
+         */
+        fun parts(text: String, max: Int = PART): List<String> {
+            val t = text.trim()
+            if (t.length <= max) return listOf(t)
+            val pieces = Regex("(?<=[.!?…;,])\\s+").split(t).filter { it.isNotBlank() }
+            val out = mutableListOf<String>()
+            var cur = ""
+            for (p in pieces) {
+                var piece = p
+                while (piece.length > max) {
+                    val cut = piece.lastIndexOf(' ', max).takeIf { it > 0 } ?: max
+                    if (cur.isNotEmpty()) { out += cur; cur = "" }
+                    out += piece.substring(0, cut).trim()
+                    piece = piece.substring(cut).trim()
+                }
+                cur = if (cur.isEmpty()) piece else if (cur.length + 1 + piece.length <= max) "$cur $piece" else { out += cur; piece }
+            }
+            if (cur.isNotEmpty()) out += cur
+            return out
+        }
 
         /** `wanted` when the phone has it, else the first voice (or "" with none). */
         fun pick(list: List<String>, wanted: String): String = if (wanted in list) wanted else list.firstOrNull().orEmpty()
