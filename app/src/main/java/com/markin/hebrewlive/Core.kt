@@ -631,7 +631,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             state.note = "Нужен доступ к микрофону"
             return
         }
-        if (audio.mode == AudioManager.MODE_IN_CALL) {
+        if (inCall(audio.mode)) {
             callStarted()
             return
         }

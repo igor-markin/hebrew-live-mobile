@@ -13,6 +13,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
+ * A phone call is on: MODE_IN_CALL, or MODE_CALL_REDIRECT (5, API 33) while the call goes through the app
+ * («Звонок через приложение», 0.21.1). Pixel 06.12 12:20: the session ended when the mode became 5.
+ */
+fun inCall(mode: Int): Boolean = mode == android.media.AudioManager.MODE_IN_CALL || mode == 5
+
+/**
  * The phone's own text-to-speech for a call (0.21.0 probe, Igor 06.12: «Я говорю на русском -> моментальный перевод на
  * иврит и озвучка через TTS на иврите собеседнику. Мой голос оригинальный не слышит человек»).
  *

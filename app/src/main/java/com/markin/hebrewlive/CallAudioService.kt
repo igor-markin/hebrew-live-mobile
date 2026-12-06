@@ -323,6 +323,7 @@ class CallAudioService() : ICallAudio.Stub() {
         var sum = 0.0
         var n = 0
         var lastCheck = System.nanoTime()
+        var loudest = -120.0
         var why = "выключено"
         try {
             record.startRecording()
@@ -341,8 +342,10 @@ class CallAudioService() : ICallAudio.Stub() {
                     lastCheck = now
                     val rms = Math.sqrt(sum / maxOf(n, 1)) / 32768.0
                     val db = if (rms > 0) 20 * Math.log10(rms) else -120.0
+                    loudest = maxOf(loudest, db)
                     relayLine = String.format(java.util.Locale.US, "собеседник %.1f dBFS, %.1f с передано в динамик %s",
                         db, frames.toDouble() / rate, track.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?")
+                    Log.i(TAG, "redirect: $relayLine")
                     sum = 0.0
                     n = 0
                     if (now > until) { why = "10 минут"; break }
@@ -357,7 +360,7 @@ class CallAudioService() : ICallAudio.Stub() {
             runCatching { track.stop() }
             track.release()
             runCatching { audio.mode = AudioManager.MODE_NORMAL }
-            relayLine = "закончено ($why), ${frames / rate} с"
+            relayLine = String.format(java.util.Locale.US, "закончено (%s), %d с, собеседник громче всего %.1f dBFS за секунду", why, frames / rate, loudest)
             Log.i(TAG, "redirect ended: $relayLine")
             relayOn = false
             relay = null

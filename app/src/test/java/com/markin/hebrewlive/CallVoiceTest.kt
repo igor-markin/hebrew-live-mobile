@@ -24,4 +24,12 @@ class CallVoiceTest {
         assertNull(CallVoice.wavHeader(wav(24000, channels = 2)))
         assertNull(CallVoice.wavHeader(ByteArray(10)))
     }
+
+    /** A call through the app (MODE_CALL_REDIRECT, 5) is still a call: the session must not end (Pixel 06.12 12:20). */
+    @Test fun redirectIsACall() {
+        org.junit.Assert.assertTrue(inCall(2))
+        org.junit.Assert.assertTrue(inCall(5))
+        org.junit.Assert.assertFalse(inCall(0))
+        org.junit.Assert.assertFalse(inCall(3))
+    }
 }
