@@ -32,6 +32,8 @@ class MyVoice(
     private val engine: LiveEngine,
     private val pack: VoskPack,
     private val listener: Listener,
+    /** BlueTTS (0.23): my own voice or one of its men, when [voiceName] is «blue:…» and its models are on the phone. */
+    private val blue: com.markin.hebrewlive.blue.BlueVoice? = null,
 ) {
     enum class Mode { OFF, AUTO, HOLD }
 
@@ -50,7 +52,7 @@ class MyVoice(
     @Volatile var held = false
     /** True while the phone speaks to me (the other side in Russian): my microphone is not listened to then. */
     @Volatile var quiet: () -> Boolean = { false }
-    /** The phone's Hebrew voice for the other side ([CallVoice.voices]); empty: the first one. */
+    /** The Hebrew voice for the other side: BlueTTS's «blue:…» or the phone's ([CallVoice.voices]); empty: the phone's first. */
     @Volatile var voiceName = ""
 
     private var recognizer: OnlineRecognizer? = null
@@ -106,12 +108,28 @@ class MyVoice(
         val id = ids.getAndIncrement()
         listener.onLine(Line(id, ru, he, "говорю…"))
         speaker.execute {
-            val name = voiceName.takeIf { n -> voice.voices("he").any { it.name == n } } ?: voice.voices("he").first().name
-            val out = if (mode == Mode.OFF) "звонок уже не через приложение" else voice.toCall(he, name, 0)
+            val (name, out) = if (mode == Mode.OFF) voiceName to "звонок уже не через приложение" else toCall(he, LiveSettings.otherGender())
             val ok = out.contains("; ok: ")
             listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))
             Trace.event("my_voice_said", "ru" to ru, "he" to he, "voice" to name, "result" to out, "ready" to true)
         }
+    }
+
+    /**
+     * Speaks `he` into the call in the chosen voice: BlueTTS for «blue:…» when its models are here (`other`, the other
+     * side's gender, picks the Hebrew forms of «you»), else the phone's own; when BlueTTS fails, the phone's voice says
+     * the phrase, so it is not lost. Returns the voice used and the result («…; ok: …» when it went into the call).
+     */
+    private fun toCall(he: String, other: String?): Pair<String, String> {
+        val chosen = voiceName
+        val b = blue
+        if (chosen.startsWith("blue:") && b != null && b.isReady()) {
+            val out = b.toCall(he, chosen, other)
+            if (!out.startsWith("BlueTTS:")) return chosen to out
+            Trace.event("my_voice_blue_failed", "voice" to chosen, "result" to out)
+        }
+        val name = chosen.takeIf { n -> voice.voices("he").any { it.name == n } } ?: voice.voices("he").first().name
+        return name to voice.toCall(he, name, 0)
     }
 
     private fun line(m: Mode) = when (m) {
@@ -132,6 +150,10 @@ class MyVoice(
             if (!voice.ready) return "Голос телефона не запустился: ${voice.line}"
         }
         if (voice.voices("he").isEmpty()) return "В телефоне нет голоса на иврите"
+        // BlueTTS loads its models (seconds) while the rest starts, so the first phrase is not late
+        val b = blue
+        val chosen = voiceName
+        if (chosen.startsWith("blue:") && b != null && b.isReady()) Thread({ b.warm(chosen) }, "blue-warm").start()
         val rec = try {
             recognizer ?: OnlineRecognizer(null, config()).also { recognizer = it }
         } catch (e: Throwable) {
@@ -309,8 +331,7 @@ class MyVoice(
                 return@execute
             }
             listener.onLine(Line(id, ru, he, "говорю…"))
-            val name = voiceName.takeIf { n -> voice.voices("he").any { it.name == n } } ?: voice.voices("he").first().name
-            val out = if (mode == Mode.OFF) "звонок уже не через приложение" else voice.toCall(he, name, 0)
+            val (name, out) = if (mode == Mode.OFF) voiceName to "звонок уже не через приложение" else toCall(he, other)
             // CallAudioService.playToCall answers «ok: …» when the whole phrase went into the call
             val ok = out.contains("; ok: ")
             listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))

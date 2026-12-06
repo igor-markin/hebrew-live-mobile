@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.markin.hebrewlive.CallVoice
+import com.markin.hebrewlive.blue.BlueVoice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -350,7 +351,7 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
     }
     "translation" -> "Иврит и размер текста"
     "voices" -> if (state.heVoice.isEmpty()) "Каким голосом тебя слышат на иврите и ты собеседника по-русски"
-        else "Тебя слышат: " + CallVoice.label(state.heVoice, state.heVoices) + " · ты слышишь: " + CallVoice.label(state.ruVoice, state.ruVoices)
+        else "Тебя слышат: " + voiceLabel(state.heVoice, state.heVoices) + " · ты слышишь: " + voiceLabel(state.ruVoice, state.ruVoices)
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
     "languages" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
@@ -414,15 +415,60 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
 private fun VoicesBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     LaunchedEffect(Unit) { actions.voice("start") }
+    MyVoiceBlock(state, actions)
     if (state.heVoices.isEmpty() && state.ruVoices.isEmpty()) {
         T(state.voiceLine.ifEmpty { "Загружаю голоса телефона…" }, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(16.dp))
         return
     }
-    T("Голоса телефона, работают без интернета. Мужской или женский, по названию не видно: нажми ▶, чтобы послушать, " +
-        "и на строку, чтобы выбрать.", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    T("Все голоса работают без интернета. «Мой голос» и BlueTTS мужские; у голосов телефона пол по названию не виден. " +
+        "Нажми ▶, чтобы послушать, и на строку, чтобы выбрать.", 13.sp, p.muted, line = 18.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     VoiceList("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice, actions)
     VoiceList("ru", "Ты слышишь собеседника по-русски", "Этим голосом тебе звучит перевод собеседника", state.ruVoices, state.ruVoice, actions)
 }
+
+/**
+ * «Мой голос» (0.23, Igor 06.12: «я записываю чистый звук в настройках … 15 секунд, заготовленный текст», «нужна
+ * возможность выбрать файл с предзаписанным голосом»): the text to read, «Записать» with the seconds and the level while
+ * it records, «Выбрать файл», and what came of it. The new voice is chosen for the call by itself.
+ */
+@Composable
+private fun MyVoiceBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    SectionTitle("Мой голос")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.blueReady) {
+            T(state.blueLine.ifEmpty { "Проверяю модели BlueTTS…" }, 13.sp, p.muted, line = 18.sp)
+            return@Column
+        }
+        T("Собеседник услышит перевод твоим голосом. Запиши себя: в тишине, телефон в руке, читай спокойно " +
+            "${BlueVoice.RECORD_S} секунд. Или выбери готовую запись своего голоса (WAV, MP3, M4A, голосовое).",
+            13.sp, p.muted, line = 18.sp)
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.secondaryBox).padding(12.dp)) {
+            T(BlueVoice.SAMPLE_TEXT, 16.sp, p.onSecondaryBox, line = 22.sp)
+        }
+        val rec = state.blueRec
+        if (rec != null) {
+            T("Запись: ${rec.toInt()} из ${BlueVoice.RECORD_S} с · громкость ${state.blueLevel.toInt()} дБ" +
+                if (state.blueLevel < -45) " · тихо, говори громче" else "", 14.sp, p.text, line = 20.sp)
+            LinearProgressIndicator({ (rec / BlueVoice.RECORD_S).coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = p.primary,
+                trackColor = p.secondaryBox)
+            Btn("Остановить", Modifier.fillMaxWidth(), icon = Icons.Close, minHeight = 48.dp) { actions.voice("stop_me") }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn(if (state.blueMine) "Перезаписать" else "Записать", Modifier.weight(1f), icon = Icons.Mic, minHeight = 48.dp,
+                    size = 15.sp, sidePadding = 6.dp, enabled = !state.blueBusy) { actions.voice("record_me") }
+                Btn("Выбрать файл", Modifier.weight(1f), icon = Icons.Doc, minHeight = 48.dp, size = 15.sp, sidePadding = 6.dp,
+                    container = p.secondaryBox, content = p.onSecondaryBox, enabled = !state.blueBusy) { actions.pickVoiceFile() }
+            }
+        }
+        if (state.blueResult.isNotEmpty()) T(state.blueResult, 14.sp, p.text, line = 20.sp)
+    }
+}
+
+/** BlueTTS's «Мой голос» / «BlueTTS · adam», or the phone's «Голос N · code» numbered among the phone's own. */
+private fun voiceLabel(name: String, list: List<String>): String =
+    if (name.startsWith("blue:")) BlueVoice.label(name) else CallVoice.label(name, list.filterNot { it.startsWith("blue:") })
 
 /** One voice per row: a tap on the row chooses it (✓ and «выбран»), ▶ plays a sample in it without choosing. */
 @Composable
@@ -432,7 +478,7 @@ private fun VoiceList(lang: String, title: String, hint: String, list: List<Stri
     SectionTitle(title)
     T(hint, 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     for (name in list) {
-        val label = CallVoice.label(name, list)
+        val label = voiceLabel(name, list)
         val chosen = name == value
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.RadioButton) { actions.voice(lang, name) }
             .semantics { contentDescription = label + if (chosen) ", выбран" else "" }

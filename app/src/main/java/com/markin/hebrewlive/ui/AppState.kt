@@ -146,6 +146,14 @@ class AppState {
     /** The Russian recognizer for my own speech (Vosk small). */
     var ruPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
     var ruVoice by mutableStateOf("")
+    /** BlueTTS (0.23): its models here; my voice recorded; why not ready; recording now (seconds, level dB); busy; result. */
+    var blueReady by mutableStateOf(false)
+    var blueMine by mutableStateOf(false)
+    var blueLine by mutableStateOf("")
+    var blueRec by mutableStateOf<Float?>(null)
+    var blueLevel by mutableStateOf(-90f)
+    var blueBusy by mutableStateOf(false)
+    var blueResult by mutableStateOf("")
 
     val ready: Boolean
         get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed && asrReady && translatorReady
@@ -153,9 +161,14 @@ class AppState {
 
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
 interface AppActions {
-    /** The «Голос в звонок» probe: start, he/ru (choose a voice, arg its name), hear_he, hear_ru, call0, call1, mute_on, mute_off, level. */
+    /**
+     * The voices: start, he/ru (choose a voice, arg its name), sample_he/sample_ru (▶, arg the voice), record_me and
+     * stop_me («Мой голос»), and the old probe's hear_he, hear_ru, call0, call1, mute_on, mute_off, level.
+     */
     fun voice(action: String, arg: String = "") {}
     fun startMic() {}
+    /** «Мой голос» from a ready file (0.23): the system file picker, then the voice is taken from the file. */
+    fun pickVoiceFile() {}
     fun stopSession() {}
     fun togglePause() {}
     fun toDialer() {}

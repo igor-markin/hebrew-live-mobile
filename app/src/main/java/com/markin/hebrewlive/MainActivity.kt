@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
         afterMic = null
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { core.refreshAll() }
+    /** «Выбрать файл» of «Мой голос» (0.23): any file; BlueVoice tells sound from a BlueTTS voice file. */
+    private val voiceFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { core.importVoice(it) } }
 
     private val actions = object : AppActions by App.core {
         override fun requestMic() {
@@ -43,6 +45,19 @@ class MainActivity : ComponentActivity() {
                 afterMic = { core.startMic() }
                 micPermission.launch(Manifest.permission.RECORD_AUDIO)
             }
+        }
+
+        override fun voice(action: String, arg: String) {
+            // the recording of «Мой голос» needs the microphone
+            if (action == "record_me" && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                afterMic = { core.voice(action, arg) }
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            } else core.voice(action, arg)
+        }
+
+        override fun pickVoiceFile() {
+            runCatching { voiceFile.launch(arrayOf("audio/*", "video/*", "application/json", "application/octet-stream", "text/plain")) }
+                .onFailure { core.state.blueResult = "Не открылся выбор файла: ${it.message}" }
         }
 
         override fun requestCallLog() = permission.launch(Manifest.permission.READ_CALL_LOG)

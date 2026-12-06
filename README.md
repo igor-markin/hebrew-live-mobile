@@ -123,6 +123,28 @@ Call at 13:53 (0.22.3): the feminine held («את שומעת», «ואת יכו�
 while Igor held «Рация» («голос перебивает меня»): a card that closes while the button is held now waits for its
 release (0.22.4).
 
+### My own voice: BlueTTS (0.23)
+
+Igor 06.12: «мне очень нужна возможность клонировать мой голос и делать озвучку моим голосом», «без цены, только
+локально», «нужно, чтобы это работало моментально»; after hearing the clone of his voice note: «Похож, встраивай».
+[BlueTTS](https://github.com/maxmelichov/BlueTTS) BlueV3 (MIT) speaks Hebrew offline and takes a voice from a few
+seconds of speech. `blue/`: `BlueText.kt` (the IPA normalisation and the ids `<he>`…`</he>`, numbers in Hebrew words),
+`BlueG2P.kt` (RenikudPlus letters → IPA, one model run a phrase, gender of «you» from the other side), `BlueTts.kt`
+(duration → text encoder → 8 flow steps → vocoder at 44.1 kHz; the voice from a recording by the reference encoder),
+`BlueVoice.kt` (the app's side). Checked on the host JVM against the Python package: the IPA is the same on 10
+phrases, the fp32 graphs give the same sound (max difference 2.5·10⁻⁴). On 4 CPU cores: load 1.6 s, a phrase 0.3–0.6 s.
+
+Настройки → Голоса → «Мой голос»: read the text on the screen for up to 15 s, or «Выбрать файл» (any sound Android
+decodes, its first 20 s, or a BlueTTS voice `.json`). The sound is cleaned here: rumble under 70 Hz out, silence at the
+ends cut, −20 dBFS RMS, peaks under −2 dBFS; the voice (`me.json`, `me.wav`) is chosen for the call by itself. «Мой
+голос» and the bundle's men's voices stand first in the Hebrew list, each with ▶. In a call, a «blue:…» voice goes
+through BlueTTS at 24 kHz into the same uplink track as the phone's voice; if BlueTTS fails, the phone's voice says the
+phrase. The models are not in the APK: from a computer, into
+`/sdcard/Android/data/com.markin.hebrewlive/files/models/bluev3/` (`onnx/*`, `voices/*`,
+`frontend/renikud/model.int8.onnx`, about 0.6 GB). ONNX Runtime's Java API comes from `onnxruntime-android`; the native
+library is one copy for sherpa-onnx and BlueTTS (`pickFirsts`). Journal: `blue_load`, `blue_say`, `blue_record`,
+`blue_clone`.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator

@@ -295,9 +295,58 @@ class ScreensTest {
         save("settings-voices")
         rule.onNodeWithContentDescription("Голос 1 · heb, выбран").assertExists()
         rule.onNodeWithContentDescription("Голос 2 · rud, выбран").assertExists()
-        rule.onNodeWithContentDescription("Послушать Голос 2 · hec").performClick()
-        rule.onNodeWithContentDescription("Голос 2 · hec").performClick()
+        rule.onNodeWithContentDescription("Послушать Голос 2 · hec").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Голос 2 · hec").performScrollTo().performClick()
         org.junit.Assert.assertEquals(listOf("start", "sample_he=he-il-x-hec-local", "he=he-il-x-hec-local"), asked)
+    }
+
+    /**
+     * «Мой голос» (0.23): the text to read, «Записать» and «Выбрать файл»; my voice and BlueTTS's first in the Hebrew
+     * list, the phone's voices numbered among themselves.
+     */
+    @Test fun settingsMyVoice() {
+        val asked = mutableListOf<String>()
+        val st = ready().apply {
+            blueReady = true; blueMine = true; blueResult = "Голос снят (файл): 14.2 с речи"
+            heVoices = listOf("blue:me", "blue:adam", "he-il-x-heb-local"); heVoice = "blue:me"
+            ruVoices = listOf("ru-ru-x-dfc-local"); ruVoice = "ru-ru-x-dfc-local"
+        }
+        val acts = object : AppActions {
+            override fun voice(action: String, arg: String) { asked += if (arg.isEmpty()) action else "$action=$arg" }
+            override fun pickVoiceFile() { asked += "pick" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/voices") } }
+        rule.waitForIdle()
+        save("settings-my-voice")
+        rule.onNodeWithText(com.markin.hebrewlive.blue.BlueVoice.SAMPLE_TEXT).assertExists()
+        rule.onNodeWithText("Перезаписать").performClick()
+        rule.onNodeWithText("Выбрать файл").performClick()
+        rule.onNodeWithContentDescription("Мой голос, выбран").performScrollTo().assertExists()
+        rule.onNodeWithContentDescription("Голос 1 · heb").performScrollTo().assertExists()
+        rule.onNodeWithContentDescription("Послушать BlueTTS · adam").performScrollTo().performClick()
+        assertEquals(listOf("start", "record_me", "pick", "sample_he=blue:adam"), asked)
+    }
+
+    /** While it records: the seconds, the level and «Остановить». */
+    @Test fun myVoiceRecording() {
+        val asked = mutableListOf<String>()
+        val st = ready().apply { blueReady = true; blueRec = 6.3f; blueLevel = -52f; blueBusy = true }
+        val acts = object : AppActions {
+            override fun voice(action: String, arg: String) { asked += action }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/voices") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Запись: 6 из 15 с · громкость -52 дБ · тихо, говори громче").assertExists()
+        rule.onNodeWithText("Остановить").performClick()
+        assertEquals(listOf("start", "stop_me"), asked)
+    }
+
+    /** Without the models: what is missing, no buttons. */
+    @Test fun myVoiceWithoutModels() {
+        val st = ready().apply { blueLine = "Нужны модели BlueTTS (около 0,6 ГБ), их ставят с компьютера. Не хватает: onnx/vocoder.onnx" }
+        shot("settings-my-voice-missing", st, "settings/voices")
+        rule.onNodeWithText(st.blueLine).assertExists()
+        assertEquals(0, rule.onAllNodesWithText("Выбрать файл").fetchSemanticsNodes().size)
     }
 
     /** The journal: one tap to Downloads. */

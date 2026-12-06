@@ -61,6 +61,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     /** My Russian speech in Hebrew into the call (0.22). */
     val ruPack = VoskPack(app)
     @Volatile private var ruPackBusy = false
+    /** BlueTTS (0.23): my own voice and its men's voices in Hebrew, offline. */
+    val blue = com.markin.hebrewlive.blue.BlueVoice(app)
     private val myVoice = MyVoice(callVoice, calls, engine, ruPack, object : MyVoice.Listener {
         override fun onMode(mode: MyVoice.Mode, line: String) {
             main.post {
@@ -80,7 +82,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         override fun onPartial(text: String?) {
             main.post { state.minePartial = text }
         }
-    })
+    }, blue)
     val history = History(File(app.filesDir, "history"))
     private var translator: BergamotEngine? = null
     @Volatile private var loadGen = 0
@@ -508,10 +510,17 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             }
         }
         when (action) {
+            "start" -> {
+                blueState()
+                if (state.heVoices.isEmpty()) state.heVoices = blue.choices()
+            }
+        }
+        when (action) {
             "start" -> callVoice.start {
                 main.post {
                     state.voiceLine = callVoice.line
-                    state.heVoices = callVoice.choices("he")
+                    blueState()
+                    state.heVoices = blue.choices() + callVoice.choices("he")
                     state.ruVoices = callVoice.choices("ru")
                     // the saved choice stays; only one the phone no longer has gives way to the first
                     if (state.heVoice !in state.heVoices) state.heVoice = state.heVoices.firstOrNull().orEmpty()
@@ -523,7 +532,23 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "hear_he" -> callVoice.hear(CallVoice.PROBE_HE, state.heVoice)
             "hear_ru" -> callVoice.hear(CallVoice.PROBE_RU, state.ruVoice)
             // ▶ in the settings: the voice of that row, chosen or not
-            "sample_he" -> callVoice.hear(CallVoice.SAMPLE_HE, arg.ifEmpty { state.heVoice })
+            "sample_he" -> arg.ifEmpty { state.heVoice }.let { name ->
+                if (name.startsWith("blue:")) blueWork("Готовлю пример…", clear = true) { blue.hear(CallVoice.SAMPLE_HE, name); "" }
+                else callVoice.hear(CallVoice.SAMPLE_HE, name)
+            }
+            // «Мой голос» (0.23): 15 s from the microphone, or stop early
+            "record_me" -> if (!state.blueBusy) {
+                state.blueBusy = true
+                state.blueRec = 0f
+                state.blueResult = ""
+                thread(name = "blue-record") {
+                    val r = runCatching {
+                        blue.recordMe { sec, db -> main.post { state.blueRec = sec; state.blueLevel = db } }
+                    }.getOrElse { Trace.error("blue_record", it); false to "Не записалось: ${it.message}" }
+                    main.post { state.blueRec = null; blueDone(r) }
+                }
+            }
+            "stop_me" -> blue.stopRecording()
             "sample_ru" -> callVoice.hear(CallVoice.SAMPLE_RU, arg.ifEmpty { state.ruVoice })
             "call0" -> busy("В звонок, способ 1") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 0) }
             "call1" -> busy("В звонок, способ 2") { callVoice.toCall(CallVoice.PROBE_HE, state.heVoice, 1) }
@@ -533,6 +558,50 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "redirect_on" -> busy("Через приложение, трубка") { callVoice.redirect(true, 0) }
             "redirect_speaker" -> busy("Через приложение, динамик") { callVoice.redirect(true, 1) }
             "redirect_off" -> busy("Звонок как обычно") { callVoice.redirect(false) }
+        }
+    }
+
+    /** «Мой голос» from a file chosen in the system picker (Igor 06.12 15:02). */
+    fun importVoice(uri: Uri) {
+        if (state.blueBusy) return
+        state.blueBusy = true
+        state.blueResult = "Читаю файл и снимаю голос…"
+        thread(name = "blue-import") {
+            val r = runCatching { blue.importMe(uri) }.getOrElse { Trace.error("blue_import", it); false to "Не получилось: ${it.message}" }
+            main.post { blueDone(r) }
+        }
+    }
+
+    /** After a recording or a file: the result line, and the new voice chosen for the call. */
+    private fun blueDone(r: Pair<Boolean, String>) {
+        state.blueBusy = false
+        state.blueResult = r.second
+        blueState()
+        if (r.first) {
+            state.heVoices = blue.choices() + callVoice.choices("he")
+            setPref("voice_he", com.markin.hebrewlive.blue.BlueVoice.ME)
+        }
+    }
+
+    /** Whether BlueTTS can speak here, for «Мой голос» in the settings. */
+    private fun blueState() {
+        state.blueReady = blue.isReady()
+        state.blueMine = blue.meFile.isFile
+        state.blueLine = if (state.blueReady) "" else
+            "Нужны модели BlueTTS (около 0,6 ГБ), их ставят с компьютера. Не хватает: ${blue.missing().joinToString(", ")}"
+    }
+
+    /** Work of BlueTTS off the main thread, with a line while it goes (the first use loads the models, seconds). */
+    private fun blueWork(what: String, clear: Boolean = false, work: () -> String) {
+        if (state.blueBusy) return
+        state.blueBusy = true
+        state.blueResult = what
+        thread(name = "blue-work") {
+            val out = runCatching(work).getOrElse { Trace.error("blue_work", it); "Не получилось: ${it.message}" }
+            main.post {
+                state.blueBusy = false
+                state.blueResult = if (clear && out.isEmpty()) "" else out
+            }
         }
     }
 
