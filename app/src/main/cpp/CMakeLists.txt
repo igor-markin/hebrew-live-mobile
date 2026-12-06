@@ -24,6 +24,10 @@ set(USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
 set(USE_FBGEMM OFF CACHE BOOL "" FORCE)
 set(USE_DOXYGEN OFF CACHE BOOL "" FORCE)
 set(BUILD_ARCH "armv8.2-a" CACHE STRING "" FORCE)
+# Marian sets its ARM definitions (sse2neon through simd_utils) for marian-fork/ only; since 0.24 the translator's own
+# sources sit beside it, not under it, and include the same headers, so they get them here.
+add_compile_definitions(ARM FMA SSE)
+add_compile_options(-flax-vector-conversions)
 add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
 add_library(bergamot_jni SHARED bergamot_jni.cpp)
 target_link_libraries(bergamot_jni PRIVATE bergamot-translator-source log)
