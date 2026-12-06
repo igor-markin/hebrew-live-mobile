@@ -639,6 +639,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val ru = snap.russian.trim()
         if (ru.isEmpty() || !(LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) return
         if (!saidToMe.add(snap.id)) return
+        // the answering machine's menu items are on the screen; said aloud they only pile up (Igor 06.12 16:17)
+        if (com.markin.hebrewlive.live.IvrMenu.parse(snap.id, snap.hebrew, snap.russian, snap.at) != null) {
+            Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "skipped" to "menu item")
+            return
+        }
         if (!meVoice.ready) return
         // while I hold «Рация» I talk: the phrase waits for the release (Igor 06.12 13:57: «голос перебивает меня»)
         if (myVoice.held) {
@@ -654,7 +659,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val gender = LiveSettings.otherGender()
         val chosen = if (gender == "m") state.ruVoiceMale else state.ruVoice
         val voice = chosen.takeIf { n -> meVoice.voices("ru").any { it.name == n } } ?: meVoice.voices("ru").firstOrNull()?.name ?: return
-        meVoice.sayLocal(ru, voice)
+        meVoice.sayLocal(ru, voice, card)
         Trace.event("voice_to_me", "card" to card, "ru" to ru, "voice" to voice, "gender" to gender)
     }
 

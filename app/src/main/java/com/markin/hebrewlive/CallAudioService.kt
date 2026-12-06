@@ -287,8 +287,19 @@ class CallAudioService() : ICallAudio.Stub() {
 
     @SuppressLint("MissingPermission")
     override fun redirect(on: Boolean, out: Int): String = withShellIdentity {
+        // how long each step takes (0.24.1: turning the translation on took 3.5 s in the call of 06.12 16:13)
+        val t0 = System.nanoTime()
+        var last = t0
+        val steps = StringBuilder()
+        fun step(name: String) {
+            val now = System.nanoTime()
+            steps.append(name).append(' ').append((now - last) / 1_000_000).append(" мс, ")
+            last = now
+        }
         ShellEnv.prepare()
+        step("prepare")
         synchronized(this) {
+            step("lock")
             if (!on) {
                 stopRelayLocked()
                 return@withShellIdentity "выкл: mode ${audio.mode}; $relayLine"
@@ -303,11 +314,13 @@ class CallAudioService() : ICallAudio.Stub() {
                 AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) as Boolean
             }.getOrElse { return@withShellIdentity "interceptable: ${describe(it)}" }
             if (!interceptable) return@withShellIdentity "телефон не даёт звук звонка приложению (isPstnCallAudioInterceptable false)"
+            step("interceptable")
             try {
                 audio.mode = MODE_CALL_REDIRECT
             } catch (e: Throwable) {
                 return@withShellIdentity "setMode: ${describe(e)}"
             }
+            step("setMode")
             val rate = LiveEngine.RATE
             val record = try {
                 val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
@@ -318,6 +331,7 @@ class CallAudioService() : ICallAudio.Stub() {
                 runCatching { audio.mode = AudioManager.MODE_NORMAL }
                 return@withShellIdentity "downlink: ${describe(e)}; mode ${audio.mode}"
             }
+            step("downlink")
             // out 0: the earpiece as a voice call; 1: the loudspeaker as media (Pixel 06.12 12:27: with 0 Igor heard
             // nothing though the other side's level was -27 dBFS)
             val track = try {
@@ -348,6 +362,7 @@ class CallAudioService() : ICallAudio.Stub() {
                 runCatching { audio.mode = AudioManager.MODE_NORMAL }
                 return@withShellIdentity "output: ${describe(e)}; mode ${audio.mode}"
             }
+            step("track")
             relayOn = true
             relayAlive = System.nanoTime()
             relayRecord = record
@@ -358,9 +373,15 @@ class CallAudioService() : ICallAudio.Stub() {
             // cannot ask Telecom either (12:53: «SystemFeaturesCache not initialized» in this process), so the app,
             // which follows the call, says every 2 s that it goes on.
             Thread({ watchdog() }, "call-redirect-watch").start()
+            step("start")
             Thread.sleep(1500)
-            "вкл ($relayTo): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
+            step("sleep")
+            val line = "вкл ($relayTo): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
                 "громкость звонка ${audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}; $relayLine"
+            step("status")
+            val timing = "шаги: ${steps}всего ${(System.nanoTime() - t0) / 1_000_000} мс"
+            Log.i(TAG, "redirect on: $timing")
+            "$line; $timing"
         }
     }
 

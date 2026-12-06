@@ -117,7 +117,25 @@ class ScreensTest {
     @Test fun home() { shot("home", ready(), "home"); rule.onNodeWithText("Готов к звонку").assertExists() }
     @Test fun homeDark() = shot("home-dark", ready(), "home", dark = true)
     @Test fun homeNotReady() { shot("home-notready", firstRun(), "home"); rule.onNodeWithText("Не всё готово к звонку").assertExists() }
-    @Test fun live() { shot("live", inCall(), "live"); rule.onNodeWithText("Запись идёт").assertExists() }
+    /** 0.24.1 (Igor 06.12, «UI перегружен»): one line on top, the recording as a dot, the menu in one row. */
+    @Test fun live() {
+        shot("live", inCall(), "live")
+        rule.onNodeWithContentDescription("Запись идёт").assertExists()
+        rule.onNodeWithText("Звонок · ", substring = true).assertExists()
+        rule.onNodeWithText("Меню: 5 пунктов").assertExists()
+        rule.onNodeWithText("Слушаю обе стороны").assertDoesNotExist()
+        rule.onNodeWithText("Звонок идёт", substring = true).assertDoesNotExist()
+    }
+    /** Only my last phrase, on one line. */
+    @Test fun liveMine() {
+        shot("live-mine", inCall().apply {
+            mineMode = "auto"
+            mineLines += MineUi(1, "Здравствуйте, я хотел записаться", "שלום, רציתי לקבוע תור", "сказано")
+            mineLines += MineUi(2, "На следующую неделю, если можно", "לשבוע הבא, אם אפשר", "сказано")
+        }, "live")
+        rule.onNodeWithText("Я: На следующую неделю, если можно · сказано").assertExists()
+        rule.onNodeWithText("Я: Здравствуйте", substring = true).assertDoesNotExist()
+    }
     @Test fun liveDark() = shot("live-dark", inCall(), "live", dark = true)
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)
     /** 0.13: a menu with Russian and English in it, and a card in Russian. */
@@ -415,8 +433,9 @@ class ScreensTest {
     }
 
     @Test fun liveSpeed() {
+        // 0.24.1: the translator's speed is not on the call screen any more
         shot("live-speed", inCall().apply { speedLine = "12 мс на перевод (до 40 мс), переводов: 85" }, "live")
-        rule.onNodeWithText("12 мс на перевод (до 40 мс), переводов: 85").assertExists()
+        rule.onNodeWithText("12 мс на перевод (до 40 мс), переводов: 85").assertDoesNotExist()
     }
     @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
     /** 0.20.2 (Igor 06.12): the first run opens on setup alone; back and «Готово» go home instead of nowhere. */

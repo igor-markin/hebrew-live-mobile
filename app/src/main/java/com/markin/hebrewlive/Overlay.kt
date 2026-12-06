@@ -89,7 +89,7 @@ class Overlay(private val context: Context, private val core: Core) : LifecycleO
     private fun openApp() {
         context.startActivity(Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(MainActivity.EXTRA_SCREEN, "live")
+            putExtra(MainActivity.EXTRA_SCREEN, "home")  // 0.24.1 (Igor 06.12): the panel leads to the app's menu, the call is one tap away
         })
     }
 }

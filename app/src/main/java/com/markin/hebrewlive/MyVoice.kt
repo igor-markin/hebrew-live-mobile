@@ -132,11 +132,8 @@ class MyVoice(
         return name to voice.toCall(he, name, 0)
     }
 
-    private fun line(m: Mode) = when (m) {
-        Mode.OFF -> "Собеседник слышит тебя"
-        Mode.AUTO -> "Собеседник слышит только перевод. Говори по-русски, после паузы фраза уходит на иврите"
-        Mode.HOLD -> "Собеседник слышит только перевод. Держи кнопку, пока говоришь; отпустишь — фраза уйдёт на иврите"
-    }
+    /** The modes are not explained under the buttons any more (0.24.1, Igor 06.12: the screen is overloaded): only errors show. */
+    @Suppress("UNUSED_PARAMETER") private fun line(m: Mode) = ""
 
     /** Null when everything started, else why not. */
     private fun startLocked(): String? {

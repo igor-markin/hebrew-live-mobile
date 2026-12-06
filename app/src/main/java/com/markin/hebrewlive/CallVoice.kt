@@ -108,34 +108,76 @@ class CallVoice(private val context: Context) {
         return result
     }
 
-    /** Phrases [sayLocal] queued and not yet finished. */
-    private val pending = java.util.concurrent.atomic.AtomicInteger(0)
+    /**
+     * The other side's translation said to Igor (0.24.1, after the call of 06.12 16:13, where the queue fell ~20 s
+     * behind an answering machine): one phrase speaks, at most one waits, and a newer phrase takes the waiting one's
+     * place; the one speaking is not cut. Each phrase is logged when it starts and ends, with its card.
+     */
+    private class Local(val card: Int, val text: String, val voice: String, val queuedNs: Long)
 
-    /** The phone speaks a [sayLocal] phrase now (or has one queued). */
-    val speakingLocal: Boolean get() = pending.get() > 0
+    private val lock = Any()
+    /** The phrase the phone says now, and the one waiting after it. */
+    private var speaking: Local? = null
+    private var waiting: Local? = null
+    private val byId = java.util.concurrent.ConcurrentHashMap<String, Local>()
+
+    /** The phone speaks a [sayLocal] phrase now (or has one waiting). */
+    val speakingLocal: Boolean get() = synchronized(lock) { speaking != null || waiting != null }
 
     /**
-     * Speaks `text` in `voice` to Igor only (0.22.3: the other side's translation in Russian), after the earlier
-     * phrases. Only on an instance of its own: [toCall] on the same engine would take its «done» for its own.
+     * Speaks `text` in `voice` to Igor only (0.22.3: the other side's translation in Russian) at [LOCAL_RATE]. Only on
+     * an instance of its own: [toCall] on the same engine would take its «done» for its own.
      */
-    fun sayLocal(text: String, voice: String) {
+    fun sayLocal(text: String, voice: String, card: Int = -1) {
         val t = tts ?: return
-        t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it }
-        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) {}
-            override fun onDone(id: String) { pending.updateAndGet { maxOf(0, it - 1) } }
-            @Deprecated("old API") override fun onError(id: String) { pending.updateAndGet { maxOf(0, it - 1) } }
-            override fun onError(id: String, code: Int) { pending.updateAndGet { maxOf(0, it - 1) } }
-            override fun onStop(id: String, interrupted: Boolean) { pending.updateAndGet { maxOf(0, it - 1) } }
-        })
-        pending.incrementAndGet()
-        if (t.speak(text, TextToSpeech.QUEUE_ADD, null, "local-${System.nanoTime()}") != TextToSpeech.SUCCESS) pending.decrementAndGet()
+        val l = Local(card, text, voice, System.nanoTime())
+        synchronized(lock) {
+            if (speaking != null) {
+                waiting?.let { Trace.event("voice_to_me_dropped", "card" to it.card, "by" to card, "chars" to it.text.length) }
+                waiting = l
+                return
+            }
+            speaking = l
+        }
+        speakNow(t, l)
     }
 
-    /** Stops what [sayLocal] is saying and drops the queue (Igor presses «Рация»). */
+    private fun speakNow(t: TextToSpeech, l: Local) {
+        t.voices?.firstOrNull { it.name == l.voice }?.let { t.voice = it }
+        t.setSpeechRate(LOCAL_RATE)
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) {
+                val x = byId[id] ?: return
+                Trace.event("voice_to_me_start", "card" to x.card, "waited_ms" to (System.nanoTime() - x.queuedNs) / 1_000_000,
+                    "chars" to x.text.length, "voice" to x.voice, "rate" to LOCAL_RATE)
+            }
+            override fun onDone(id: String) = finished(id, "done")
+            @Deprecated("old API") override fun onError(id: String) = finished(id, "error")
+            override fun onError(id: String, code: Int) = finished(id, "error $code")
+            override fun onStop(id: String, interrupted: Boolean) = finished(id, "stopped")
+        })
+        val id = "local-${System.nanoTime()}"
+        byId[id] = l
+        if (t.speak(l.text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) finished(id, "speak failed")
+    }
+
+    private fun finished(id: String, how: String) {
+        val l = byId.remove(id) ?: return
+        Trace.event("voice_to_me_end", "card" to l.card, "how" to how, "since_queued_ms" to (System.nanoTime() - l.queuedNs) / 1_000_000)
+        val next = synchronized(lock) {
+            if (speaking !== l) return
+            speaking = waiting
+            waiting = null
+            speaking
+        }
+        if (next != null && how != "stopped") tts?.let { speakNow(it, next) }
+    }
+
+    /** Stops what [sayLocal] is saying and drops the waiting phrase (Igor presses «Рация»). */
     fun stopLocal() {
+        synchronized(lock) { speaking = null; waiting = null }
         runCatching { tts?.stop() }
-        pending.set(0)
+        byId.clear()
     }
 
     fun micMute(on: Boolean): String {
@@ -156,8 +198,9 @@ class CallVoice(private val context: Context) {
         val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
         if (on && !CallWatch.anyCall) return "приложение не видит звонка (CallWatch bound ${CallWatch.bound})"
         if (!on) keepAlive?.interrupt()
+        val t0 = System.nanoTime()
         val res = runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
-        Trace.event("call_voice_redirect", "on" to on, "out" to out, "result" to res)
+        Trace.event("call_voice_redirect", "on" to on, "out" to out, "result" to res, "ms" to (System.nanoTime() - t0) / 1_000_000)
         if (on && res.startsWith("вкл")) keepAlive = Thread({ confirmCall(out) }, "call-redirect-alive").also { it.start() }
         return res
     }
@@ -211,6 +254,8 @@ class CallVoice(private val context: Context) {
         /** Google's Russian voices Igor chose by ear (06.12): a woman's and a man's. */
         const val RU_FEMALE = "ru-ru-x-star02-local"
         const val RU_MALE = "ru-ru-x-star05-local"
+        /** Speech rate of the translation said to Igor (0.24.1): 1.4× of the voice's own. */
+        const val LOCAL_RATE = 1.4f
 
         /** `wanted` when the phone has it, else the first voice (or "" with none). */
         fun pick(list: List<String>, wanted: String): String = if (wanted in list) wanted else list.firstOrNull().orEmpty()

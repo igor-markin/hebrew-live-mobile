@@ -86,9 +86,13 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
         LaunchedEffect(state.route) {
             state.route?.let { go(it); state.route = null }
         }
-        // a session that begins while the app is open shows its live screen
+        // a session that begins while the app is open shows its live screen; one already going when the app opens does
+        // not (0.24.1: the panel over the dialer opens home, Igor 06.12, and home has «Открыть перевод»)
+        var seenStart by rememberSaveable { mutableStateOf(state.session?.startMs) }
         LaunchedEffect(state.session?.startMs) {
-            if (state.session != null && top != "live" && top != "menu") go("live")
+            val at = state.session?.startMs
+            if (at != null && at != seenStart && top != "live" && top != "menu") go("live")
+            seenStart = at
         }
         val p = LocalPalette.current
         Box(Modifier.fillMaxSize().background(p.bg)) {

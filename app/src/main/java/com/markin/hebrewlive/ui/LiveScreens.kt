@@ -181,16 +181,29 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         val title = s?.title ?: "Перевод"
+        // a call has one line on top: who and how long (0.24.1, Igor 06.12: the screen is overloaded)
+        val call = s?.kind == "call"
         val subtitle = when {
             s == null -> "Перевод закончился. Он сохранён в истории"
-            s.kind == "call" -> "Звонок идёт · ${duration(state.elapsed)}"
+            call -> null
             else -> "Слушаю микрофон · ${duration(state.elapsed)}"
         }
-        Header(title, subtitle, back = back) {
+        Header(if (call) "$title · ${duration(state.elapsed)}" else title, subtitle, back = back, maxLines = if (call) 1 else 2) {
             if (s?.kind == "call") IconBtn(Icons.Layers, "Панель поверх звонилки") { actions.toDialer() }
             IconBtn(Icons.Gear, "Настройки") { go("settings") }
         }
-        if (s != null) FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // a call keeps only the gender chip, and the recording is a dot before it (0.24.1)
+        if (s != null && s.kind == "call") Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // a dot and a word, not a colour alone (Igor does not tell colours apart)
+            if (s.recording) Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "Запись идёт" },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(p.text))
+                T("запись", 12.sp, p.muted)
+            }
+            GenderChip(state, actions)
+        }
+        if (s != null && s.kind != "call") FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.recording) Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).background(p.warn).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -208,28 +221,7 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                     else -> "Слушаю собеседника"
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
-            // the other side's gender for «я пришла», «ты»: as heard, or set here (Igor 06.12); a tap goes Ж → М → as heard
-            if (s.kind == "call") {
-                state.tick   // drawn again after a tap
-                val set = actions.knob("other")
-                val heard = actions.knob("other_heard")
-                val label = when {
-                    set == "f" -> "✓ Собеседник: женщина"
-                    set == "m" -> "✓ Собеседник: мужчина"
-                    heard == "f" -> "Собеседник: женщина, по речи"
-                    heard == "m" -> "Собеседник: мужчина, по речи"
-                    else -> "Собеседник: М или Ж?"
-                }
-                Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, p.outlineSoft, RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button) { actions.setKnob("other", when (set) { "" -> "f"; "f" -> "m"; else -> "" }) }
-                    .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(label, 14.sp, if (set.isNotEmpty()) p.text else p.muted, FontWeight.Medium)
-                }
-            }
         }
-        // the translator's speed in this session
-        if (s != null && state.speedLine.isNotEmpty())
-            T(state.speedLine, 12.sp, p.muted, line = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
             if (cards.isEmpty()) item {
@@ -248,7 +240,7 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 T(note, 14.sp, p.onWarn, line = 20.sp)
             }
         }
-        if (state.menu.isNotEmpty() && s?.kind == "call") MenuStrip(state, actions) { go("menu") }
+        if (state.menu.isNotEmpty() && s?.kind == "call") MenuStrip(state) { go("menu") }
         if (s?.kind == "call") MineBar(state, actions)
         val big = bigFont()
         FlowRow(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -272,6 +264,27 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     }
 }
 
+/** The other side's gender for «я пришла», «ты»: as heard, or set here (Igor 06.12); a tap goes Ж → М → as heard. */
+@Composable
+private fun GenderChip(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    state.tick   // drawn again after a tap
+    val set = actions.knob("other")
+    val heard = actions.knob("other_heard")
+    val label = when {
+        set == "f" -> "✓ Собеседник: женщина"
+        set == "m" -> "✓ Собеседник: мужчина"
+        heard == "f" -> "Собеседник: женщина, по речи"
+        heard == "m" -> "Собеседник: мужчина, по речи"
+        else -> "Собеседник: М или Ж?"
+    }
+    Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, p.outlineSoft, RoundedCornerShape(8.dp))
+        .clickable(role = Role.Button) { actions.setKnob("other", when (set) { "" -> "f"; "f" -> "m"; else -> "" }) }
+        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        T(label, 14.sp, if (set.isNotEmpty()) p.text else p.muted, FontWeight.Medium)
+    }
+}
+
 /**
  * My voice in the call (0.22, Igor 06.12): «Говорю сам» (the other side hears me), «Перевожу» (every phrase after a
  * pause goes into the call in Hebrew), «Рация» (only what I say while holding the button). The chosen mode has a ✓,
@@ -281,15 +294,11 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
 private fun MineBar(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(p.bg).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        state.mineLines.takeLast(2).forEach { l ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.secondaryBox).padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                T("Я: ${l.ru}", 14.sp, p.onSecondaryBox, line = 20.sp)
-                l.he?.let { T(it, 16.sp, p.onSecondaryBox, FontWeight.Medium, line = 22.sp) }
-                T(l.status, 12.sp, p.muted, line = 16.sp)
-            }
-        }
-        state.minePartial?.let { T("Я: $it…", 14.sp, p.muted, line = 20.sp) }
+        // only my last phrase, on one line (0.24.1, Igor 06.12: the screen is overloaded); the partial one while I speak
+        val partial = state.minePartial
+        val last = state.mineLines.lastOrNull()
+        if (partial != null) T("Я: $partial…", 14.sp, p.muted, line = 20.sp, maxLines = 1)
+        else if (last != null) T("Я: ${last.ru} · ${last.status}", 14.sp, p.text, line = 20.sp, maxLines = 1)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((mode, label) in listOf("off" to "Говорю сам", "auto" to "Перевожу", "hold" to "Рация")) {
                 val on = state.mineMode == mode
@@ -328,30 +337,14 @@ private fun points(n: Int) = when {
     else -> "$n пунктов"
 }
 
+/** The answering machine's menu in one row (0.24.1, Igor 06.12): «Меню: N пунктов › Открыть»; the items are on the menu screen. */
 @Composable
-private fun MenuStrip(state: AppState, actions: AppActions, open: () -> Unit) {
+private fun MenuStrip(state: AppState, open: () -> Unit) {
     val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().background(p.secondaryBox).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Caps("Меню автоответчика · ${points(state.menu.size)}", p.onSecondaryBox, Modifier.weight(1f))
-            Box(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = open).padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center) { T("Открыть", 14.sp, p.primary, FontWeight.Medium) }
-        }
-        val row = rememberLazyListState()
-        val now = state.menu.indexOfFirst { it.now }
-        LaunchedEffect(now, state.menu.size) { if (now >= 0) row.animateScrollToItem(now) }
-        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(state.menu, key = { it.digit }) { m ->
-                // at most two lines and about two thirds of the screen: the next button peeks out, the label ends with «…»
-                Row(Modifier.widthIn(max = 260.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (m.now) p.primary else p.bg)
-                    .clickable(role = Role.Button, onClickLabel = "Нажать ${m.digit}") { actions.press(m.digit, fromApp = true) }
-                    .padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DigitBadge(m.digit, 30.dp, 15f, if (m.now) p.onPrimary else p.primary, if (m.now) p.primary else p.onPrimary)
-                    T(m.label.ifEmpty { "Пункт ${m.digit}" } + if (m.now) " · сейчас" else "", 14.sp, if (m.now) p.onPrimary else p.text,
-                        line = 18.sp, maxLines = 2)
-                }
-            }
-        }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(p.secondaryBox).clickable(role = Role.Button, onClick = open)
+        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        T("Меню: ${points(state.menu.size)}", 15.sp, p.onSecondaryBox, FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
+        T("› Открыть", 15.sp, p.primary, FontWeight.Medium)
     }
 }
 
