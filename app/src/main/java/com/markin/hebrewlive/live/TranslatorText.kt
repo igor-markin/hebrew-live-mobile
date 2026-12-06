@@ -94,7 +94,7 @@ object TranslatorText {
                 i++
                 continue
             }
-            val run = run(tokens, i, out.lastOrNull()?.let { split(it).core })
+            val run = run(tokens, i, out.lastOrNull()?.let { split(it).core }, out.lastOrNull()?.let { split(it).tail.startsWith(",") } == true)
             if (run != null) {
                 out += run.first
                 i = run.second
@@ -116,7 +116,7 @@ object TranslatorText {
      * A number said in words from `tokens[at]`: its digits (with the prefix letters, «ב-88») and the index after it,
      * or null when it stays words.
      */
-    private fun run(tokens: List<String>, at: Int, before: String?): Pair<String, Int>? {
+    private fun run(tokens: List<String>, at: Int, before: String?, afterComma: Boolean = false): Pair<String, Int>? {
         val first = split(tokens[at])
         if (before != null && before in NOT_AFTER) return null
         val head = number(first.core, allowTwoBefore = at + 1 < tokens.size && number(split(tokens[at + 1]).core, false)
@@ -162,10 +162,14 @@ object TranslatorText {
         }
         if (clock == null && single) {
             val kind = head.second
-            val contextual = before != null && (before in CONTEXT || prefix.endsWith("ל") || prefix.endsWith("מ"))
+            // a list «אחת, שתיים, שלוש»: all digits, not «Один, два, …, 10» (Pixel 06.12 10:50)
+            val list = afterComma && before.orEmpty().let { it.isNotEmpty() && it.all(Char::isDigit) } ||
+                tail.startsWith(",") && j < tokens.size && number(split(tokens[j]).core, false)
+                    ?.let { (it.first.isEmpty() || it.first == "ו") && it.second in "uxt" } != null
+            val contextual = list || before != null && (before in CONTEXT || prefix.endsWith("ל") || prefix.endsWith("מ"))
             if (first.core == "אלף" || kind == 'H' || kind == 'T' && value == 1000L) return null
             if (kind == 'u' && !contextual) return null
-            if (kind == 'u' && value == 1L && before != "לחצו" && before !in setOf("שעה", "בשעה", "השעה")) return null
+            if (kind == 'u' && value == 1L && !list && before != "לחצו" && before !in setOf("שעה", "בשעה", "השעה")) return null
         }
         val digits = clock ?: value.toString()
         val lead = first.lead + if (prefix.isEmpty()) "" else "$prefix-"

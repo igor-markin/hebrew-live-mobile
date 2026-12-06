@@ -124,7 +124,11 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     }
 
     companion object {
-        /** As Firefox runs these models (toolkit/components/translations, bergamot-translator's tiny settings). */
+        /**
+         * As Firefox runs these models (toolkit/components/translations, bergamot-translator's tiny settings), but
+         * max-length-factor 3: with 2 a one-word source is cut, «שלום» → «Hello» → «Здравству» (Pixel 06.12 10:50;
+         * bergamot 0.4.5: 3 and 5 give «Здравствуйте»).
+         */
         fun config(dir: File): String {
             val d = dir.absolutePath
             return """
@@ -137,7 +141,7 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
                 max-length-break: 128
                 mini-batch-words: 1024
                 workspace: 128
-                max-length-factor: 2.0
+                max-length-factor: 3.0
                 skip-cost: true
                 cpu-threads: 0
                 quiet: true
