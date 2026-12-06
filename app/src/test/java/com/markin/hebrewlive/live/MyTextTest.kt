@@ -32,3 +32,28 @@ class MyTextTest {
         assertNull(MyText.cutLabel("גברתי,"))
     }
 }
+
+/** What «Madam,» leaves masculine (Pixel 06.12 13:42), made feminine. */
+class MyTextFeminineTest {
+    @Test fun youInALaterClause() {
+        // «I can speak Russian and you will hear everything in Hebrew»
+        assertEquals("אני יכול לדבר רוסית ואת תשמעי הכל בעברית.", MyText.feminine("אני יכול לדבר רוסית ואתה תשמע הכל בעברית."))
+        // «and now that you're told in Hebrew, you can hear it all in Russian»
+        assertEquals("ועכשיו שאומרים לך שאת בעברית את יכולה לשמוע הכל ברוסית",
+            MyText.feminine("ועכשיו שאומרים לך שאתה בעברית אתה יכול לשמוע הכל ברוסית"))
+        // «I'll come at five, and you wait for me at the entrance»
+        assertEquals("אני אבוא בחמש, ואת תחכי לי בכניסה.", MyText.feminine("אני אבוא בחמש, ואתה תחכה לי בכניסה."))
+        // «and you can't even press»
+        assertEquals("ואת אפילו לא יכולה ללחוץ", MyText.feminine("ואתה אפילו לא יכול ללחוץ"))
+        // «are you sure?»
+        assertEquals("את בטוחה?", MyText.feminine("אתה בטוח?"))
+    }
+
+    @Test fun leavesTheRestAlone() {
+        // «I can», «always»: mine and not a verb
+        assertEquals("אני יכול לבוא מחר.", MyText.feminine("אני יכול לבוא מחר."))
+        assertEquals("את תמיד צודקת", MyText.feminine("אתה תמיד צודקת"))
+        // already feminine
+        assertEquals("את יכולה להתקשר אליי מחר?", MyText.feminine("את יכולה להתקשר אליי מחר?"))
+    }
+}

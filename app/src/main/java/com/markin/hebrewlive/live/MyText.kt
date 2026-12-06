@@ -42,6 +42,61 @@ object MyText {
         return hebrew.trim().substring(m.range.last + 1).trim().ifEmpty { null }
     }
 
+    /**
+     * What «Madam,» leaves masculine in a long sentence (Pixel 06.12 13:42: «אני יכול לדבר רוסית ואתה תשמע הכל בעברית»,
+     * "I can speak Russian and you will hear everything in Hebrew"): «אתה» ("you", m.) becomes «את», and the verb or
+     * adjective right after it the feminine: the present from [PRESENT], the future «תשמע» → «תשמעי», «תחכה» → «תחכי».
+     * Only for a woman; my own forms («אני יכול») stay.
+     */
+    fun feminine(hebrew: String): String {
+        val words = hebrew.split(' ').toMutableList()
+        var i = 0
+        while (i < words.size) {
+            val (lead, core, tail) = parts(words[i])
+            val prefix = YOU_PREFIXES.firstOrNull { core == it + "אתה" }
+            if (prefix != null) {
+                words[i] = lead + prefix + "את" + tail
+                var j = i + 1
+                while (j < words.size && j <= i + 3) {
+                    val (l, c, t) = parts(words[j])
+                    if (c in SKIP) { j++; continue }
+                    val fem = PRESENT[c] ?: future(c)
+                    if (fem != null) words[j] = l + fem + t
+                    break
+                }
+            }
+            i++
+        }
+        return words.joinToString(" ")
+    }
+
+    /** The second person future «תשמע» → «תשמעי», «תחכה» → «תחכי»; null for anything else. */
+    private fun future(word: String): String? {
+        if (word.length < 3 || word.first() != 'ת' || word.last() in "יוםןת" || word in NOT_FUTURE) return null
+        return if (word.last() == 'ה') word.dropLast(1) + "י" else word + "י"
+    }
+
+    /** (punctuation before, the word, punctuation after). */
+    private fun parts(token: String): Triple<String, String, String> {
+        val start = token.indexOfFirst { it.isLetter() }.takeIf { it >= 0 } ?: return Triple(token, "", "")
+        val end = token.indexOfLast { it.isLetter() }
+        return Triple(token.substring(0, start), token.substring(start, end + 1), token.substring(end + 1))
+    }
+
+    private val NOT_FUTURE = setOf("תמיד", "תודה", "תוך", "תחת", "תור", "תוכנית", "תשובה", "תחנה", "תקופה", "תמונה")
+    private val YOU_PREFIXES = listOf("", "ו", "ש", "כש", "וכש", "שכש")
+    /** Words between «את» and its verb: «את לא יכולה», «את גם יודעת». */
+    private val SKIP = setOf("לא", "גם", "כבר", "עדיין", "פשוט", "באמת", "ממש", "רק", "עוד", "אפילו", "בטח", "גברתי")
+    /** The present, masculine → feminine. */
+    private val PRESENT = mapOf(
+        "יכול" to "יכולה", "צריך" to "צריכה", "רוצה" to "רוצה", "יודע" to "יודעת", "מבין" to "מבינה", "בטוח" to "בטוחה",
+        "צודק" to "צודקת", "מוכן" to "מוכנה", "שומע" to "שומעת", "רואה" to "רואה", "חושב" to "חושבת", "זוכר" to "זוכרת",
+        "עובד" to "עובדת", "גר" to "גרה", "מדבר" to "מדברת", "מקבל" to "מקבלת", "שמח" to "שמחה", "עסוק" to "עסוקה",
+        "פנוי" to "פנויה", "מעוניין" to "מעוניינת", "מסכים" to "מסכימה", "מכיר" to "מכירה", "אוהב" to "אוהבת",
+        "הולך" to "הולכת", "בא" to "באה", "נמצא" to "נמצאת", "חוזר" to "חוזרת", "מתקשר" to "מתקשרת", "שואל" to "שואלת",
+        "מחכה" to "מחכה", "עושה" to "עושה", "מרגיש" to "מרגישה", "יכל" to "יכלה",
+    )
+
     /** «גברתי,», «אדוני,», «גברת,» at the start, with its comma, colon or full stop. */
     private val LABEL = Regex("^(?:גברתי|אדוני|גברת)\\s*[,:.]?\\s*")
 }

@@ -81,7 +81,8 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val labelled = NativeBergamot.translate(b, 0L, MyText.label(gender) + en).trim()
         val cut = MyText.cutLabel(labelled)
         lastAddressed = Addressed(en, labelled, cut != null, (System.nanoTime() - t0) / 1_000_000)
-        return cut ?: translateText(en, "en", "he")
+        val he = cut ?: translateText(en, "en", "he") ?: return null
+        return if (gender == "f") MyText.feminine(he) else he
     }
 
     /** The last [addressed] call, for the journal. */

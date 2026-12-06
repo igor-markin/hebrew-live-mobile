@@ -102,6 +102,36 @@ class CallVoice(private val context: Context) {
         return result
     }
 
+    /** Phrases [sayLocal] queued and not yet finished. */
+    private val pending = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** The phone speaks a [sayLocal] phrase now (or has one queued). */
+    val speakingLocal: Boolean get() = pending.get() > 0
+
+    /**
+     * Speaks `text` in `voice` to Igor only (0.22.3: the other side's translation in Russian), after the earlier
+     * phrases. Only on an instance of its own: [toCall] on the same engine would take its «done» for its own.
+     */
+    fun sayLocal(text: String, voice: String) {
+        val t = tts ?: return
+        t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it }
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) {}
+            override fun onDone(id: String) { pending.updateAndGet { maxOf(0, it - 1) } }
+            @Deprecated("old API") override fun onError(id: String) { pending.updateAndGet { maxOf(0, it - 1) } }
+            override fun onError(id: String, code: Int) { pending.updateAndGet { maxOf(0, it - 1) } }
+            override fun onStop(id: String, interrupted: Boolean) { pending.updateAndGet { maxOf(0, it - 1) } }
+        })
+        pending.incrementAndGet()
+        if (t.speak(text, TextToSpeech.QUEUE_ADD, null, "local-${System.nanoTime()}") != TextToSpeech.SUCCESS) pending.decrementAndGet()
+    }
+
+    /** Stops what [sayLocal] is saying and drops the queue (Igor presses «Рация»). */
+    fun stopLocal() {
+        runCatching { tts?.stop() }
+        pending.set(0)
+    }
+
     fun micMute(on: Boolean): String {
         val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
         val out = runCatching { s.micMute(on) }.getOrElse { "binder: ${it.message}" }

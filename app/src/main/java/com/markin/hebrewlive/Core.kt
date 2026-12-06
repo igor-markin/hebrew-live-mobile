@@ -50,6 +50,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     val store = ModelStore(app)
     val pack = SpeechPack(app)
     private val callVoice = CallVoice(app)
+    /** The phone's voice to me alone: the other side's translation in Russian (0.22.3); its own engine. */
+    private val meVoice = CallVoice(app)
+    /** Cards of this call already said to me. */
+    private val saidToMe = java.util.Collections.synchronizedSet(HashSet<Int>())
     @Volatile private var packBusy = false
     val calls = CallAudio(app)
     private val sessionsDir = File(app.getExternalFilesDir(null), "sessions")
@@ -534,6 +538,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
         if (want != MyVoice.Mode.OFF) state.mineLine = "Включаю…"
         myVoice.voiceName = state.heVoice
+        myVoice.quiet = { meVoice.speakingLocal }
+        if (want != MyVoice.Mode.OFF) meVoice.start {}
         thread(name = "my-voice-mode") {
             runCatching { myVoice.set(want) }.onFailure {
                 Trace.error("my_voice_mode", it)
@@ -542,7 +548,23 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /**
+     * The other side's finished card in Russian, said to me (Igor 06.12: «озвучка чистовика»), while the call goes
+     * through the app: then my microphone is not in the call, so the other side does not hear it.
+     */
+    private fun sayToMe(snap: CardUi, heard: String) {
+        if (myVoice.mode == MyVoice.Mode.OFF || snap.side != "other" || snap.open || !snap.final) return
+        val ru = snap.russian.trim()
+        if (ru.isEmpty() || !(LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) return
+        if (!saidToMe.add(snap.id)) return
+        if (!meVoice.ready) return
+        val voice = state.ruVoice.takeIf { n -> meVoice.voices("ru").any { it.name == n } } ?: meVoice.voices("ru").firstOrNull()?.name ?: return
+        meVoice.sayLocal(ru, voice)
+        Trace.event("voice_to_me", "card" to snap.id, "ru" to ru, "voice" to voice)
+    }
+
     override fun mineHold(down: Boolean) {
+        if (down) meVoice.stopLocal()
         myVoice.held = down
         Trace.event("my_voice_hold", "down" to down)
     }
@@ -717,6 +739,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (session?.kind == "call") return
         if (session != null) stopSession()
         state.mineLines.clear()
+        saidToMe.clear()
         myVoice.newCall()
         begin("call")
     }
@@ -934,6 +957,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     }
                 }
                 val heard = snap.speech.joinToString(" ") { it.text }
+                sayToMe(snap, heard)
                 if (owner != null && !snap.open && (LiveText.saysSomething(snap.hebrew.joinToString(" ")) || LiveText.saysSomething(heard))) {
                     // a Hebrew card with Russian or English in it: those phrases after its translation
                     val ru = if (snap.lang == "he" && snap.speech.isNotEmpty())

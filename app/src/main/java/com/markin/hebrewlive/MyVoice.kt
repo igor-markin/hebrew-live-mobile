@@ -48,6 +48,8 @@ class MyVoice(
         private set
     /** The «Рация» button is held now. */
     @Volatile var held = false
+    /** True while the phone speaks to me (the other side in Russian): my microphone is not listened to then. */
+    @Volatile var quiet: () -> Boolean = { false }
     /** The phone's Hebrew voice for the other side ([CallVoice.voices]); empty: the first one. */
     @Volatile var voiceName = ""
 
@@ -174,6 +176,7 @@ class MyVoice(
         val chunk = ShortArray(LiveEngine.RATE / 10)
         var stream: OnlineStream = rec.createStream("")
         var wasHeld = false
+        var wasQuiet = false
         var heardMs = 0L
         var peakDb = -90.0
         var lastLog = SystemClock.elapsedRealtime()
@@ -250,6 +253,20 @@ class MyVoice(
                     secSamples = 0
                 }
                 val hold = mode == Mode.HOLD
+                // the phone speaks Russian to me from the loudspeaker: not my voice, never into the call
+                if (!hold && quiet()) {
+                    lastSound.set(now)
+                    if (!wasQuiet) {
+                        wasQuiet = true
+                        rec.reset(stream)
+                        listener.onPartial(null)
+                    }
+                    continue
+                }
+                if (wasQuiet) {
+                    wasQuiet = false
+                    rec.reset(stream)
+                }
                 if (hold && !held) {
                     if (wasHeld) {
                         wasHeld = false

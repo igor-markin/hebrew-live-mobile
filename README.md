@@ -109,6 +109,12 @@ First try on 0.22.0 (13:26): the microphone from the shell process as VOICE_COMM
 nothing was translated or said. 0.22.2 opens VOICE_RECOGNITION first (−29 dBFS in the same mode at 12:53), then MIC,
 then VOICE_COMMUNICATION, and moves to the next source when one stays silent for 2.5 s (`my_voice_source*`).
 
+Call at 13:42 (0.22.2): the warning and all six phrases went into the call (`call_voice ok`), 2–4 s from the end of
+a phrase to its Hebrew. «Madam,» in front left «you» masculine when it came later in a long sentence («ואתה תשמע»), so
+0.22.3 mends the Hebrew for a woman (`MyText.feminine`: «אתה» → «את» and the verb after it). 0.22.3 also says the other
+side's finished cards in Russian to Igor alone while the call goes through the app (`voice_to_me`, its own TTS engine);
+in «Перевожу» the microphone is not listened to while it speaks, and pressing «Рация» stops it.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator
