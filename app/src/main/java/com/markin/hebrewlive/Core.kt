@@ -176,19 +176,20 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             engine.silenced -> "⚠ ${engine.source}: Android глушит звук"
             else -> String.format(Locale.US, "%s, уровень %.0f дБ", engine.source, engine.levelDb)
         }
-        state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nпамять приложения %d МБ, свободно %.1f ГБ\nслов с задержкой: %d",
-            input, rtf, pss, mem.availMem / 1e9, lags.size)
-        val all = listOfNotNull("распознавание иврита".takeIf { engine.recognizerLoaded },
-            "распознавание английского и русского".takeIf { engine.foreignAsr != null },
-            translator?.let { "переводчик (${it.pairs.sorted().joinToString(", ")})" })
+        state.metrics = String.format(Locale.US, "%s\nраспознавание %.3f с на 1 с звука\nслов с задержкой: %d",
+            input, rtf, lags.size)
+        // «Память» of «Для отладки», short and technical (Igor 06.12)
+        val all = listOfNotNull("ASR he".takeIf { engine.recognizerLoaded },
+            "ASR en/ru".takeIf { engine.foreignAsr != null },
+            translator?.let { "Bergamot " + it.pairs.sorted().joinToString(",") })
         val busy = listOfNotNull(
-            state.session?.let { if (it.kind == "call") "звонок" else "запись с микрофона" },
-            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "обработка записи: $it" },
-            "фоновая расшифровка и перевод моей стороны старого звонка".takeIf { passRunning && state.redoing == null },
+            state.session?.let { if (it.kind == "call") "звонок" else "микрофон" },
+            state.redoWhat.takeIf { state.redoing != null && it.isNotBlank() }?.let { "запись: $it" },
+            "фон: моя сторона звонка".takeIf { passRunning && state.redoing == null },
             "загрузка переводчика".takeIf { loading })
-        state.memLine = "Сейчас в памяти: " + (if (all.isEmpty()) "ничего" else all.joinToString(", ")) +
-            ". Сейчас работает: " + (if (busy.isEmpty()) "ничего" else busy.joinToString("; ")) +
-            String.format(Locale("ru"), ". Приложение %.1f ГБ, свободно на телефоне %.1f ГБ из %.1f ГБ", pss / 1024.0, mem.availMem / 1e9, mem.totalMem / 1e9)
+        state.memLine = "загружено: " + (if (all.isEmpty()) "—" else all.joinToString(", ")) +
+            "\nработает: " + (if (busy.isEmpty()) "—" else busy.joinToString(", ")) +
+            String.format(Locale.US, "\nприложение %d МБ, ОЗУ свободно %.1f из %.1f ГБ", pss, mem.availMem / 1e9, mem.totalMem / 1e9)
     }
 
     // ---------- settings ----------
@@ -242,16 +243,20 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         return true
     }
 
+    /** Without a switch on screen (0.20.2): an old saved value would stay for good, so the default is used. */
+    private val FIXED = listOf("deadline", "pause")
+
     private fun restoreKnobs() {
-        for (name in LiveSettings.snapshot().keys) knobs.getString("knob_$name", null)?.let { LiveSettings.set(name, it) }
+        knobs.edit().apply { for (k in FIXED) remove("knob_$k") }.apply()
+        for (name in LiveSettings.snapshot().keys - FIXED.toSet()) knobs.getString("knob_$name", null)?.let { LiveSettings.set(name, it) }
         Trace.event("settings", "changed" to null, "settings" to LiveSettings.snapshot())
     }
 
     private fun modelsLine(): String {
         val asr = runCatching { app.assets.list("asr")?.sumOf { name -> app.assets.openFd("asr/$name").use { it.length } } ?: 0L }.getOrDefault(0L)
         val sets = store.ready()
-        val langs = if (pack.isReady()) ", речь на английском и русском ${mb(SpeechPack.SIZE)}" else ""
-        return "Распознавание ${mb(asr)}, перевод: " + (if (sets.isEmpty()) "наборы не скачаны" else sets.joinToString(", ") { it.label.lowercase() } + " ${mb(store.usedBytes())}") + langs
+        val langs = if (pack.isReady()) "\nASR en/ru ${mb(SpeechPack.SIZE)}" else ""
+        return "ASR he ${mb(asr)} (в APK)\nBergamot: " + (if (sets.isEmpty()) "—" else sets.joinToString(", ") { it.label.lowercase() } + " ${mb(store.usedBytes())}") + langs
     }
 
     // ---------- the translator: Bergamot and its language sets (0.20.0) ----------

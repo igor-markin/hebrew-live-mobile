@@ -66,7 +66,8 @@ class ScreensTest {
         callLogAllowed = true; notificationsAllowed = true
         model = ModelUi("Переводчик загружен", null, null, true)
         history += call; history += mic
-        modelsLine = "Распознавание 70 МБ, перевод 1,1 ГБ"
+        modelsLine = "ASR he 72 МБ (в APK)\nBergamot: иврит, русский 111 МБ\nASR en/ru 671 МБ"
+        memLine = "загружено: ASR he, Bergamot enru,heen\nработает: —\nприложение 412 МБ, ОЗУ свободно 3.2 из 11.6 ГБ"
         version = "0.12.0-pixel"
     }
 
@@ -138,14 +139,24 @@ class ScreensTest {
         val acts = object : AppActions {
             override fun speechAction(delete: Boolean) { pressed += delete; st.speechPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
         }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
         rule.waitForIdle()
         rule.onNodeWithText("Скачать").performScrollTo().performClick()
         rule.waitForIdle()
         org.junit.Assert.assertEquals(listOf(false), pressed)
         rule.onNodeWithText("Подключаюсь…").assertExists()
     }
-    @Test fun settingsLanguages() { shot("settings-languages", languages().apply { session = null }, SETTINGS_MODELS); rule.onNodeWithText("Модель английского и русского").performScrollTo().assertExists() }
+    /** 0.20.2 (Igor 06.12): the languages page has only the sets; memory, space and English/Russian speech are in «Для отладки». */
+    @Test fun settingsLanguages() {
+        shot("settings-languages", languages().apply { session = null }, SETTINGS_MODELS)
+        for (t in listOf("Распознавание английского и русского", "Память", "Место")) rule.onNodeWithText(t).assertDoesNotExist()
+    }
+    @Test fun debugHasMemoryAndSpace() {
+        shot("debug-memory", languages().apply { session = null; oldBytes = 1L; oldLine = "Файлы старых моделей (MiLMMT, Gemma): 1, 0,6 ГБ" }, "debug")
+        for (t in listOf("Память", "Место", "Удалить старые модели", "Распознавание английского и русского"))
+            rule.onNodeWithText(t).performScrollTo().assertExists()
+        for (t in listOf("Ждать слово", "Пауза в речи")) rule.onNodeWithText(t).assertDoesNotExist()
+    }
     @Test fun menu() { shot("menu", inCall(), "menu"); rule.onNodeWithText("звучит сейчас").assertExists() }
     @Test fun menuXl() = shot("menu-xl", inCall(), "menu", font = 2f)
     @Test fun history() = shot("history", ready(), "history")
@@ -252,8 +263,9 @@ class ScreensTest {
     /** The journal: one tap to Downloads. */
     @Test fun settingsJournal() {
         shot("settings-journal", ready().apply { logLine = "" }, "settings/log")
-        rule.onNodeWithText("Сохранить журнал").assertExists()
-        rule.onNodeWithText("Отправить").assertExists()
+        // three in one row (Igor 06.12)
+        val y = listOf("Сохранить", "Отправить", "Очистить").map { rule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(1, y.distinct().size)
     }
     /** 0.19.3: «Очистить» asks first; the journal is no longer repeated in «Для отладки». */
     @Test fun clearJournalAsksFirst() {
@@ -271,7 +283,7 @@ class ScreensTest {
     }
     @Test fun debugHasNoJournal() {
         shot("debug-no-journal", ready(), "debug")
-        rule.onNodeWithText("Сохранить журнал").assertDoesNotExist()
+        rule.onNodeWithText("Сохранить").assertDoesNotExist()
     }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
     @Test fun settingsModelsXl() = shot("settings-models-xl", packs(), SETTINGS_MODELS, font = 2f)
@@ -311,7 +323,25 @@ class ScreensTest {
         shot("live-speed", inCall().apply { speedLine = "12 мс на перевод (до 40 мс), переводов: 85" }, "live")
         rule.onNodeWithText("12 мс на перевод (до 40 мс), переводов: 85").assertExists()
     }
-    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists() }
+    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
+    /** 0.20.2 (Igor 06.12): the first run opens on setup alone; back and «Готово» go home instead of nowhere. */
+    @Test fun firstSetupGoesBack() {
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions { override fun setupDone() { got += "done" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(firstRun(), acts, "setup") } }
+        rule.onNodeWithContentDescription("Назад").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Не всё готово к звонку").assertExists()
+    }
+    @Test fun setupDoneGoesHome() {
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions { override fun setupDone() { got += "done" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(firstRun(), acts, "setup") } }
+        rule.onNodeWithText("Готово").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("done"), got)
+        rule.onNodeWithText("Не всё готово к звонку").assertExists()
+    }
     @Test fun setupDark() = shot("setup-dark", firstRun(), "setup", dark = true)
     @Test fun debug() = shot("debug", ready().apply { metrics = "ввод выключен\nраспознавание 0.150 с на 1 с звука"; oldLine = "Других файлов моделей нет" }, "debug")
 

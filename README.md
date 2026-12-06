@@ -46,12 +46,16 @@ carries the settings it was translated with.
 
 | Switch | Values | Default |
 | --- | --- | --- |
-| Ждать слово (`deadline`) | 2 / 3 / 4.5 s that the first untranslated word may wait | 3 s |
+| Ждать слово (`deadline`), Пауза в речи (`pause`) | not on screen since 0.20.2 (Igor 06.12); a saved value is dropped at launch | 3 s, 0.8 s |
 | Уточнения (`recheck`) | a closed sentence whose number or day differs from its Hebrew is translated again: «(Уточнение: …)» | on |
 | Уточнения внутри карточки (`recheck_split`) | the same for a sentence split off inside a card | off |
 | Дни недели, Числа, Меню «нажмите» | the desktop's checks | on |
 
 The 3 s default comes from a replay of a recorded call (below): with the desktop's 4.5 s the lag grew.
+
+«Для отладки» also has, since 0.20.2, what «Языки» had: memory (`загружено`, `работает`, the app's RAM), space
+(each model's size, the files of 0.19 and before) and the English/Russian recognizer. The first run's setup has no
+test call; back and «Готово» go to Главная.
 
 ## Translator: Bergamot (0.20.0)
 
