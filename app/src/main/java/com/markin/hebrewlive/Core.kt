@@ -464,8 +464,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun upgradeRu() {
         if (!store.olderRu() || LangPacks.RU.lang in busyPacks) return
         val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
-        val metered = cm?.isActiveNetworkMetered ?: true
-        Trace.event("pack_mt_upgrade", "lang" to "ru", "to" to "enru 3.0", "metered" to metered, "start" to !metered)
+        // 0.26.1: isActiveNetworkMetered said true on the Pixel's Wi-Fi at start (07.12 13:22, Tailscale over Wi-Fi):
+        // the default network's own NOT_METERED decides, the old answer is logged beside it
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val metered = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+        Trace.event("pack_mt_upgrade", "lang" to "ru", "to" to "enru 3.0", "metered" to metered, "start" to !metered,
+            "active_metered" to cm?.isActiveNetworkMetered, "wifi" to caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI),
+            "vpn" to caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))
         if (!metered) downloadPack(LangPacks.RU) { }
     }
 
