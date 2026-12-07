@@ -21,7 +21,7 @@ data class MtStats(val tokens: Int = 0, val genMs: Double = 0.0, val stop: Strin
  */
 class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     /** The language sets downloaded now. */
-    constructor(store: ModelStore) : this(store.pairs().associateWith { store.dir(it) })
+    constructor(store: ModelStore) : this(store.dirs())
 
     val modelName: String = "bergamot"
     var lastStats: MtStats = MtStats()

@@ -58,6 +58,10 @@ enum class CallAccessUi { NOT_PAIRED, OFF, STARTING, READY }
 data class ModelUi(val line: String, val action: String?, val progress: Float?, val ready: Boolean)
 
 /** Everything the screens show; written on the main thread only. */
+/** One model as «Настройки → О моделях» shows it (0.25.4): everything from the app's code and files, nothing typed in. */
+data class ModelAbout(val purpose: String, val name: String, val version: String, val size: Long?, val source: String,
+                      val license: String, val status: String)
+
 class AppState {
     var tick by mutableIntStateOf(0)
     /** A screen the app was asked to open (from the notification or the panel over the dialer). */
@@ -115,6 +119,8 @@ class AppState {
     var showHebrew by mutableStateOf(true)
     var textSize by mutableStateOf("large")
     var modelsLine by mutableStateOf("")
+    /** «О моделях» (0.25.4). */
+    var about by mutableStateOf(emptyList<ModelAbout>())
 
     // debug
     var status by mutableStateOf("")

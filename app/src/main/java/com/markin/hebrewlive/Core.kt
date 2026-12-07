@@ -176,6 +176,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         refreshOld()
         // Bergamot is small (about 100 MB with both sets) and loads in a second: loaded from the start and kept
         loadTranslator()
+        upgradeRu()
         refreshPack()
         refreshRuPack()
         refreshEnPack()
@@ -355,7 +356,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     // ---------- the translator: Bergamot and its language sets (0.20.0) ----------
 
     private fun refreshModel() {
-        val missing = LangPacks.LIVE.filter { !store.isReady(it) }
+        val missing = LangPacks.LIVE.filter { !store.usable(it) }
         state.translatorReady = missing.isEmpty() && loadFailed == null
         val busy = missing.any { it.lang in busyPacks }
         state.model = when {
@@ -378,6 +379,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private fun packUi(p: LangPack): ModelUi = when {
         p.lang in busyPacks -> state.models[p.lang] ?: ModelUi("…", "Стоп", null, false)
         store.isReady(p) -> ModelUi("Скачан, ${mb(p.size)}" + if (translator?.pairs?.containsAll(p.pairs) == true) ", загружен" else "", "Удалить", null, true)
+        // 0.25.4: the older en→ru 2.1 works until 3.0 is here
+        p == LangPacks.RU && store.olderRu() -> {
+            val need = LangPacks.ENRU_30.sumOf { it.size }
+            val part = store.downloadedBytes(p) - (p.size - need)
+            ModelUi("Работает en→ru 2.1. Новая модель en→ru 3.0 (${mb(need)}) " + if (part > 0) "скачана на ${percent(part, need)}" else "не скачана",
+                if (part > 0) "Докачать" else "Скачать 3.0", if (part > 0) part.toFloat() / need else null, false)
+        }
         else -> {
             val part = store.downloadedBytes(p)
             if (part > 0) ModelUi("Скачано ${mb(part)} из ${mb(p.size)}", "Докачать", part.toFloat() / p.size, false)
@@ -385,10 +393,71 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /**
+     * «Настройки → О моделях» (0.25.4, Igor 07.12: «нужно название и версия каждой используемой модели»): each model's
+     * purpose, name, version, size, source, licence and whether it is here, from the constants the app downloads by
+     * and the files on the phone.
+     */
+    fun refreshAbout() {
+        val out = ArrayList<com.markin.hebrewlive.ui.ModelAbout>()
+        fun here(ok: Boolean) = if (ok) "Скачана" else "Не скачана"
+        val asr = runCatching { app.assets.list("asr")?.sumOf { name -> app.assets.openFd("asr/$name").use { it.length } } ?: 0L }.getOrNull()
+        out += com.markin.hebrewlive.ui.ModelAbout("Распознавание иврита (собеседник)", "zipformer2-66m streaming he, int8",
+            "ревизия ${HE_ASR_REV.take(7)}", asr, "huggingface.co/$HE_ASR_REPO", "CC BY 4.0", "Внутри приложения")
+        out += com.markin.hebrewlive.ui.ModelAbout("Распознавание моей русской речи", "Vosk small streaming ru (zipformer, int8)",
+            "${VoskPack.RU.folder}, ревизия ${VoskPack.RU.revision.take(7)}", VoskPack.RU.size, VoskPack.RU.base.substringBefore("/resolve/").removePrefix("https://"),
+            "Apache 2.0", here(ruPack.isReady()))
+        out += com.markin.hebrewlive.ui.ModelAbout("Распознавание английского (собеседник)", "Kroko streaming en (zipformer)",
+            "${VoskPack.EN.folder}, ревизия ${VoskPack.EN.revision.take(7)}", VoskPack.EN.size, VoskPack.EN.base.substringBefore("/resolve/").removePrefix("https://"),
+            "CC BY-SA (Banafo)", here(enPack.isReady()))
+        out += com.markin.hebrewlive.ui.ModelAbout("Распознавание английского и русского в трубке", "NVIDIA Parakeet TDT 0.6B v3, int8",
+            "ревизия ${SpeechPack.REVISION.take(7)}", SpeechPack.SIZE, SpeechPack.BASE.substringBefore("/resolve/").removePrefix("https://"),
+            "CC BY 4.0", here(pack.isReady()))
+        val enru = store.enruVersion()
+        for (info in LangPacks.INFO) {
+            val files = LangPacks.ALL.flatMap { it.files }.filter { it.pair == info.pair }
+            val (from, to) = info.pair.take(2) to info.pair.drop(2)
+            val older = info.pair == "enru" && enru == "2.1"
+            out += com.markin.hebrewlive.ui.ModelAbout("Перевод $from→$to", "Firefox Translations (Bergamot) ${info.pair}, ${info.kind}",
+                if (older) "2.1 сейчас; 3.0 ещё не скачана" else "${info.version} (в реестре v2: ${info.v2})",
+                if (older) LangPacks.ENRU_21.sumOf { it.size } else files.sumOf { it.size },
+                "Mozilla Remote Settings, translations-models", "MPL 2.0",
+                if (store.dirs().containsKey(info.pair)) (if (translator?.pairs?.contains(info.pair) == true) "Скачана, загружена" else "Скачана") else "Не скачана")
+        }
+        val tts = runCatching { app.packageManager.getPackageInfo("com.google.android.tts", 0) }.getOrNull()
+        val google = listOf(state.heVoice, state.ruVoice, state.ruVoiceMale).filter { it.isNotEmpty() && !it.startsWith("blue:") }
+        out += com.markin.hebrewlive.ui.ModelAbout("Голоса: собеседник по-русски, я по-английски" + if (state.heVoice.startsWith("blue:")) "" else ", я на иврите",
+            "Google TTS (Speech Services by Google)", tts?.versionName ?: "не установлен", null, "Google Play, com.google.android.tts",
+            "Google, закрытая", if (tts == null) "Нет на телефоне" else "Выбраны: " + google.joinToString(", ").ifEmpty { "—" })
+        val blueFiles = com.markin.hebrewlive.blue.BlueVoice.REQUIRED.map { File(blue.dir, it) }
+        out += com.markin.hebrewlive.ui.ModelAbout("Голос на иврите вместо меня (и мой клон)", "BlueTTS BlueV3 (ONNX)",
+            "не закреплена: скачана с Mac (scripts/blue-models.sh)", blueFiles.filter { it.isFile && !it.path.contains("renikud") }.sumOf { it.length() }.takeIf { it > 0 },
+            "huggingface.co/notmax123/BlueV3-onnx", "MIT",
+            if (!blue.isReady()) "Не скачана" else if (state.heVoice.startsWith("blue:")) "Скачана, выбрана" else "Скачана")
+        val g2p = File(blue.dir, "frontend/renikud/model.int8.onnx")
+        out += com.markin.hebrewlive.ui.ModelAbout("Ударения и огласовки иврита для BlueV3", "RenikudPlus, int8 (сжата здесь)",
+            "среда renikud-plus 0.5.0", g2p.takeIf { it.isFile }?.length(), "huggingface.co/notmax123/RenikudPlus",
+            "Apache 2.0 (веса), MIT (среда)", here(g2p.isFile))
+        state.about = out
+    }
+
     private fun refreshPacks() {
+        refreshAbout()
         for (p in LangPacks.ALL) if (p.lang !in busyPacks) state.models[p.lang] = packUi(p)
         state.downloaded.clear()
         state.downloaded.addAll(store.ready().map { it.lang })
+    }
+
+    /**
+     * 0.25.4 (Igor 07.12: «нужно перейти на 3.0 для en-ru»): where the older Russian set is here, en→ru 3.0 is fetched
+     * by itself on Wi-Fi (not on mobile data); 2.1 translates until then and its files stay.
+     */
+    private fun upgradeRu() {
+        if (!store.olderRu() || LangPacks.RU.lang in busyPacks) return
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val metered = cm?.isActiveNetworkMetered ?: true
+        Trace.event("pack_mt_upgrade", "lang" to "ru", "to" to "enru 3.0", "metered" to metered, "start" to !metered)
+        if (!metered) downloadPack(LangPacks.RU) { }
     }
 
     /** The first-run screen's button: every set the live translation needs, one after another. */
@@ -469,10 +538,38 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /**
+     * 0.25.4: en→ru 3.0 against 2.1 on the phone, once at load, only when `mt_ab.txt` (one phrase a line, Hebrew or
+     * English; put there from the computer) is in the app's folder and both models are here. Each phrase goes through
+     * both, the journal's «mt_ab» has both translations and their times.
+     */
+    private fun compareEnru(t: BergamotEngine) {
+        val list = File(app.getExternalFilesDir(null), "mt_ab.txt")
+        val old = store.dir("enru")
+        if (!list.isFile || store.enruVersion() != "3.0" || !File(old, "model.bin").isFile) return
+        val lines = list.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.take(200)
+        BergamotEngine(mapOf("heen" to store.dir("heen"), "enru" to old)).use { o ->
+            fun timed(e: BergamotEngine, text: String, from: String): Pair<String?, Double> = e.translateText(text, from, "ru") to e.lastStats.genMs
+            for (line in lines) {
+                val he = line.any { it in '\u0590'..'\u05FF' }
+                val en = if (he) t.translateText(line, "he", "en") ?: continue else line
+                val (n, nMs) = timed(t, en, "en")
+                val (w, wMs) = timed(o, en, "en")
+                if (he) {
+                    val (nf, nfMs) = timed(t, line, "he")
+                    val (wf, wfMs) = timed(o, line, "he")
+                    Trace.event("mt_ab", "he" to line, "en" to en, "ru_21" to w, "ms_21" to wMs, "ru_30" to n, "ms_30" to nMs,
+                        "he_ru_21" to wf, "he_ru_ms_21" to wfMs, "he_ru_30" to nf, "he_ru_ms_30" to nfMs)
+                } else Trace.event("mt_ab", "en" to en, "ru_21" to w, "ms_21" to wMs, "ru_30" to n, "ms_30" to nMs)
+            }
+        }
+        Trace.event("mt_ab_done", "phrases" to lines.size)
+    }
+
     /** Runs `then` on the main thread once the translator is loaded; without the sets for Hebrew to Russian, says so. */
     private fun withTranslator(then: (() -> Unit)? = null) {
         if (translator != null) { then?.invoke(); return }
-        if (LangPacks.LIVE.any { !store.isReady(it) }) {
+        if (LangPacks.LIVE.any { !store.usable(it) }) {
             if (then != null) state.note = "Наборы языков не скачаны: Настройки → Перевод"
             return
         }
@@ -508,7 +605,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val loadMs = SystemClock.elapsedRealtime() - t0
                 val check = if (t.can("he", "ru")) t.translateText(CHECK_PHRASE, "he", "ru") ?: "" else ""
                 val sane = !t.can("he", "ru") || BergamotEngine.looksRussian(check)
-                Trace.event("mt_loaded", "model" to t.modelName, "pairs" to t.pairs.sorted(), "load_ms" to loadMs,
+                Trace.event("mt_loaded", "model" to t.modelName, "pairs" to t.pairs.sorted(), "enru" to store.enruVersion(), "load_ms" to loadMs,
                     "check_ms" to t.lastStats.genMs, "check_he" to CHECK_PHRASE, "check_ru" to check, "check_ok" to sane)
                 Trace.system("mt_loaded")
                 if (sane && t.can("ru", "en")) runCatching {
@@ -536,6 +633,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                             "ru" to t.translateText(he, "he", "ru"))
                     }
                 }
+                if (sane) runCatching { compareEnru(t) }.onFailure { Trace.error("mt_ab", it) }
                 if (!sane || gen != loadGen) {
                     runCatching { t.close() }
                     main.post {
@@ -1951,6 +2049,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "Запишите меня на двадцать пятое мая в десять утра.",
             "Мой номер ноль пять четыре, сто двадцать три, сорок пять, шестьдесят семь.",
         )
+        /** The Hebrew recognizer in the APK: scripts/fetch-deps.sh downloads it at this revision (a test keeps them equal). */
+        const val HE_ASR_REPO = "ivrit-ai/zipformer2-66m-streaming-he"
+        const val HE_ASR_REV = "ee769a2a13b887f91572eec349458bfb0fe79e7a"
         private const val CHECK_PHRASE = "שלום, אני רוצה לקבוע תור לרופא שיניים ביום שלישי בשעה עשר בבוקר"
 
         fun gb(bytes: Long) = String.format(Locale("ru"), "%.1f ГБ", bytes / 1e9)

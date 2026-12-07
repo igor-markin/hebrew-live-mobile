@@ -326,6 +326,7 @@ private val SECTIONS = listOf(
     Triple("voices", Icons.Ears, "Голоса"),
     Triple("records", Icons.Mic, "Записи"),
     Triple("languages", Icons.Layers, "Языки"),
+    Triple("about", Icons.Doc, "О моделях"),
     Triple("log", Icons.Doc, "Журнал"),
 )
 
@@ -361,6 +362,7 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
         else "Не записываются"
     "languages" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
         .let { if (it.isEmpty()) "Наборы языков переводчика: скачать и удалить" else "Скачаны: " + it.joinToString(", ") }
+    "about" -> "Название, версия, размер и лицензия каждой модели"
     else -> "Сохранить, отправить или очистить журнал"
 }
 
@@ -377,6 +379,7 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
                 "voices" -> VoicesBlock(state, actions)
                 "records" -> RecordsBlock(state, actions)
                 "languages" -> LanguagesBlock(state, actions)
+                "about" -> AboutBlock(state)
                 "log" -> LogBlock(state, actions)
             }
             Spacer(Modifier.height(24.dp))
@@ -557,6 +560,22 @@ private fun LanguagesBlock(state: AppState, actions: AppActions) {
             text = { Text("Файлы удалятся с телефона (${Core.mb(lp.size)}). Без набора перевод с этим языком не работает. Скачать его можно снова.") },
             confirmButton = { TextButton({ deleting = null; actions.deleteModel(lp.lang) }) { Text("Удалить") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Оставить") } })
+    }
+}
+
+/** «О моделях» (0.25.4): one card per model, as [com.markin.hebrewlive.Core.refreshAbout] reads them. */
+@Composable
+private fun AboutBlock(state: AppState) {
+    val p = LocalPalette.current
+    watch(state)
+    for (m in state.about) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        T(m.purpose, 16.sp, p.text, FontWeight.Medium)
+        T(m.name, 14.sp, p.text, line = 20.sp)
+        T("Версия: ${m.version}", 13.sp, p.muted, line = 18.sp)
+        T("Размер: " + (m.size?.let { com.markin.hebrewlive.Core.mb(it) } ?: "не знаю"), 13.sp, p.muted, line = 18.sp)
+        T("Источник: ${m.source}", 13.sp, p.muted, line = 18.sp)
+        T("Лицензия: ${m.license}", 13.sp, p.muted, line = 18.sp)
+        T("Состояние: ${m.status}", 13.sp, p.muted, line = 18.sp)
     }
 }
 
