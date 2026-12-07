@@ -380,7 +380,7 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
                 "voices" -> VoicesBlock(state, actions)
                 "records" -> RecordsBlock(state, actions)
                 "languages" -> LanguagesBlock(state, actions)
-                "about" -> AboutBlock(state)
+                "about" -> AboutBlock(state, actions)
                 "log" -> LogBlock(state, actions)
             }
             Spacer(Modifier.height(24.dp))
@@ -594,9 +594,11 @@ private fun LanguagesBlock(state: AppState, actions: AppActions) {
 
 /** «О моделях» (0.25.4): one card per model, as [com.markin.hebrewlive.Core.refreshAbout] reads them. */
 @Composable
-private fun AboutBlock(state: AppState) {
+private fun AboutBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     watch(state)
+    // the phone's voices load here too, so the chosen Google voices show (0.26.4)
+    LaunchedEffect(Unit) { actions.voice("start") }
     for (m in state.about) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         T(m.purpose, 16.sp, p.text, FontWeight.Medium)
         T(m.name, 14.sp, p.text, line = 20.sp)

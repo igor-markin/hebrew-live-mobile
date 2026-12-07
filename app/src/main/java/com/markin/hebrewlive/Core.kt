@@ -437,7 +437,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val google = listOf(state.heVoice, state.ruVoice, state.ruVoiceMale, state.enVoice).filter { it.isNotEmpty() && !it.startsWith("blue:") }
         out += com.markin.hebrewlive.ui.ModelAbout("Голоса: собеседник по-русски, я по-английски" + if (state.heVoice.startsWith("blue:")) "" else ", я на иврите",
             "Google TTS (Speech Services by Google)", tts?.versionName ?: "не установлен", null, "Google Play, com.google.android.tts",
-            "Google, закрытая", if (tts == null) "Нет на телефоне" else "Выбраны: " + google.joinToString(", ").ifEmpty { "—" })
+            "Google, закрытая", when {
+                tts == null -> "Нет на телефоне"
+                // the voices load when a screen that needs them opens (this one too): until then nothing is chosen yet
+                state.ruVoices.isEmpty() -> "Установлен; выбранные голоса появятся, когда загрузятся голоса"
+                else -> "Выбраны: " + google.joinToString(", ").ifEmpty { "—" }
+            })
         val blueFiles = com.markin.hebrewlive.blue.BlueVoice.REQUIRED.map { File(blue.dir, it) }
         out += com.markin.hebrewlive.ui.ModelAbout("Голос на иврите вместо меня (и мой клон)", "BlueTTS BlueV3 (ONNX)",
             "не закреплена: скачана с Mac (scripts/blue-models.sh)", blueFiles.filter { it.isFile && !it.path.contains("renikud") }.sumOf { it.length() }.takeIf { it > 0 },
