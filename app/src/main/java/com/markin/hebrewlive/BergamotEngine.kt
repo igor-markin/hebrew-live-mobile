@@ -105,9 +105,9 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         lastNamesLost = false
         // names as marks (П22): a lost mark, the phrase once more without them
         val (marked, names) = if (from == "ru") MyText.markNames(text) else text to emptyList()
-        if (names.isNotEmpty()) addressedOnce(marked, from, gender)?.let { he -> MyText.unmarkNames(he, names)?.let { return it } }
+        if (names.isNotEmpty()) addressedOnce(marked, from, gender)?.let { he -> MyText.unmarkNames(he, names)?.let { return MyText.spelling(it) } }
         if (names.isNotEmpty()) lastNamesLost = true
-        return addressedOnce(text, from, gender)
+        return addressedOnce(text, from, gender)?.let { if (from == "ru") MyText.spelling(it) else it }
     }
 
     private fun addressedOnce(text: String, from: String, gender: String?): String? {
