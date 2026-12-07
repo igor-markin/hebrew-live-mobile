@@ -588,6 +588,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val lines = list.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.take(200)
         BergamotEngine(mapOf("heen" to store.dir("heen"), "enru" to old)).use { o ->
             fun timed(e: BergamotEngine, text: String, from: String): Pair<String?, Double> = e.translateText(text, from, "ru") to e.lastStats.genMs
+            File(app.getExternalFilesDir(null), "mt_marks.txt").takeIf { it.isFile }?.let { marks(t, lines, it.readLines().map(String::trim).filter(String::isNotEmpty)) }
             for (line in lines) {
                 // my Russian as Vosk writes it (the log review of 07.12): the path of MyVoice and translateMine
                 if (line.any { it in 'а'..'я' || it in 'А'..'Я' }) {
@@ -613,6 +614,45 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             }
         }
         Trace.event("mt_ab_done", "phrases" to lines.size)
+    }
+
+    /**
+     * The measurement of marks (Igor 07.12, card «Н2 кодом»): each phrase with a term or a name translated with each
+     * kind of mark in `styles` («none»: without the dictionary and the names), into the journal as «mt_mark».
+     */
+    private fun marks(t: BergamotEngine, lines: List<String>, styles: List<String>) {
+        val terms = com.markin.hebrewlive.live.Terms
+        val my = com.markin.hebrewlive.live.MyText
+        try {
+            for (style in styles) {
+                terms.enabled = style != "none"
+                my.namesEnabled = style != "none"
+                terms.markStyle = style
+                for (line in lines) {
+                    if (line.any { it in 'а'..'я' || it in 'А'..'Я' }) {
+                        val src = com.markin.hebrewlive.live.RuNumbers.digits(my.sentence(line))
+                        my.namesEnabled = true
+                        val names = my.markNames(src).second
+                        my.namesEnabled = style != "none"
+                        if (names.isEmpty()) continue
+                        val m = t.addressed(src, "ru", "m"); val mLost = t.lastNamesLost
+                        val f = t.addressed(src, "ru", "f"); val fLost = t.lastNamesLost
+                        Trace.event("mt_mark", "style" to style, "ru" to src, "he_m" to m, "lost_m" to mLost, "he_f" to f, "lost_f" to fLost)
+                    } else {
+                        val src = com.markin.hebrewlive.live.MenuWords.fix(com.markin.hebrewlive.live.LiveText.heardFix(line))
+                        terms.enabled = true
+                        val has = terms.mark(com.markin.hebrewlive.live.TranslatorText.hebrew(src)).second.isNotEmpty()
+                        terms.enabled = style != "none"
+                        if (!has) continue
+                        val ru = t.translateText(src, "he", "ru")
+                        Trace.event("mt_mark", "style" to style, "he" to line, "ru" to ru, "lost" to t.lastTermsLost)
+                    }
+                }
+            }
+        } finally {
+            terms.enabled = true; my.namesEnabled = true; terms.markStyle = "num"
+        }
+        Trace.event("mt_mark_done", "styles" to styles.joinToString(","))
     }
 
     /** Runs `then` on the main thread once the translator is loaded; without the sets for Hebrew to Russian, says so. */

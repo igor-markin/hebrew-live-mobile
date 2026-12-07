@@ -26,12 +26,27 @@ object Terms {
     )
 
     /** The translator keeps a number as it is: the journal's «mt_term_check» measures which marks survive he→en→ru. */
-    fun markOf(i: Int) = (MARK_BASE + i).toString()
+    fun markOf(i: Int): String = when (markStyle) {
+        "xq" -> "XQ" + ('A' + i)
+        "zxv" -> "ZXV" + ('A' + i)
+        "mox" -> "Mox" + ('a' + i)
+        else -> (MARK_BASE + i).toString()
+    }
     const val MARK_BASE = 9301
+
+    /**
+     * The kind of mark: «num» 9301…, or letters (Igor 07.12: is the number mark why «в Кармиэле» became «בשנת כרמיאל»,
+     * "in the year Karmiel"? the mt_ab measurement compares them).
+     */
+    @Volatile var markStyle = "num"
+    val STYLES = listOf("num", "xq", "zxv", "mox")
+
+    /** Off: the dictionary is not used (the measurement of marks). */
+    @Volatile var enabled = true
 
     /** `text` with its terms as marks, and the Russian of each mark in order; the same text when there is none. */
     fun mark(text: String, entries: List<Term> = ENTRIES): Pair<String, List<String>> {
-        if (entries.isEmpty()) return text to emptyList()
+        if (entries.isEmpty() || !enabled) return text to emptyList()
         val ru = mutableListOf<String>()
         var out = text
         for (t in entries) out = t.he.replace(out) { ru += t.ru; markOf(ru.size - 1) }
@@ -42,7 +57,7 @@ object Terms {
     fun unmark(out: String, ru: List<String>): String? {
         var s = out
         for ((i, r) in ru.withIndex()) {
-            val m = Regex("(?<![0-9])" + markOf(i) + "(?![0-9])")
+            val m = Regex("(?<![A-Za-z0-9])" + markOf(i) + "(?![A-Za-z0-9])")
             if (m.findAll(s).count() != 1) return null
             s = m.replace(s, Regex.escapeReplacement(r))
         }

@@ -29,14 +29,22 @@ object MyText {
         Regex("(?<![\\p{L}])(?:ибрите|иварите)(?![\\p{L}])") to "иврите",
     )
 
+    /**
+     * П26 (Igor's yes 07.12): Vosk's «алло оль как дела» went as «שלום אוליה זה כמוך» ("hello Olya, it's like you",
+     * 0.27.0); the greeting and the name set apart by commas.
+     */
+    private val HELLO_OLYA = Regex("^([Аа]лло|[Пп]ривет) оль(?![\\p{L}])")
+
     /** `heard` with [VOSK_AS] fixed. */
-    fun voskFix(heard: String): String = VOSK_AS.fold(heard) { t, (re, to) -> re.replace(t, to) }
+    fun voskFix(heard: String): String = HELLO_OLYA.replace(VOSK_AS.fold(heard.trim()) { t, (re, to) -> re.replace(t, to) }) { m ->
+        m.groupValues[1].replaceFirstChar { it.uppercase() } + ", Оля,"
+    }
 
     /** «можно завтра в десять» → «Можно завтра в десять?»; «я приду завтра» → «Я приду завтра.» */
     fun sentence(heard: String): String {
         val words = voskFix(heard).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return ""
-        val text = words.joinToString(" ")
+        val text = words.joinToString(" ").trimEnd(',')
         val question = words.first().lowercase() in QUESTION_STARTS || words.drop(1).take(3).any { it.lowercase() == "ли" }
         val end = if (text.last() in ".?!") "" else if (question) "?" else "."
         return text.replaceFirstChar { it.uppercase() } + end
@@ -118,8 +126,12 @@ object MyText {
         Regex("(?<![\\p{L}])[Оо]л(?:я|ь)(?![\\p{L}])") to "אוליה",
     )
 
+    /** Off: names go to the translator as they are (the measurement of marks, 07.12). */
+    @Volatile var namesEnabled = true
+
     /** My Russian with its [NAMES] as marks, and the Hebrew of each mark in order. */
     fun markNames(ru: String): Pair<String, List<String>> {
+        if (!namesEnabled) return ru to emptyList()
         val he = mutableListOf<String>()
         var out = ru
         for ((re, name) in NAMES) out = re.replace(out) { he += name; Terms.markOf(he.size - 1) }
@@ -129,7 +141,7 @@ object MyText {
     /** The Hebrew with each mark as its name, the prefix joined («ב-9301» → «בכרמיאל»); null when a mark is lost. */
     fun unmarkNames(he: String, names: List<String>): String? {
         var s = Terms.unmark(he, names) ?: return null
-        for (n in names.toSet()) s = Regex("(?<![\\p{L}])([ובלמהשכ]{1,2})-" + n).replace(s, "$1$n")
+        for (n in names.toSet()) s = Regex("(?<![\\p{L}])([ובלמהשכ]{1,2})[-־]" + n).replace(s, "$1$n")
         return s
     }
 

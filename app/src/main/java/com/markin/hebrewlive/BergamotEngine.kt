@@ -41,6 +41,13 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
 
     val pairs: Set<String> get() = models.keys - ENRU_SPARE
 
+    /** The last translation lost a mark of [com.markin.hebrewlive.live.Terms]: done again without them (for the journal). */
+    @Volatile var lastTermsLost: Boolean = false
+        private set
+    /** The last [addressed] lost a mark of a name: done again without them. */
+    @Volatile var lastNamesLost: Boolean = false
+        private set
+
     /** The last translation into Russian came from en→ru 2.1, since 3.0 lost a digit (for the journal). */
     @Volatile var lastSpare: Boolean = false
         private set
@@ -67,9 +74,11 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val source = if (from == "he") TranslatorText.hebrew(text) else text
         // the dictionary of terms (0.25.1): marks the translator keeps, the Russian after it
         val (marked, terms) = if (from == "he" && to == "ru") com.markin.hebrewlive.live.Terms.mark(source) else source to emptyList()
+        lastTermsLost = false
         fun run(a: Long, b: Long): String {
             val raw = NativeBergamot.translate(a, b, marked).trim()
-            return if (terms.isEmpty()) raw else com.markin.hebrewlive.live.Terms.unmark(raw, terms) ?: NativeBergamot.translate(a, b, source).trim()
+            return if (terms.isEmpty()) raw else com.markin.hebrewlive.live.Terms.unmark(raw, terms)
+                ?: NativeBergamot.translate(a, b, source).trim().also { lastTermsLost = true }
         }
         var out = run(a, b)
         lastSpare = false
@@ -93,9 +102,11 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
      */
     fun addressed(text: String, from: String, gender: String?): String? {
         lastAddressed = null
+        lastNamesLost = false
         // names as marks (П22): a lost mark, the phrase once more without them
         val (marked, names) = if (from == "ru") MyText.markNames(text) else text to emptyList()
         if (names.isNotEmpty()) addressedOnce(marked, from, gender)?.let { he -> MyText.unmarkNames(he, names)?.let { return it } }
+        if (names.isNotEmpty()) lastNamesLost = true
         return addressedOnce(text, from, gender)
     }
 
