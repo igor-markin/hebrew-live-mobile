@@ -39,7 +39,11 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         }
     }
 
-    val pairs: Set<String> get() = models.keys
+    val pairs: Set<String> get() = models.keys - ENRU_SPARE
+
+    /** The last translation into Russian came from en→ru 2.1, since 3.0 lost a digit (for the journal). */
+    @Volatile var lastSpare: Boolean = false
+        private set
 
     /** `from` → `to` is possible with the sets loaded. */
     fun can(from: String, to: String): Boolean = from == to || route(from, to) != null
@@ -63,8 +67,19 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val source = if (from == "he") TranslatorText.hebrew(text) else text
         // the dictionary of terms (0.25.1): marks the translator keeps, the Russian after it
         val (marked, terms) = if (from == "he" && to == "ru") com.markin.hebrewlive.live.Terms.mark(source) else source to emptyList()
-        var out = NativeBergamot.translate(a, b, marked).trim()
-        if (terms.isNotEmpty()) out = com.markin.hebrewlive.live.Terms.unmark(out, terms) ?: NativeBergamot.translate(a, b, source).trim()
+        fun run(a: Long, b: Long): String {
+            val raw = NativeBergamot.translate(a, b, marked).trim()
+            return if (terms.isEmpty()) raw else com.markin.hebrewlive.live.Terms.unmark(raw, terms) ?: NativeBergamot.translate(a, b, source).trim()
+        }
+        var out = run(a, b)
+        lastSpare = false
+        // П21 (Igor's yes 07.12): 3.0 dropped the last of «…5, 6» (mt_ab 07.12); with fewer digits than the source,
+        // the phrase again through 2.1, taken when it keeps more of them
+        val spare = models[ENRU_SPARE]
+        if (to == "ru" && spare != null && digits(out) < digits(source)) {
+            val again = if (from == "en") run(spare, 0L) else models["${from}en"]?.let { run(it, spare) }
+            if (spareBetter(source, out, again)) { out = again!!; lastSpare = true }
+        }
         if (to == "ru") out = TranslatorText.russian(out)
         val ms = (System.nanoTime() - t0) / 1e6
         lastStats = MtStats(out.split(' ').count { it.isNotEmpty() }, ms, "eos")
@@ -78,6 +93,13 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
      */
     fun addressed(text: String, from: String, gender: String?): String? {
         lastAddressed = null
+        // names as marks (П22): a lost mark, the phrase once more without them
+        val (marked, names) = if (from == "ru") MyText.markNames(text) else text to emptyList()
+        if (names.isNotEmpty()) addressedOnce(marked, from, gender)?.let { he -> MyText.unmarkNames(he, names)?.let { return it } }
+        return addressedOnce(text, from, gender)
+    }
+
+    private fun addressedOnce(text: String, from: String, gender: String?): String? {
         val en = translateText(text, from, "en") ?: return null
         val b = models["enhe"] ?: return null
         val t0 = System.nanoTime()
@@ -85,7 +107,8 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val cut = MyText.cutLabel(labelled)
         lastAddressed = Addressed(en, labelled, cut != null, (System.nanoTime() - t0) / 1_000_000)
         val he = cut ?: translateText(en, "en", "he") ?: return null
-        return if (gender == "f") MyText.feminine(he) else he
+        // I am a man whoever I speak to (П23)
+        return MyText.masculineMe(if (gender == "f") MyText.feminine(he) else he)
     }
 
     /** The last [addressed] call, for the journal. */
@@ -150,6 +173,16 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     }
 
     companion object {
+        /** The key of en→ru 2.1 when 3.0 is loaded: only the second try of [translateText], not a direction. */
+        const val ENRU_SPARE = "enru_spare"
+
+        /** How many digits a text has (a term's mark is replaced before this is counted). */
+        fun digits(text: String): Int = text.count { it in '0'..'9' }
+
+        /** 3.0's `first` lost digits of `source` and 2.1's `again` keeps more of them. */
+        fun spareBetter(source: String, first: String, again: String?): Boolean =
+            again != null && digits(first) < digits(source) && digits(again) > digits(first)
+
         /**
          * As Firefox runs these models (toolkit/components/translations, bergamot-translator's tiny settings), but
          * max-length-factor 3: with 2 a one-word source is cut, «שלום» → «Hello» → «Здравству» (Pixel 06.12 10:50;

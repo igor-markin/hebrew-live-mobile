@@ -15,6 +15,14 @@ object Terms {
         // «בנושא אורתודונטיה» went as «по теме олтодонтия» (the journal's mt_he_check of 0.25.1); Igor's yes 06.12 (0.25.2).
         // Only in a menu's «בנושא …» and «ל…» (0.25.3, Igor's yes): «מרפאת אורתודונטיה» is right without it
         Term(Regex("(?:(?<=(?:^|\\s)ל)|(?<=(?:^|\\s)בנושא\\s))אורתודונטיה(?!\\p{L})"), "ортодонтии"),
+        // The log review of 07.12 (Maccabi Dent, Pixel 06.12), Igor's yes 07.12, whole phrases:
+        // П16: he→en «To make an existing appointment date» → «Чтобы назначить существующую дату назначения»
+        Term(Regex("(?<=(?:^|\\s))להשמעה וביטול מועד תור קיים(?!\\p{L})"), "Чтобы прослушать или отменить существующую запись"),
+        // П17: «No number was tremed» → «Никакого количества не было огромно»
+        Term(Regex("(?<=(?:^|\\s))לא הוקש מספר(?!\\p{L})"), "Номер не набран"),
+        // П20: «enter a medical file» → «ввести медицинский файл», «медицинскую сумку»; he→ru goes through English
+        // inside one call of the translator, so the term is on the Hebrew of that English
+        Term(Regex("(?<=(?:^|\\s))כניסה לתיק רפואי(?!\\p{L})"), "войти в медицинскую карту"),
     )
 
     /** The translator keeps a number as it is: the journal's «mt_term_check» measures which marks survive he→en→ru. */

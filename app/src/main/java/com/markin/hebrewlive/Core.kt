@@ -589,15 +589,26 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         BergamotEngine(mapOf("heen" to store.dir("heen"), "enru" to old)).use { o ->
             fun timed(e: BergamotEngine, text: String, from: String): Pair<String?, Double> = e.translateText(text, from, "ru") to e.lastStats.genMs
             for (line in lines) {
+                // my Russian as Vosk writes it (the log review of 07.12): the path of MyVoice and translateMine
+                if (line.any { it in 'а'..'я' || it in 'А'..'Я' }) {
+                    val ru = com.markin.hebrewlive.live.MyText.sentence(line)
+                    val src = com.markin.hebrewlive.live.RuNumbers.digits(ru)
+                    Trace.event("mt_ab_my", "heard" to line, "ru" to ru, "ru_digits" to src.takeIf { it != ru },
+                        "he_f" to t.addressed(src, "ru", "f"), "he_m" to t.addressed(src, "ru", "m"))
+                    continue
+                }
                 val he = line.any { it in '\u0590'..'\u05FF' }
-                val en = if (he) t.translateText(line, "he", "en") ?: continue else line
+                // the Hebrew as a call gives it to the translator: the recognizer's slips fixed (heardFix, MenuWords)
+                val src = if (he) com.markin.hebrewlive.live.MenuWords.fix(com.markin.hebrewlive.live.LiveText.heardFix(line)) else line
+                val en = if (he) t.translateText(src, "he", "en") ?: continue else line
                 val (n, nMs) = timed(t, en, "en")
                 val (w, wMs) = timed(o, en, "en")
                 if (he) {
-                    val (nf, nfMs) = timed(t, line, "he")
-                    val (wf, wfMs) = timed(o, line, "he")
-                    Trace.event("mt_ab", "he" to line, "en" to en, "ru_21" to w, "ms_21" to wMs, "ru_30" to n, "ms_30" to nMs,
-                        "he_ru_21" to wf, "he_ru_ms_21" to wfMs, "he_ru_30" to nf, "he_ru_ms_30" to nfMs)
+                    val (nf, nfMs) = timed(t, src, "he")
+                    val spare = t.lastSpare
+                    val (wf, wfMs) = timed(o, src, "he")
+                    Trace.event("mt_ab", "he" to line, "fixed" to src.takeIf { it != line }, "en" to en, "ru_21" to w, "ms_21" to wMs, "ru_30" to n, "ms_30" to nMs,
+                        "he_ru_21" to wf, "he_ru_ms_21" to wfMs, "he_ru_30" to nf, "he_ru_ms_30" to nfMs, "spare" to spare)
                 } else Trace.event("mt_ab", "en" to en, "ru_21" to w, "ms_21" to wMs, "ru_30" to n, "ms_30" to nMs)
             }
         }

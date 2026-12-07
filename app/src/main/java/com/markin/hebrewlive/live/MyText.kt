@@ -20,9 +20,21 @@ object MyText {
         "можете", "можешь", "разве", "неужели", "правда",
     )
 
+    /**
+     * What Vosk writes for my words (the log review of 07.12, П22, Igor's yes 07.12; Pixel 06.12): «живу в кормиэле»
+     * (→ «בעבודת מאכילה», "in the work of feeding"), «на ибрите», «на иварите». These exact forms only.
+     */
+    private val VOSK_AS = listOf(
+        Regex("(?<![\\p{L}])[кК][оа]рмиэле(?![\\p{L}])") to "Кармиэле",
+        Regex("(?<![\\p{L}])(?:ибрите|иварите)(?![\\p{L}])") to "иврите",
+    )
+
+    /** `heard` with [VOSK_AS] fixed. */
+    fun voskFix(heard: String): String = VOSK_AS.fold(heard) { t, (re, to) -> re.replace(t, to) }
+
     /** «можно завтра в десять» → «Можно завтра в десять?»; «я приду завтра» → «Я приду завтра.» */
     fun sentence(heard: String): String {
-        val words = heard.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = voskFix(heard).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return ""
         val text = words.joinToString(" ")
         val question = words.first().lowercase() in QUESTION_STARTS || words.drop(1).take(3).any { it.lowercase() == "ли" }
@@ -96,6 +108,52 @@ object MyText {
         "הולך" to "הולכת", "בא" to "באה", "נמצא" to "נמצאת", "חוזר" to "חוזרת", "מתקשר" to "מתקשרת", "שואל" to "שואלת",
         "מחכה" to "מחכה", "עושה" to "עושה", "מרגיש" to "מרגישה", "יכל" to "יכלה",
     )
+
+    /**
+     * Names the translator gets wrong in my Russian (П22, Igor's yes 07.12; Pixel 06.12: «Алло оль» → «שלום הוא», «Оля» →
+     * «אוליה», «אוהלה», «אולה»; «Кармиэль» → «מאכילה»): each goes through the translator as a number mark, as [Terms] does.
+     */
+    private val NAMES = listOf(
+        Regex("(?<![\\p{L}])[Кк]армиэл(?:ь|е|я|ем)(?![\\p{L}])") to "כרמיאל",
+        Regex("(?<![\\p{L}])[Оо]л(?:я|ь)(?![\\p{L}])") to "אוליה",
+    )
+
+    /** My Russian with its [NAMES] as marks, and the Hebrew of each mark in order. */
+    fun markNames(ru: String): Pair<String, List<String>> {
+        val he = mutableListOf<String>()
+        var out = ru
+        for ((re, name) in NAMES) out = re.replace(out) { he += name; Terms.markOf(he.size - 1) }
+        return out to he
+    }
+
+    /** The Hebrew with each mark as its name, the prefix joined («ב-9301» → «בכרמיאל»); null when a mark is lost. */
+    fun unmarkNames(he: String, names: List<String>): String? {
+        var s = Terms.unmark(he, names) ?: return null
+        for (n in names.toSet()) s = Regex("(?<![\\p{L}])([ובלמהשכ]{1,2})-" + n).replace(s, "$1$n")
+        return s
+    }
+
+    /**
+     * I speak of myself as a man (П23, Igor's yes 07.12): «Madam,» in front made my «Должен был сказать» «הייתי צריכה»
+     * (Pixel 06.12 16:57). After «אני» or «הייתי», a feminine form of [PRESENT] becomes masculine again.
+     */
+    fun masculineMe(hebrew: String): String {
+        val words = hebrew.split(' ').toMutableList()
+        for (i in words.indices) {
+            if (parts(words[i]).second !in ME) continue
+            var j = i + 1
+            while (j < words.size && j <= i + 3) {
+                val (l, c, t) = parts(words[j])
+                if (c in SKIP) { j++; continue }
+                MASCULINE[c]?.let { words[j] = l + it + t }
+                break
+            }
+        }
+        return words.joinToString(" ")
+    }
+
+    private val ME = setOf("אני", "ואני", "שאני", "הייתי", "והייתי", "שהייתי")
+    private val MASCULINE: Map<String, String> by lazy { PRESENT.entries.filter { it.key != it.value }.associate { it.value to it.key } }
 
     /** «גברתי,», «אדוני,», «גברת,» at the start, with its comma, colon or full stop. */
     private val LABEL = Regex("^(?:גברתי|אדוני|גברת)\\s*[,:.]?\\s*")

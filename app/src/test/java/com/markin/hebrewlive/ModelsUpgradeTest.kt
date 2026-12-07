@@ -43,6 +43,7 @@ class ModelsUpgradeTest {
         assertTrue(store.usable(LangPacks.RU))
         assertEquals("2.1", store.enruVersion())
         assertEquals(store.dir("enru"), store.dirs()["enru"])
+        assertNull(store.dirs()[BergamotEngine.ENRU_SPARE])
         // 3.0 downloaded and marked
         put(LangPacks.ENRU_30)
         File(store.folder, "ru.verified").writeText("new")
@@ -51,6 +52,8 @@ class ModelsUpgradeTest {
         assertEquals("3.0", store.enruVersion())
         assertEquals(store.dir("enru30"), store.dirs()["enru"])
         assertEquals(store.dir("ruen"), store.dirs()["ruen"])
+        // П21 (07.12): 2.1 beside it, the second try when 3.0 loses a digit
+        assertEquals(store.dir("enru"), store.dirs()[BergamotEngine.ENRU_SPARE])
         // 2.1 stays on the phone
         assertTrue(LangPacks.ENRU_21.all { store.file(it).isFile })
     }

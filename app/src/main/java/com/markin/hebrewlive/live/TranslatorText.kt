@@ -184,10 +184,18 @@ object TranslatorText {
     private val CLICK = Regex("(?<![\\p{L}])([Щщ])[её]лкните(?=\\s+[0-9*#])")
 
     /**
-     * en→ru 3.0 repeats the key with a made-up verb (Pixel 07.12, mt_ab: «нажмите 2 клинуть 2»); Igor 07.12: only
-     * «нажмите N клинуть N» with the same N becomes «нажмите N», other forms of «клинуть» stay.
+     * en→ru 3.0 repeats the key with a made-up verb (Pixel 07.12, mt_ab: «нажмите 2 клинуть 2», then «нажмите 2 клики 2»,
+     * П19 of the log review); Igor 07.12: only «нажмите N клинуть N» or «… клики N» with the same N becomes «нажмите N».
      */
-    private val CLICK_TWICE = Regex("(?<![\\p{L}])([Нн]ажмите\\s+([0-9*#]+))\\s+клинуть\\s+\\2(?![0-9*#])")
+    private val CLICK_TWICE = Regex("(?<![\\p{L}])([Нн]ажмите\\s+([0-9*#]+))\\s+(?:клинуть|клики)\\s+\\2(?![0-9*#])")
+
+    /**
+     * en→ru 3.0's «without waiting» (mt_ab 07.12; 2.1 wrote «не дожидаясь»): П18 of the log review, Igor's yes 07.12.
+     */
+    private val NOT_WAITING = listOf(
+        Regex("(?<![\\p{L}])([Нн])е дожимая(?![\\p{L}])") to "$1е дожидаясь",
+        Regex("(?<![\\p{L}])([Нн])е дожидается на линии(?![\\p{L}])") to "$1е дожидаясь на линии",
+    )
 
     /** The Russian a translator call gives back. */
     fun russian(text: String): String {
@@ -195,6 +203,7 @@ object TranslatorText {
         var out = NIS.replace(text, "шекелей")
         out = CLICK.replace(out) { m -> if (m.groupValues[1] == "Щ") "Нажмите" else "нажмите" }
         out = CLICK_TWICE.replace(out) { m -> m.groupValues[1] }
+        out = NOT_WAITING.fold(out) { t, (re, to) -> re.replace(t, to) }
         if (out.count { it in 'а'..'я' || it in 'А'..'Я' } > 0)
             out = LATIN.replace(out) { m -> ENGLISH[m.value.lowercase()] ?: m.value }
         return out

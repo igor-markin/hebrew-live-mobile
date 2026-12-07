@@ -51,12 +51,33 @@ object MenuWords {
 
     @Volatile var enabled = true
 
+    private val NUMBER_AHEAD = "(?=\\s+(?:[0-9]{1,2}|" + DIGITS.keys.joinToString("|") + ")(?![\\p{L}]))"
+    private const val WORD_START = "(?<![\\p{L}\\-])"
+    private const val WORD_END = "(?![\\p{L}0-9])"
+    /**
+     * Whole menu words heard as other words, which the word by word pass does not see (Maccabi Dent, Pixel 06.12;
+     * the log review of 07.12, П1–П5, Igor's yes 07.12). Only these exact forms; some change the count of words.
+     */
+    private val HEARD = listOf(
+        // «הענה כי שוש 2» → «есть ответ, что Shosh 2»
+        Regex(WORD_START + "הענה כי שוש" + NUMBER_AHEAD) to "אנא הקישו",
+        // «אנאקי שושיש» → «Анаки Шошиш»: «please press six»
+        Regex(WORD_START + "אנאקי שושיש" + WORD_END) to "אנא הקישו 6",
+        // «הקיש הוא אפס» → «0 0»
+        Regex(WORD_START + "הקיש הוא" + NUMBER_AHEAD) to "הקישו",
+        // «ה-Q0», «ה-Q שהוא 0» → «Q0»
+        Regex(WORD_START + "ה-Q0" + WORD_END) to "הקישו 0",
+        Regex(WORD_START + "ה-Q שהוא 0" + WORD_END) to "הקישו 0",
+        // «הכי שואפס» → «самое скачиваемую приложение»
+        Regex(WORD_START + "הכי שואפס" + WORD_END) to "הקישו 0",
+    )
+
     private fun core(word: String) = word.trim { it in EDGE }
     private fun tail(word: String) = word.substring(word.trimEnd { it in EDGE }.length)
     private fun number(word: String) = core(word) in NUMBERS || TWO_DIGITS.matches(core(word))
 
     fun fix(text: String): String {
-        val words = text.split(" ")
+        val words = HEARD.fold(text) { t, (re, to) -> re.replace(t, to) }.split(" ")
         val out = words.toMutableList()
         for ((i, word) in words.withIndex()) {
             val core = core(word)

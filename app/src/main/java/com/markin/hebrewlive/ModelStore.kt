@@ -134,6 +134,8 @@ class ModelStore(context: Context) {
         val out = LinkedHashMap<String, File>()
         for (p in ready()) for (f in p.files) out[f.pair] = dir(f.folder)
         if (olderRu()) { out["enru"] = dir("enru"); out["ruen"] = dir("ruen") }
+        // en→ru 2.1 beside 3.0: the translator's second try when 3.0 loses a digit (П21 of the log review 07.12)
+        else if (isReady(LangPacks.RU) && whole(LangPacks.ENRU_21)) out[BergamotEngine.ENRU_SPARE] = dir("enru")
         return out
     }
 
