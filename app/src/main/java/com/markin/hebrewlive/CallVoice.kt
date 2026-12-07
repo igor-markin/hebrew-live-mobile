@@ -84,7 +84,8 @@ class CallVoice(private val context: Context) {
      */
     fun toCall(text: String, voice: String, how: Int): String {
         val t = tts ?: return "TTS не запущен"
-        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() }
+        if (s == null && !Sim.on) return "нет служебного процесса"
         t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it } ?: return "нет голоса $voice"
         val file = File(context.cacheDir, "call-voice.wav")
         file.delete()
@@ -102,12 +103,45 @@ class CallVoice(private val context: Context) {
         if (error.isNotEmpty()) return error
         val synthMs = (System.nanoTime() - t0) / 1_000_000
         val (offset, rate) = wavHeader(file) ?: return "не WAV: ${file.length()} байт"
-        val out = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            runCatching { s.playToCall(fd, offset, rate, how) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
+        // «Пробный звонок» (0.26.0): to Igor and the recording instead of the call
+        val out = if (Sim.on) runCatching { Sim.play(file, offset, rate) }.getOrElse { "sim: ${it.message}" }
+        else ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            runCatching { s!!.playToCall(fd, offset, rate, how) }.getOrElse { "binder: ${it.message} (старый служебный процесс?)" }
         }
         val result = "синтез $synthMs мс; $out"
         Trace.event("call_voice", "how" to how, "voice" to voice, "text" to text, "result" to result)
         return result
+    }
+
+    /**
+     * `text` in `voice` as 16-bit mono PCM and its rate («Пробный звонок», 0.26.0: the other side's phrases); null when
+     * the synthesis failed. Not on the main thread, not while a call speaks.
+     */
+    fun synth(text: String, voice: String): Pair<ShortArray, Int>? {
+        val t = tts ?: run {
+            val came = CountDownLatch(1)
+            start { came.countDown() }
+            came.await(5, TimeUnit.SECONDS)
+            tts
+        } ?: return null
+        t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it } ?: return null
+        val file = File(context.cacheDir, "sim-phrase.wav")
+        file.delete()
+        val done = CountDownLatch(1)
+        var ok = true
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) {}
+            override fun onDone(id: String) = done.countDown()
+            @Deprecated("old API") override fun onError(id: String) { ok = false; done.countDown() }
+            override fun onError(id: String, code: Int) { ok = false; done.countDown() }
+        })
+        if (t.synthesizeToFile(text, Bundle(), file, "sim") != TextToSpeech.SUCCESS) return null
+        if (!done.await(15, TimeUnit.SECONDS) || !ok) return null
+        val (offset, rate) = wavHeader(file) ?: return null
+        val bytes = file.readBytes()
+        val pcm = ShortArray((bytes.size - offset) / 2)
+        java.nio.ByteBuffer.wrap(bytes, offset, pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
+        return pcm to rate
     }
 
     /**
@@ -271,6 +305,7 @@ class CallVoice(private val context: Context) {
     }
 
     @Volatile private var keepAlive: Thread? = null
+    @Volatile private var simRedirect = false
 
     /**
      * Call through the app on or off ([ICallAudio.redirect]). While on, tells the shell process every 2 s that the
@@ -278,6 +313,8 @@ class CallVoice(private val context: Context) {
      * never stays in MODE_CALL_REDIRECT after a call (Pixel 06.12 12:53).
      */
     fun redirect(on: Boolean, out: Int = 0): String {
+        // «Пробный звонок» (0.26.0): there is no call to take through the app
+        if (Sim.on || !on && simRedirect) { simRedirect = on; Trace.event("call_voice_redirect", "on" to on, "result" to "sim"); return if (on) "вкл (пробный звонок)" else "выкл (пробный звонок)" }
         val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
         if (on && !CallWatch.anyCall) return "приложение не видит звонка (CallWatch bound ${CallWatch.bound})"
         if (!on) keepAlive?.interrupt()

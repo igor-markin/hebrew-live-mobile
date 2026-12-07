@@ -46,6 +46,9 @@ interface ICallAudio {
     void stopMine() = 15;
     /** The other side's loudness in the redirect, 0..1 (0.24.5: the balance against the Russian said to me). */
     String relayVolume(float gain) = 17;
+    // The input events of `ms` (0.26.0, a headset's mute button as «Рация»): `getevent -lt` run as the shell, its
+    // device list and key lines, at most 16 KB.
+    String inputEvents(int ms) = 18;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }

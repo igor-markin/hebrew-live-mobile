@@ -92,14 +92,16 @@ class BlueVoice(private val context: Context) {
 
     /** Speaks `text` into the call; the result reads like [com.markin.hebrewlive.CallVoice.toCall]'s («…; ok: …»). */
     fun toCall(text: String, name: String, other: String?): String {
-        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() } ?: return "нет служебного процесса"
+        val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() }
+        if (s == null && !com.markin.hebrewlive.Sim.on) return "нет служебного процесса"
         val t0 = SystemClock.elapsedRealtime()
         val (pcm, info) = runCatching { synth(text, name, other) }.getOrElse { Trace.error("blue_say", it); return "BlueTTS: ${it.message}" }
         val synthMs = SystemClock.elapsedRealtime() - t0
         val file = File(context.cacheDir, "blue-call.wav")
         writeWav(file, pcm, CALL_RATE)
-        val out = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            runCatching { s.playToCall(fd, 44, CALL_RATE, 0) }.getOrElse { "binder: ${it.message}" }
+        val out = if (com.markin.hebrewlive.Sim.on) runCatching { com.markin.hebrewlive.Sim.play(file, 44, CALL_RATE) }.getOrElse { "sim: ${it.message}" }
+        else ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            runCatching { s!!.playToCall(fd, 44, CALL_RATE, 0) }.getOrElse { "binder: ${it.message}" }
         }
         val result = "синтез $synthMs мс ($info); $out"
         Trace.event("call_voice", "how" to 0, "voice" to name, "text" to text, "result" to result)

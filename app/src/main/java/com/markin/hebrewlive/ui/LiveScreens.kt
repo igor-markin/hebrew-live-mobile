@@ -249,6 +249,12 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (big) 1 else 2) {
             when {
                 s == null -> Btn("Готово", Modifier.weight(1f), minHeight = 56.dp) { back() }
+                s.kind == "call" && s.sim -> {
+                    Btn("Закончить", Modifier.weight(1f), icon = if (big) null else Icons.Stop, container = p.secondaryBox, content = p.onSecondaryBox,
+                        shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.stopSession() }
+                    Btn(if (s.paused) "Продолжить перевод" else "Пауза перевода", Modifier.weight(1.4f), icon = if (big) null else if (s.paused) Icons.Play else Icons.Pause,
+                        container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.togglePause() }
+                }
                 s.kind == "call" -> {
                     Btn("Звонилка", Modifier.weight(1f), icon = if (big) null else Icons.Dialpad, container = p.secondaryBox, content = p.onSecondaryBox,
                         shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.toDialer() }

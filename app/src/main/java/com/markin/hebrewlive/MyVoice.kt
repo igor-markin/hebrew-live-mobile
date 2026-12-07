@@ -80,7 +80,7 @@ class MyVoice(
     @Volatile var enVoice = ""
 
     private var recognizer: OnlineRecognizer? = null
-    @Volatile private var input: CallStream? = null
+    @Volatile private var input: AudioInput? = null
     @Volatile private var loop: Thread? = null
     @Volatile private var generation = 0
     private val speaker = Executors.newSingleThreadExecutor { Thread(it, "my-voice-speak") }
@@ -175,7 +175,7 @@ class MyVoice(
     /** Null when everything started, else why not. */
     private fun startLocked(): String? {
         if (!pack.isReady()) return "Сначала скачай распознавание русского в настройках"
-        if (!CallWatch.anyCall) return "Приложение не видит звонка"
+        if (!CallWatch.anyCall && !Sim.on) return "Приложение не видит звонка"
         if (engine.attached?.can("ru", "he") != true) return "Нет перевода с русского на иврит: скачай русский и иврит в настройках"
         val ttsStart = System.nanoTime()
         if (!voice.ready) {
@@ -210,7 +210,8 @@ class MyVoice(
         Trace.event("my_voice_start_steps", "tts_ms" to ttsMs, "asr_ms" to asrMs, "redirect_ms" to redirectMs,
             "both_ms" to (System.nanoTime() - asrStart) / 1_000_000)
         if (!r.startsWith("вкл") && !r.startsWith("уже вкл")) return "Звонок через приложение не включился: $r"
-        val stream = calls.openMine() ?: return "Микрофон не открылся: ${calls.lastError}"
+        val stream: AudioInput = if (Sim.on) Sim.SimMic().takeIf { it.ok } ?: return "Микрофон не открылся (пробный звонок)"
+            else calls.openMine() ?: return "Микрофон не открылся: ${calls.lastError}"
         input = stream
         val gen = ++generation
         loop = Thread({ listen(rec, stream, gen) }, "my-voice").also { it.start() }
@@ -240,7 +241,7 @@ class MyVoice(
      * Reads my microphone into Vosk. A source that gives no sound for [DEAD_MS] (Pixel 06.12 13:26: VOICE_COMMUNICATION
      * gave only silence in MODE_CALL_REDIRECT, 0.22.0) is closed and the next one of [CallAudio.MINE_SOURCES] opened.
      */
-    private fun listen(rec: OnlineRecognizer, first: CallStream, gen: Int) {
+    private fun listen(rec: OnlineRecognizer, first: AudioInput, gen: Int) {
         val current = java.util.concurrent.atomic.AtomicReference(first)
         var input = first
         val chunk = ShortArray(LiveEngine.RATE / 10)
@@ -253,6 +254,7 @@ class MyVoice(
         var lastLog = SystemClock.elapsedRealtime()
         var secEnergy = 0.0
         var secSamples = 0
+        var secZero = 0
         // the last block with sound in it; the watchdog closes a source that stays silent or stops giving blocks
         val lastSound = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
         val dead = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -296,7 +298,7 @@ class MyVoice(
                 if (n < 0) {
                     if (!dead.get() || generation != gen) break
                     // the watchdog closed a silent source: the next one
-                    val next = calls.openMine(after = input.source)
+                    val next = (input as? CallStream)?.let { calls.openMine(after = it.source) }
                     Trace.event("my_voice_source", "from" to input.label, "to" to next?.label, "error" to if (next == null) calls.lastError else null)
                     if (next == null) {
                         listener.onMode(mode, "Микрофон не слышно ни через один источник: ${calls.lastError}")
@@ -323,6 +325,10 @@ class MyVoice(
                     continue
                 }
                 onMic?.invoke(chunk, n)
+                // 0.26.0: a headset that mutes itself gives exact zeros, not quiet: how much of each second
+                var zero = true
+                for (i in 0 until n) if (chunk[i].toInt() != 0) { zero = false; break }
+                if (zero) secZero += n
                 var energy = 0.0
                 for (i in 0 until n) energy += chunk[i].toDouble() * chunk[i] / (32768.0 * 32768.0)
                 secEnergy += energy
@@ -332,8 +338,10 @@ class MyVoice(
                 if (db > -85) lastSound.set(now)
                 if (now - lastLog >= 1000) {
                     Trace.event("my_voice_audio", "mean_db" to 10 * Math.log10(secEnergy / maxOf(secSamples, 1) + 1e-9),
-                        "blocks_ms" to secSamples * 1000L / LiveEngine.RATE, "mode" to mode.name, "held" to held, "source" to input.label)
+                        "blocks_ms" to secSamples * 1000L / LiveEngine.RATE, "zero_ms" to secZero * 1000L / LiveEngine.RATE,
+                        "mode" to mode.name, "held" to held, "source" to input.label)
                     lastLog = now
+                    secZero = 0
                     secEnergy = 0.0
                     secSamples = 0
                 }

@@ -286,6 +286,27 @@ class CallAudioService() : ICallAudio.Stub() {
     @Volatile private var relayGain = 1f
     @Volatile private var relayTrack: AudioTrack? = null
 
+    override fun inputEvents(ms: Int): String = withShellIdentity {
+        try {
+            val p = ProcessBuilder("/system/bin/getevent", "-lt").redirectErrorStream(true).start()
+            val out = StringBuilder()
+            val reader = Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        if (out.length < 16_000 && ("EV_KEY" in line || "EV_SW" in line || line.startsWith("add device") || "name:" in line))
+                            synchronized(out) { out.append(line.trim()).append('\n') }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            Thread.sleep(ms.toLong().coerceIn(100, 120_000))
+            p.destroy()
+            reader.join(500)
+            synchronized(out) { out.toString() }
+        } catch (e: Throwable) {
+            "error: $e"
+        }
+    }
+
     override fun relayVolume(gain: Float): String {
         relayGain = gain.coerceIn(0f, 1f)
         val t = relayTrack

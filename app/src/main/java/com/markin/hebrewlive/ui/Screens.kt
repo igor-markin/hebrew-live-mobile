@@ -106,6 +106,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 top.startsWith("settings/") -> SettingsPage(state, actions, top.removePrefix("settings/"), ::go, ::back)
                 top == "setup" -> SetupScreen(state, actions, ::back)
                 top == "debug" -> DebugScreen(state, actions, ::back)
+                top == "sim" -> SimScreen(state, actions, ::back)
             }
         }
     }
@@ -221,7 +222,7 @@ fun minutes(seconds: Long): String = when {
 @Composable
 fun HistoryRow(h: History.Session, actions: AppActions, short: Boolean, onClick: () -> Unit) {
     val p = LocalPalette.current
-    val name = actions.nameOf(h) ?: if (h.kind == "call") "Звонок" else "Микрофон"
+    val name = if (h.sim) "Пробный звонок" else actions.nameOf(h) ?: if (h.kind == "call") "Звонок" else "Микрофон"
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
         .padding(horizontal = 4.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -402,6 +403,34 @@ private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Uni
         CallAccessUi.NOT_PAIRED -> "Не настроен: нужно один раз связать с отладкой по Wi-Fi"
         CallAccessUi.OFF -> "Выключен: нужно запустить"
     }, onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
+    SettingRow("Пробный звонок", "Проверить перевод без настоящего звонка: собеседник — запись или фразы", onClick = { go("sim") }) {
+        Ico(Icons.Chevron, p.muted, 20.dp)
+    }
+}
+
+/**
+ * «Пробный звонок» (0.26.0, Igor 07.12: «функция имитации звонка, чтобы я мог тестировать без реальных звонков»): the
+ * other side is a file, everything else works as in a call; what would go into the call plays to me.
+ */
+@Composable
+fun SimScreen(state: AppState, actions: AppActions, back: () -> Unit) {
+    val p = LocalPalette.current
+    LaunchedEffect(Unit) { actions.refreshSim() }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Header("Пробный звонок", back = back)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            T("Собеседник — запись или фразы, всё остальное как в звонке: «Перевожу», «Рация», меню. То, что ушло бы " +
+                "собеседнику, звучит у тебя. Лучше в наушниках: динамик слышит микрофон.", 13.sp, p.muted, line = 18.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (state.simNote.isNotEmpty()) T(state.simNote, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            if (state.session != null) T("Сейчас идёт перевод: пробный звонок начнётся после него", 14.sp, p.text, line = 20.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            for (src in state.simSources) SettingRow(src.title, src.hint, onClick = if (state.session == null && state.asrReady) ({ actions.startSim(src.id) }) else null) {
+                Ico(Icons.Play, p.muted, 20.dp)
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
 }
 
 @Composable

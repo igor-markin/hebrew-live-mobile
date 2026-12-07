@@ -113,6 +113,7 @@ object Trace {
         line.put("t", SystemClock.elapsedRealtime() - t0)
         line.put("at", synchronized(stamp) { stamp.format(Date()) })
         line.put("ev", ev)
+        if (Sim.on) line.put("sim", true)
         for ((k, v) in fields) line.put(k, json(v))
         synchronized(this) {
             try {

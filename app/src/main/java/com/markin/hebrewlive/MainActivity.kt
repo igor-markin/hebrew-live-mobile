@@ -129,6 +129,14 @@ class MainActivity : ComponentActivity() {
         CallService.update(this)
     }
 
+    /** 0.26.0 (T-497): keys the app gets while in front during a call or a sim (a headset's buttons); not consumed. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (core.state.session?.kind == "call" && event.repeatCount == 0)
+            Trace.event("key_app", "code" to event.keyCode, "name" to android.view.KeyEvent.keyCodeToString(event.keyCode),
+                "action" to event.action, "device" to event.device?.name, "source" to event.source)
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_SCREEN)?.let { core.state.route = it }

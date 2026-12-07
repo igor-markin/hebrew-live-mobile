@@ -145,6 +145,9 @@ class CallAudio(private val context: Context) {
 
     val isConnected: Boolean get() = service != null
 
+    /** `getevent` of `ms` in the shell process (0.26.0), or null without one (an older one has no such call). */
+    fun inputEvents(ms: Int): String? = runCatching { service?.inputEvents(ms) }.getOrNull()
+
     /** Asks the shell to let [CallWatch] follow calls: Telecom binds it from the next call on. */
     private fun allowCallControl(s: ICallAudio) {
         val out = try { s.allowCallControl(context.packageName) } catch (e: Throwable) { "error: $e" }

@@ -38,6 +38,9 @@ data class MineUi(val id: Int, val ru: String, val he: String?, val status: Stri
 /** One button of the answering machine's menu. */
 data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
 
+/** One «other side» for «Пробный звонок» (0.26.0). */
+data class SimSourceUi(val id: String, val title: String, val hint: String)
+
 /** A session going on now. */
 data class SessionUi(
     val kind: String,              // "call" or "mic"
@@ -49,6 +52,8 @@ data class SessionUi(
     /** The recording has my side too. */
     val bothSides: Boolean = false,
     val paused: Boolean = false,
+    /** «Пробный звонок» (0.26.0). */
+    val sim: Boolean = false,
 )
 
 /** The app's own shell process for call audio (started over Wireless debugging, no Shizuku). */
@@ -121,6 +126,9 @@ class AppState {
     var modelsLine by mutableStateOf("")
     /** «О моделях» (0.25.4). */
     var about by mutableStateOf(emptyList<ModelAbout>())
+    /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
+    var simSources by mutableStateOf(emptyList<SimSourceUi>())
+    var simNote by mutableStateOf("")
 
     // debug
     var status by mutableStateOf("")
@@ -190,6 +198,10 @@ interface AppActions {
     /** «Мой голос» from a ready file (0.23): the system file picker, then the voice is taken from the file. */
     fun pickVoiceFile() {}
     fun stopSession() {}
+    /** «Пробный звонок» (0.26.0): the sources to choose from, read again. */
+    fun refreshSim() {}
+    /** Starts a sim call with the source `id` ([SimSourceUi.id]). */
+    fun startSim(id: String) {}
     fun togglePause() {}
     fun toDialer() {}
     fun press(digit: Char, fromApp: Boolean) {}

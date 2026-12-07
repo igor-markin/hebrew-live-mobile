@@ -349,6 +349,7 @@ class LiveEngine(
     fun start(mode: Mode = Mode.MIC, name: String? = null) {
         if (recording) return
         this.mode = mode
+        sim = Sim.on
         LiveSettings.other = "f"; LiveSettings.otherHeard = ""   // a new call: a woman until switched (0.24.6, Igor 06.12)
         translating = true
         val gen = ++generation
@@ -428,6 +429,8 @@ class LiveEngine(
 
     /** The other side of the call via the app's shell process; null (and the status says why) while it cannot be opened. */
     private fun openCall(): AudioInput? {
+        // «Пробный звонок» (0.26.0): the other side is a file
+        if (sim) return Sim.input()
         val calls = callAudio
         if (calls == null || calls.state() == CallAudio.State.NOT_PAIRED) {
             listener.onStatus("Звук звонка не настроен: свяжи Hebrew Live с отладкой по Wi-Fi")
@@ -444,6 +447,8 @@ class LiveEngine(
     private fun open(): AudioInput? = if (mode == Mode.CALL) openCall() else openMic()
 
     private var sessionName = ""
+    /** This session is «Пробный звонок» (0.26.0): its other side is [Sim.input], never the call's audio. */
+    @Volatile private var sim = false
     /** Samples written to the session WAV so far: the audio clock of every event. */
     @Volatile private var samplesTotal = 0L
     private val audioS: Double get() = samplesTotal.toDouble() / RATE

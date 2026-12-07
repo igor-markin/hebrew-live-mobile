@@ -67,6 +67,8 @@ class History(private val dir: File) {
         /** The second translation's speed and seconds, when it was done in one go. */
         var secondSpeed: Speed? = null,
         var secondSeconds: Double = 0.0,
+        /** «Пробный звонок» (0.26.0): a call simulated from a file. */
+        var sim: Boolean = false,
     ) {
         val seconds: Long get() = maxOf(0L, (endMs - startMs) / 1000)
         /** The first translated sentence of the other side: the list's second line. */
@@ -87,6 +89,7 @@ class History(private val dir: File) {
             put("me_done", meDone)
             put("loudest_db", loudestDb)
             put("lang", lang)
+            if (sim) put("sim", true)
             if (otherGender.isNotEmpty()) put("other_gender", otherGender)
             put("transcript", transcript)
             put("target", target)
@@ -120,6 +123,7 @@ class History(private val dir: File) {
                 s.meDone = o.optBoolean("me_done")
                 s.loudestDb = o.optDouble("loudest_db", -90.0)
                 s.lang = o.optString("lang", "auto")
+                s.sim = o.optBoolean("sim")
                 s.otherGender = o.optString("other_gender")
                 s.transcript = o.optString("transcript", "live")
                 s.target = o.optString("target", "ru")

@@ -142,6 +142,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         // 0.24.5: the balance as kept, and the call's mute as the dialer sets it
         applyBalance(prefs.getInt("balance", 50))
         CallWatch.onMuted = { m -> main.post { if (state.micOff != m) { state.micOff = m; myVoice.muted = m; changed() } } }
+        // 0.26.0 (T-497): the microphone's mute as Android sees it, from any source (a headset's button too)
+        runCatching {
+            app.registerReceiver(object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context?, i: android.content.Intent?) {
+                    Trace.event("mic_mute_changed", "mute" to audio.isMicrophoneMute, "audio_mode" to audio.mode, "session" to session?.kind)
+                }
+            }, android.content.IntentFilter(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+        }.onFailure { Trace.error("mic_mute_receiver", it) }
         // 0.24.4: are the two sides of a recording kept apart on this phone? (at 16 kbit/s they were one)
         thread(name = "recorder-check") {
             Trace.event("recorder_check", "bit_rate" to Recorder.BIT_RATE, "result" to runCatching { Recorder.stereoCheck() }.getOrElse { "ошибка: $it" })
@@ -190,6 +198,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }, 1000)
         thread(name = "retention") { expire() }
         com.markin.hebrewlive.ui.pressFromOverlay = { digit -> press(digit, fromApp = false) }
+        Sim.ended = { main.post { if (session?.sim == true) { Trace.event("sim_file_ended"); stopSession() } } }
     }
 
     private fun changed() = main.post { listeners.toList().forEach { it() } }
@@ -804,7 +813,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (want != MyVoice.Mode.OFF) state.mineLine = "Включаю…"
         mineStarting = want != MyVoice.Mode.OFF && state.mineMode == "off"
         myVoice.voiceName = state.heVoice
-        myVoice.quiet = { meVoice.speakingLocal }
+        myVoice.quiet = { meVoice.speakingLocal || Sim.playing }
         if (want != MyVoice.Mode.OFF) meVoice.start {}
         thread(name = "my-voice-mode") {
             runCatching { myVoice.set(want) }.onFailure {
@@ -1162,6 +1171,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** A phone call started (the call service saw the audio mode change). */
     fun callStarted() {
+        // a real call during «Пробный звонок» (0.26.0) ends the sim and is translated
+        if (session?.sim == true) stopSession()
         if (session?.kind == "call") return
         if (session != null) stopSession()
         state.mineLines.clear()
@@ -1178,7 +1189,71 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     /** The phone call ended. */
     fun callEnded() {
-        if (session?.kind == "call") stopSession()
+        if (session?.kind == "call" && session?.sim != true) stopSession()
+    }
+
+    // ---------- «Пробный звонок» (0.26.0) ----------
+
+    private val simDir get() = File(app.getExternalFilesDir(null), "sim").apply { mkdirs() }
+
+    /**
+     * The sources: [SIM_PHRASES] said by the phone's Hebrew voice (made once), files put into `files/sim` (a call
+     * recording, any audio), and the newest sessions' WAVs (what the engine heard of the other side).
+     */
+    override fun refreshSim() {
+        thread(name = "sim-list") {
+            val out = ArrayList<com.markin.hebrewlive.ui.SimSourceUi>()
+            out += com.markin.hebrewlive.ui.SimSourceUi("tts", "Фразы автоответчика и регистратора",
+                "${SIM_PHRASES.size} фраз на иврите голосом телефона, с паузами для ответа")
+            for (f in simDir.listFiles().orEmpty().filter { it.isFile && it.name != SIM_TTS_FILE }.sortedByDescending { it.lastModified() })
+                out += com.markin.hebrewlive.ui.SimSourceUi("file:${f.name}", f.name, "Файл, ${mb(f.length())}")
+            for (f in sessionsDir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".wav") && it.length() > 32_000 }
+                .sortedByDescending { it.name }.take(15))
+                out += com.markin.hebrewlive.ui.SimSourceUi("session:${f.name}", "Сессия ${f.nameWithoutExtension}",
+                    "Собеседник, как его услышало приложение: ${f.length() / 2 / LiveEngine.RATE / 60} мин ${f.length() / 2 / LiveEngine.RATE % 60} с")
+            main.post { state.simSources = out }
+        }
+    }
+
+    override fun startSim(id: String) {
+        if (session != null) { state.note = "Сначала закончи текущий перевод"; return }
+        if (inCall(audio.mode)) { state.note = "Идёт настоящий звонок"; return }
+        if (!state.micAllowed) { state.note = "Нужен доступ к микрофону"; return }
+        thread(name = "sim-start") {
+            val file = when {
+                id == "tts" -> runCatching { simPhrases() }.getOrElse { Trace.error("sim_tts", it); main.post { state.simNote = "Фразы не озвучились: ${it.message}" }; return@thread }
+                id.startsWith("file:") -> File(simDir, id.removePrefix("file:"))
+                id.startsWith("session:") -> File(sessionsDir, id.removePrefix("session:"))
+                else -> null
+            }
+            if (file == null || !file.isFile) { main.post { state.simNote = "Файла нет: $id" }; return@thread }
+            main.post {
+                if (session != null) return@post
+                state.simNote = ""
+                Sim.start(file)
+                callStarted()
+            }
+        }
+    }
+
+    /** [SIM_PHRASES] in the phone's Hebrew voice with pauses, as one 16 kHz WAV (made once, kept in `files/sim`). */
+    private fun simPhrases(): File {
+        val out = File(simDir, SIM_TTS_FILE)
+        if (out.isFile && out.length() > 44) return out
+        main.post { state.simNote = "Озвучиваю фразы…" }
+        val voices = callVoice.choices("he")
+        val voice = state.heVoice.takeIf { it in voices } ?: voices.firstOrNull() ?: throw IllegalStateException("в телефоне нет голоса на иврите")
+        val all = ArrayList<Short>()
+        val pause = ShortArray(LiveEngine.RATE * 5 / 2)
+        for (he in SIM_PHRASES) {
+            val (pcm, rate) = callVoice.synth(he, voice) ?: throw IllegalStateException("синтез не удался: $he")
+            Sim.resample(pcm, rate, LiveEngine.RATE).forEach { all += it }
+            pause.forEach { all += it }
+        }
+        Sim.writeWav(out, all.toShortArray(), LiveEngine.RATE)
+        Trace.event("sim_tts", "voice" to voice, "phrases" to SIM_PHRASES.size, "seconds" to all.size / LiveEngine.RATE)
+        main.post { state.simNote = "" }
+        return out
     }
 
     override fun startMic() {
@@ -1199,6 +1274,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val s = History.Session(id, kind, System.currentTimeMillis())
         // an English call (0.25.0): its history is English, and no Hebrew pass runs on it after the call
         if (kind == "call" && LiveSettings.english) s.lang = "en"
+        s.sim = kind == "call" && Sim.on
         session = s
         cardsOwner = s
         startedAt = SystemClock.elapsedRealtime()
@@ -1209,12 +1285,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.partial = null
         state.elapsed = 0
         val record = kind == "call" && state.record
-        state.session = SessionUi(kind, if (kind == "call") "Звонок" else "Микрофон", s.startMs, recording = record)
+        state.session = SessionUi(kind, if (s.sim) "Пробный звонок" else if (kind == "call") "Звонок" else "Микрофон", s.startMs,
+            recording = record, sim = s.sim)
         if (state.testArmed && kind == "call") Trace.event("test_call", "armed" to true)
         CallService.update(app, mic = kind == "mic")
         engine.tap = null
         if (record) {
-            val r = Recorder(app, "HebrewLive-$id")
+            val r = Recorder(app, if (s.sim) "HebrewLive-sim-$id" else "HebrewLive-$id")
             if (r.start()) {
                 recorder = r
                 engine.tap = { block, n -> r.left(block, n) }
@@ -1227,7 +1304,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             }
             // the second file: my microphone (left) and the Russian said to me (right)
             if (kind == "call") {
-                val r2 = Recorder(app, "HebrewLive-$id-me")
+                val r2 = Recorder(app, if (s.sim) "HebrewLive-sim-$id-me" else "HebrewLive-$id-me")
                 if (r2.start()) {
                     val tl = TrackTimeline(r2)
                     meTracks = tl
@@ -1236,14 +1313,46 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             }
         }
         engine.speed.reset()
+        if (kind == "call") thread(name = "key-probe") { runCatching { keyProbe(s) }.onFailure { Trace.error("key_probe", it) } }
         withTranslator()   // normally loaded already; a call waits for it while it loads
         engine.start(if (kind == "call") LiveEngine.Mode.CALL else LiveEngine.Mode.MIC, id)
         Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record)
         changed()
     }
 
+    /**
+     * 0.26.0 (T-497, a headset's mute button as «Рация»): what the phone's input gives while a call (or a sim) runs.
+     * The shell's `getevent` in 15 s pieces: the devices once («input_devices»), every key line («key_raw»).
+     */
+    private fun keyProbe(s: History.Session) {
+        var listed = false
+        while (session === s) {
+            val out = calls.inputEvents(15_000)
+            if (out == null) { Thread.sleep(5_000); continue }
+            if (out.startsWith("error:")) { Trace.event("key_probe", "error" to out.take(300)); return }
+            val lines = out.lines().filter { it.isNotBlank() }
+            if (!listed) {
+                listed = true
+                Trace.event("input_devices", "lines" to lines.filter { !it.contains("EV_") }.take(60))
+            }
+            for (l in lines.filter { "EV_KEY" in it || "EV_SW" in it }.take(50)) Trace.event("key_raw", "line" to l)
+        }
+    }
+
     /** My own voice for the recording, while the call session runs; tries again if it was not given at once. */
     private fun uplinkLoop(r: Recorder) {
+        // «Пробный звонок» (0.26.0): what went «into the call», block by block in real time
+        if (Sim.on) {
+            main.post { state.session = state.session?.copy(bothSides = true) }
+            var next = SystemClock.elapsedRealtime()
+            while (recorder === r) {
+                val b = Sim.nextUplink()
+                r.right(b, b.size)
+                next += 100
+                Thread.sleep(maxOf(0L, next - SystemClock.elapsedRealtime()))
+            }
+            return
+        }
         var tries = 0
         while (recorder === r && tries < 10) {
             if (calls.state() == CallAudio.State.READY && calls.isConnected) {
@@ -1275,6 +1384,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     override fun stopSession() {
         val s = session ?: return
         session = null
+        if (s.sim) Sim.stop("закончен")
         val r = recorder
         recorder = null
         val tl = meTracks
@@ -1373,8 +1483,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         thread(name = "dtmf") {
             val tone = direct && runCatching { CallWatch.dtmf(digit) }.onFailure { Trace.error("dtmf_tone", it) }.getOrDefault(false)
             if (!tone && fromApp && !direct) Thread.sleep(700)   // the dialer comes to the front first: the key goes to the window in front
-            val ok = tone || (calls.isConnected && calls.key(digit))
-            Trace.event("dtmf", "digit" to digit.toString(), "ok" to ok, "how" to (if (tone) "tone" else "key"),
+            // «Пробный звонок» (0.26.0): no call to press in; the journal has the press
+            val ok = tone || Sim.on || (calls.isConnected && calls.key(digit))
+            Trace.event("dtmf", "digit" to digit.toString(), "ok" to ok, "how" to (if (tone) "tone" else if (Sim.on) "sim" else "key"),
                 "watch_bound" to CallWatch.bound, "error" to calls.lastError.ifEmpty { null })
             main.post {
                 val at = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
@@ -2049,6 +2160,20 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "Запишите меня на двадцать пятое мая в десять утра.",
             "Мой номер ноль пять четыре, сто двадцать три, сорок пять, шестьдесят семь.",
         )
+        /** «Пробный звонок» (0.26.0): what a clinic's answering machine and its clerk say, for the phone's voice. */
+        val SIM_PHRASES = listOf(
+            "שלום וברוכים הבאים למכבי דנט.",
+            "לקביעת תור, הקישו 1.",
+            "לביטול או שינוי של תור קיים, הקישו 2.",
+            "לקבלת שירות בוואטסאפ, אנא הקישו 3.",
+            "למעבר לנציג בנושא אורתודונטיה, אנא הקישו 7.",
+            "כל הנציגים שלנו עסוקים כרגע, אנא המתינו על הקו.",
+            "שלום, מדברת מירב, במה אוכל לעזור?",
+            "יש לנו תור פנוי ביום שלישי בשעה עשר בבוקר. זה מתאים לך?",
+            "אני צריכה את מספר תעודת הזהות שלך, בבקשה.",
+            "תודה, התור נקבע. יום טוב!",
+        )
+        const val SIM_TTS_FILE = "phrases-he.wav"
         /** The Hebrew recognizer in the APK: scripts/fetch-deps.sh downloads it at this revision (a test keeps them equal). */
         const val HE_ASR_REPO = "ivrit-ai/zipformer2-66m-streaming-he"
         const val HE_ASR_REV = "ee769a2a13b887f91572eec349458bfb0fe79e7a"
