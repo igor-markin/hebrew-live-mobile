@@ -313,9 +313,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "show_hebrew" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.showHebrew = value.toBoolean() }
             "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
             "debug_wav" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); engine.keepWav = value.toBoolean() }
-            "voice_he" -> { prefs.edit().putString(name, value).apply(); state.heVoice = value; myVoice.voiceName = value }
-            "voice_ru_f" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value }
-            "voice_ru_m" -> { prefs.edit().putString(name, value).apply(); state.ruVoiceMale = value }
+            "voice_he" -> { prefs.edit().putString(name, value).apply(); state.heVoice = value; myVoice.voiceName = value; refreshAbout() }
+            "voice_ru_f" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value; refreshAbout() }
+            "voice_ru_m" -> { prefs.edit().putString(name, value).apply(); state.ruVoiceMale = value; refreshAbout() }
             "voice_en" -> { prefs.edit().putString(name, value).apply(); state.enVoice = value; myVoice.enVoice = value }
         }
         state.tick++
@@ -434,7 +434,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 if (store.dirs().containsKey(info.pair)) (if (translator?.pairs?.contains(info.pair) == true) "Скачана, загружена" else "Скачана") else "Не скачана")
         }
         val tts = runCatching { app.packageManager.getPackageInfo("com.google.android.tts", 0) }.getOrNull()
-        val google = listOf(state.heVoice, state.ruVoice, state.ruVoiceMale).filter { it.isNotEmpty() && !it.startsWith("blue:") }
+        val google = listOf(state.heVoice, state.ruVoice, state.ruVoiceMale, state.enVoice).filter { it.isNotEmpty() && !it.startsWith("blue:") }
         out += com.markin.hebrewlive.ui.ModelAbout("Голоса: собеседник по-русски, я по-английски" + if (state.heVoice.startsWith("blue:")) "" else ", я на иврите",
             "Google TTS (Speech Services by Google)", tts?.versionName ?: "не установлен", null, "Google Play, com.google.android.tts",
             "Google, закрытая", if (tts == null) "Нет на телефоне" else "Выбраны: " + google.joinToString(", ").ifEmpty { "—" })
@@ -743,6 +743,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     state.enVoices = callVoice.choices("en")
                     if (state.enVoice !in state.enVoices) state.enVoice = CallVoice.EN_MALE.firstOrNull { it in state.enVoices } ?: state.enVoices.firstOrNull().orEmpty()
                     myVoice.enVoice = state.enVoice
+                    refreshAbout()   // 0.26.4: «О моделях» names the chosen Google voices once they are loaded
                 }
             }
             "he" -> setPref("voice_he", arg)

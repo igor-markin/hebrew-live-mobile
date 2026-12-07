@@ -183,11 +183,18 @@ object TranslatorText {
     /** A menu's «press N» said as «щелкните N» (the call of 06.12, 0.25.2's «…ортодонтия щелкните 7»). */
     private val CLICK = Regex("(?<![\\p{L}])([Щщ])[её]лкните(?=\\s+[0-9*#])")
 
+    /**
+     * en→ru 3.0 repeats the key with a made-up verb (Pixel 07.12, mt_ab: «нажмите 2 клинуть 2»); Igor 07.12: only
+     * «нажмите N клинуть N» with the same N becomes «нажмите N», other forms of «клинуть» stay.
+     */
+    private val CLICK_TWICE = Regex("(?<![\\p{L}])([Нн]ажмите\\s+([0-9*#]+))\\s+клинуть\\s+\\2(?![0-9*#])")
+
     /** The Russian a translator call gives back. */
     fun russian(text: String): String {
         if (text.isBlank()) return text
         var out = NIS.replace(text, "шекелей")
         out = CLICK.replace(out) { m -> if (m.groupValues[1] == "Щ") "Нажмите" else "нажмите" }
+        out = CLICK_TWICE.replace(out) { m -> m.groupValues[1] }
         if (out.count { it in 'а'..'я' || it in 'А'..'Я' } > 0)
             out = LATIN.replace(out) { m -> ENGLISH[m.value.lowercase()] ?: m.value }
         return out
