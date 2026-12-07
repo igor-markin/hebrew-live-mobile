@@ -462,8 +462,20 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
      * by itself on Wi-Fi (not on mobile data); 2.1 translates until then and its files stay.
      */
     private fun upgradeRu() {
-        if (!store.olderRu() || LangPacks.RU.lang in busyPacks) return
+        if (!store.olderRu()) return
         val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        // 0.26.2: at start in the background the app has no network yet (07.12 13:24: activeNetwork null); the
+        // download begins once an unmetered network is the app's
+        if (upgradeWatch == null) runCatching {
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(n: android.net.Network, c: android.net.NetworkCapabilities) {
+                    if (c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) main.post { upgradeRu() }
+                }
+            }
+            cm?.registerDefaultNetworkCallback(cb)
+            upgradeWatch = cb
+        }.onFailure { Trace.error("pack_mt_upgrade", it) }
+        if (LangPacks.RU.lang in busyPacks || upgradeTried) return
         // 0.26.1: isActiveNetworkMetered said true on the Pixel's Wi-Fi at start (07.12 13:22, Tailscale over Wi-Fi):
         // the default network's own NOT_METERED decides, the old answer is logged beside it
         val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
@@ -471,8 +483,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         Trace.event("pack_mt_upgrade", "lang" to "ru", "to" to "enru 3.0", "metered" to metered, "start" to !metered,
             "active_metered" to cm?.isActiveNetworkMetered, "wifi" to caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI),
             "vpn" to caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))
-        if (!metered) downloadPack(LangPacks.RU) { }
+        if (!metered) { upgradeTried = true; downloadPack(LangPacks.RU) { ok -> if (!ok) upgradeTried = false } }
     }
+
+    @Volatile private var upgradeWatch: android.net.ConnectivityManager.NetworkCallback? = null
+    @Volatile private var upgradeTried = false
 
     /** The first-run screen's button: every set the live translation needs, one after another. */
     override fun modelAction() {
