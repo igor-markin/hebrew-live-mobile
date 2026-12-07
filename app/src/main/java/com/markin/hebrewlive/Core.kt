@@ -447,6 +447,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         out += com.markin.hebrewlive.ui.ModelAbout("Ударения и огласовки иврита для BlueV3", "RenikudPlus, int8 (сжата здесь)",
             "среда renikud-plus 0.5.0", g2p.takeIf { it.isFile }?.length(), "huggingface.co/notmax123/RenikudPlus",
             "Apache 2.0 (веса), MIT (среда)", here(g2p.isFile))
+        // 0.26.3: what the screen shows, in the journal when it changes (checked from the computer, without the screen)
+        if (out != state.about) Trace.event("models_about", "models" to out.map {
+            listOf(it.purpose, it.name, it.version, it.size?.let { b -> mb(b) } ?: "не знаю", it.source, it.license, it.status).joinToString(" | ")
+        })
         state.about = out
     }
 
