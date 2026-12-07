@@ -1339,6 +1339,25 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    @Volatile private var voipProbeAt = 0L
+
+    /**
+     * The audio mode became MODE_IN_COMMUNICATION (a VoIP call) and nothing of ours runs (0.26.0, T-497: «обработка
+     * звонков из приложений: whatsapp и telegram», research only): after 5 s, each capture source for 2 s as the shell.
+     */
+    fun voipSeen() {
+        val now = SystemClock.elapsedRealtime()
+        if (session != null || now - voipProbeAt < 120_000) return
+        voipProbeAt = now
+        Trace.event("voip_seen", "audio_mode" to audio.mode)
+        thread(name = "voip-probe") {
+            Thread.sleep(5_000)
+            if (audio.mode != AudioManager.MODE_IN_COMMUNICATION) { Trace.event("voip_probe", "skipped" to "mode ${audio.mode}"); return@thread }
+            val out = calls.captureProbe(2_000)
+            Trace.event("voip_probe", "result" to (out ?: "нет служебного процесса")?.lines())
+        }
+    }
+
     /** My own voice for the recording, while the call session runs; tries again if it was not given at once. */
     private fun uplinkLoop(r: Recorder) {
         // «Пробный звонок» (0.26.0): what went «into the call», block by block in real time

@@ -49,6 +49,9 @@ interface ICallAudio {
     // The input events of `ms` (0.26.0, a headset's mute button as «Рация»): `getevent -lt` run as the shell, its
     // device list and key lines, at most 16 KB.
     String inputEvents(int ms) = 18;
+    // A VoIP call (WhatsApp, Telegram; 0.26.0 probe, T-497): each capture source for `ms` as the shell (opened? level,
+    // zeros, silenced), and the players and recordings Android lists now. Not while this service records.
+    String captureProbe(int ms) = 19;
     // Ends the shell process (a newer one replaces it, or «Остановить»).
     void destroy() = 16777114;
 }

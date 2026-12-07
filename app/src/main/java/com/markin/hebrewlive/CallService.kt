@@ -67,6 +67,8 @@ class CallService : Service() {
     }
 
     private fun onMode(mode: Int) {
+        // 0.26.0 (T-497): a VoIP call (WhatsApp, Telegram) — what the shell can capture of it, once a call
+        if (mode == android.media.AudioManager.MODE_IN_COMMUNICATION) core.voipSeen()
         if (inCall(mode)) {
             main.removeCallbacks(endLater)
             if (core.autostart || core.sessionKind == "call") core.callStarted()
