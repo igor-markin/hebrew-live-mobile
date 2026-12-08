@@ -98,6 +98,12 @@ class Call1208Test {
             TranslatorText.russian("Чтобы прослушать или отменить существующую запись Пресс 2."))
         assertEquals("Пройти к представителю, пожалуйста, нажмите 5.", TranslatorText.russian("Пройти к представителю, пожалуйста, Пресса 5."))
         assertEquals("Нажмите 4.", TranslatorText.russian("Пресс 4."))
+        // the replay of 0.29.0: the term of П16 then «pressed 2»
+        assertEquals("Чтобы прослушать или отменить существующую запись нажмите 2.",
+            TranslatorText.russian("Чтобы прослушать или отменить существующую запись нажато 2."))
+        assertEquals("Для оказания помощи Первый нажмите 3.", TranslatorText.russian("Для оказания помощи Первый нажат 3."))
+        assertEquals("Он был нажат 3 раза.", TranslatorText.russian("Он был нажат 3 раза."))
+        assertEquals("К вашим услугам - система маршрутизации вызовов.", TranslatorText.russian("На вашем сервисе - система маршрутизации вызовов."))
         // the press without a key is a press
         assertEquals("Свобода прессы.", TranslatorText.russian("Свобода прессы."))
     }
