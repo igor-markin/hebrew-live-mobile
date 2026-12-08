@@ -82,10 +82,21 @@ object Gender {
 
     private val NOT_PLURAL = setOf("אותם", "סתם", "בתם", "לכן")
 
-    /** The Hebrew speaks to many: «אתם», «סיימתם», «לכם». */
+    /**
+     * The Hebrew speaks to many: «אתם», «סיימתם», «לכם»; and (0.29.0) the future «תוכלו», «תקבלו» (ת…ו: only «you»
+     * many), and a menu's «הקישו», «לחצו», «בחרו». The call of 08.12 15:28: Maccabi Dent's «תוכלו לבצע» went «вы
+     * можете» → «ты можешь» because the other side was set as one person.
+     */
     fun plural(hebrew: String): Boolean = hebrew.split(Regex("\\s+")).map(::core).any { w ->
-        w !in NOT_PLURAL && (w in setOf("אתם", "אתן", "ואתם", "שאתם") || w.length >= 4 && w.endsWith("תם") || w.length >= 3 && w.endsWith("כם"))
+        val bare = if (w.length >= 5 && w.first() in "וש") w.drop(1) else w
+        w !in NOT_PLURAL && (w in setOf("אתם", "אתן", "ואתם", "שאתם") || w.length >= 4 && w.endsWith("תם") || w.length >= 3 && w.endsWith("כם") ||
+            bare.length >= 4 && bare.first() == 'ת' && bare.last() == 'ו' && !bare.endsWith("תו") && !bare.endsWith("יו") && bare !in NOT_YOU_MANY || bare in IMPERATIVE_MANY)
     }
+
+    /** ת…ו that is not a verb: a noun with «his» («תיקו», «תפקידו»; «…תו», «…יו» are left out above: «תשובתו»). */
+    private val NOT_YOU_MANY = setOf("תיקו", "תורו", "תוכנו", "תפקידו", "תחומו", "תקציבו", "תוקפו", "תורמו")
+    /** Imperatives to many, as phone menus say them. */
+    private val IMPERATIVE_MANY = setOf("הקישו", "לחצו", "בחרו", "המתינו", "השאירו", "פנו", "היכנסו", "הכנסו", "הזינו", "חייגו", "שימו")
 
     // ---------- the Russian ----------
 

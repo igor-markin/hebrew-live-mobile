@@ -71,6 +71,13 @@ class BergamotEngine(dirs: Map<String, File>, engine: Map<String, Map<String, St
         return models[pair]
     }
 
+    /** Cores as [LiveSettings.mtThreads] says, given to the engine when they change (08.12). */
+    private var threadsSet = 0
+    private fun threads() {
+        val n = LiveSettings.mtThreads
+        if (n != threadsSet) { NativeBergamot.setThreads(n); threadsSet = n }
+    }
+
     /** The Hebrew to English model the next call uses: "big" or "tiny" (for the journal). */
     val heModel: String get() = if (LiveSettings.heModel == "big" && LangPacks.HE_BIG_PAIR in models) "big" else "tiny"
 
@@ -79,6 +86,7 @@ class BergamotEngine(dirs: Map<String, File>, engine: Map<String, Map<String, St
         if (from == to) return text
         val (a, b) = route(from, to) ?: return null
         if (text.isBlank()) return ""
+        threads()
         val t0 = System.nanoTime()
         // numbers and menus said in words, as the small models understand them (TranslatorText)
         val source = if (from == "he") TranslatorText.hebrew(text) else text
@@ -186,7 +194,7 @@ class BergamotEngine(dirs: Map<String, File>, engine: Map<String, Map<String, St
     /** Forgets the open sentence: the next call starts as after a load. */
     fun forget() { covered = 0; produced = "" }
 
-    fun info(): Map<String, Any?> = mapOf("engine" to "bergamot", "pairs" to models.keys.sorted().joinToString(","), "he_model" to heModel)
+    fun info(): Map<String, Any?> = mapOf("engine" to "bergamot", "pairs" to models.keys.sorted().joinToString(","), "he_model" to heModel, "mt_threads" to LiveSettings.mtThreads)
 
     override fun close() {
         for (m in models.values) NativeBergamot.free(m)

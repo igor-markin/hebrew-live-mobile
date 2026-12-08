@@ -29,6 +29,11 @@ class LangPacksTest {
         assertEquals(setOf(LangPacks.HE_BIG_PAIR), big.pairs)
         assertEquals(setOf("model.bin", "srcvocab.spm", "trgvocab.spm"), big.files.map { it.name }.toSet() - "lex.bin")
         assertTrue(big.lang !in listOf("he", "ru"))
+        // 08.12: the mirror went into `folder` by position, and the phone asked Mozilla's CDN for the file: 404
+        for (f in big.files) {
+            assertEquals(LangPacks.MIRROR + f.attachment, f.url)
+            assertEquals(LangPacks.HE_BIG_PAIR, f.folder)
+        }
     }
 
     @Test fun configOfTinyModel() {

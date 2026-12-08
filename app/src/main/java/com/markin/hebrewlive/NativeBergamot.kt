@@ -13,4 +13,6 @@ object NativeBergamot {
     /** `text` through `first`, then through `second` when it is not 0 (he→en→ru: the first's target is the second's source). */
     external fun translate(first: Long, second: Long, text: String): String
     external fun free(model: Long)
+    /** Cores of each matrix multiply (ruy); 1 is the engine as Firefox runs it. Takes effect at the next call. */
+    external fun setThreads(threads: Int)
 }

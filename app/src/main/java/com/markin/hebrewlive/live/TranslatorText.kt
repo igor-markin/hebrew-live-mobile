@@ -75,7 +75,8 @@ object TranslatorText {
     /** The Hebrew a translator call gets. */
     fun hebrew(text: String): String {
         if (text.isBlank()) return text
-        val tokens = TWELVE.replace(text) { it.groupValues[1] + "שתים" }.split(" ")
+        val said = SAID_PLAINER.fold(text) { t, (re, to) -> re.replace(t, to) }
+        val tokens = TWELVE.replace(said) { it.groupValues[1] + "שתים" }.split(" ")
         val out = mutableListOf<String>()
         var i = 0
         while (i < tokens.size) {
@@ -203,12 +204,45 @@ object TranslatorText {
         Regex("(?<![\\p{L}])в клинику войти в медицинскую карту(?![\\p{L}])") to "в клинику, войти в медицинскую карту",
     )
 
+    /**
+     * Menu phrases said the way both he→en models understand them (0.29.0, the call of 08.12 15:28, OPUS-MT big and
+     * tiny checked on the menu's phrases with bergamot 0.4.5): «למעבר לנציג» (to a transfer to a representative) went
+     * «Для репрезентативного хода», «Для пропуска представителя Assuta»; «לשיחה עם נציג» (to talk with one) goes
+     * «Для беседы с представителем Assuta». «…המובילה מבית מכבי,» (from the house of Maccabi) went «из Бейт-Макаби»;
+     * «של מכבי» goes «Маккаби». «מבית מכבי שירותי בריאות» stays: it is «от Maccabi Health Services».
+     */
+    private val SAID_PLAINER = listOf(
+        Regex("(?<![\\p{L}])([ו]?)למעבר לנציג(?![\\p{L}])") to "$1לשיחה עם נציג",
+        Regex("(?<![\\p{L}])מבית מכבי(?![\\p{L}])(?!\\s+שירותי)") to "של מכבי",
+    )
+
+    /**
+     * «Press N» that en→ru 3.0 leaves a noun: «9301 Press 2.» → «Пресс 2.», the draft's «Пресса 2» (the call of 08.12
+     * 15:28, OPUS-MT big then en→ru 3.0).
+     */
+    private val PRESS_RU = Regex("(?<![\\p{L}])([Пп])ресс[аеуы]?(?=\\s+[0-9*#])")
+
+    /**
+     * The name Maccabi Dent as the models turn it (the call of 08.12 15:28): «Dant Maccabi», «Dennet Maccabi»,
+     * «Деннета Маккаби», «Maccabee Dent». The Russian keeps the Latin name, as the final pass writes «Maccabi Dent».
+     */
+    private val DENT = listOf(
+        Regex("(?<![\\p{L}])(?:Dennett?|Dant|Dent|Деннет\\p{L}*|Дант\\p{L}*|Дент\\p{L}*)\\s+(?:Maccab(?:i|ee)|Маккаби)(?![\\p{L}])") to "Maccabi Dent",
+        Regex("(?<![\\p{L}])(?:Maccabee|Маккаби)\\s+(?:Dent|Dant|Дент)(?![\\p{L}])") to "Maccabi Dent",
+    )
+
     /** The Russian a translator call gives back. */
     fun russian(text: String): String {
         if (text.isBlank()) return text
         var out = NIS.replace(text, "шекелей")
         out = CLICK.replace(out) { m -> if (m.groupValues[1] == "Щ") "Нажмите" else "нажмите" }
+        out = PRESS_RU.replace(out) { m ->
+            // a capital only where a sentence starts: «пожалуйста Пресса 2» → «пожалуйста нажмите 2»
+            val before = out.substring(0, m.range.first).trimEnd()
+            if (before.isEmpty() || before.last() in ".!?") "Нажмите" else "нажмите"
+        }
         out = CLICK_TWICE.replace(out) { m -> m.groupValues[1] }
+        out = DENT.fold(out) { t, (re, to) -> re.replace(t, to) }
         out = NOT_WAITING.fold(out) { t, (re, to) -> re.replace(t, to) }
         if (out.count { it in 'а'..'я' || it in 'А'..'Я' } > 0)
             out = LATIN.replace(out) { m -> ENGLISH[m.value.lowercase()] ?: m.value }
