@@ -1,6 +1,7 @@
 package com.markin.hebrewlive.live
 
 import com.markin.hebrewlive.BergamotEngine
+import com.markin.hebrewlive.LangPacks
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -18,7 +19,10 @@ class ReplayTest {
         val events = System.getProperty("replay.events")
         assumeTrue(events != null)
         val folder = File(System.getProperty("replay.model")!!)
-        val translator = BergamotEngine(folder.listFiles()!!.filter { File(it, "model.bin").isFile }.associate { it.name to it })
+        // each direction with its set's engine settings, as ModelStore gives them on the phone: OPUS-MT big has no
+        // alphas and needs int8shiftAll (08.12: with the default int8shiftAlphaAll the engine aborted on the first call)
+        val engine = LangPacks.ALL.flatMap { p -> p.pairs.map { it to p.engine } }.toMap()
+        val translator = BergamotEngine(folder.listFiles()!!.filter { File(it, "model.bin").isFile }.associate { it.name to it }, engine)
         val model = object : RawModel {
             override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
                 translator.chunk(text, forced, close, upto, from, to)

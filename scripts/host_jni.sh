@@ -4,7 +4,7 @@
 # Uses the translator engine checkout of scripts/fetch-deps.sh (third_party/translations/inference).
 set -e
 cd "$(dirname "$0")/.."
-OUT=$(realpath -m "$1"); mkdir -p "$OUT"
+OUT=$(python3 -c "import os,sys; print(os.path.abspath(sys.argv[1]))" "$1"); mkdir -p "$OUT"
 STUB=$(mktemp -d); mkdir -p "$STUB/android"
 cat > "$STUB/android/log.h" <<'H'
 #pragma once

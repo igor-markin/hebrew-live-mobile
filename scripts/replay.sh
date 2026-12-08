@@ -7,6 +7,6 @@
 set -e
 cd "$(dirname "$0")/.."
 : "${HL_MODEL:?set HL_MODEL to the folder of the models}" "${HL_HOSTLIB:?set HL_HOSTLIB to the folder of libbergamot_jni}"
-./gradlew testReleaseUnitTest --tests '*ReplayTest*' --rerun -Preplay.events="$(realpath "$1")" -Preplay.out="$(realpath -m "$2")" \
+./gradlew testReleaseUnitTest --tests '*ReplayTest*' --rerun -Preplay.events="$(realpath "$1")" -Preplay.out="$(python3 -c "import os,sys; print(os.path.abspath(sys.argv[1]))" "$2")" \
   -Preplay.model="$HL_MODEL" -Preplay.lib="$HL_HOSTLIB" \
   ${3:+-Preplay.settings="$3"} 2>&1 | grep -E "FAILED|BUILD|Exception" | head -5
