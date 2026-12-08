@@ -630,6 +630,9 @@ private fun HeModelBlock(state: AppState, actions: AppActions) {
     }
     ChoiceRow("С иврита на английский", "Точная лучше понимает смысл, но переводит медленнее. Меняется со следующей фразы.",
         actions.knob("he_model"), listOf("tiny" to "Быстрая (Mozilla)", "big" to "Точная (OPUS-MT big)")) { actions.setKnob("he_model", it) }
+    // Igor 08.12: the translator on several cores; which is best in a call shows the journal (mt_threads)
+    ChoiceRow("Ядер для перевода", "Больше ядер: перевод быстрее, но может мешать распознаванию. Меняется со следующей фразы.",
+        actions.knob("mt_threads"), listOf("1" to "1", "2" to "2", "4" to "4")) { actions.setKnob("mt_threads", it) }
 }
 
 /** «Сохранить журнал»: straight to Downloads/Hebrew Live; «Отправить» adds the share sheet. */

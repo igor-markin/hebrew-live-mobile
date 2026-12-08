@@ -44,6 +44,13 @@ object LiveSettings {
      */
     @Volatile var heModel = "tiny"
 
+    /**
+     * Cores of the translator's matrix multiplies (Igor 08.12): 1, 2 or 4. Tirgum on the Pixel, big model: 4 cores
+     * 1.7× faster than 1, 6 slower than 4. Here the recognizer (2 threads) and the voice (4) run beside it, so 2 by
+     * default until a call on 2 and on 4 shows which. Read before each translation.
+     */
+    @Volatile var mtThreads = 2
+
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
 
@@ -57,7 +64,7 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang,
-        "he_model" to heModel)
+        "he_model" to heModel, "mt_threads" to mtThreads)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -72,6 +79,7 @@ object LiveSettings {
             "other" -> other = value.takeIf { it == "" || it == "m" || it == "f" } ?: return false
             "lang" -> otherLang = value.takeIf { it == "he" || it == "en" } ?: return false
             "he_model" -> heModel = value.takeIf { it == "tiny" || it == "big" } ?: return false
+            "mt_threads" -> mtThreads = value.toIntOrNull()?.takeIf { it in listOf(1, 2, 4) } ?: return false
             else -> return false
         }
         return true

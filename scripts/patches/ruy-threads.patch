@@ -1,0 +1,64 @@
+diff --git a/inference/marian-fork/src/tensors/cpu/prod_blas.h b/inference/marian-fork/src/tensors/cpu/prod_blas.h
+index 4738c5e..a078b36 100644
+--- a/inference/marian-fork/src/tensors/cpu/prod_blas.h
++++ b/inference/marian-fork/src/tensors/cpu/prod_blas.h
+@@ -11,6 +11,7 @@
+     #include "ruy/ruy.h"
+     #include "ruy/system_aligned_alloc.h"
+ #pragma GCC pop
++    #include "ruy_threads.h"
+ #endif
+ 
+ #if USE_RUY_SGEMM
+@@ -53,7 +54,8 @@ inline void GemmRuy(const bool transA,
+                     const float beta,
+                     float *C,
+                     const int ldc) {
+-  ruy::Context context;
++  static thread_local ruy::Context context;
++  context.set_max_num_threads(::marian::cpu::ruyThreads().load(std::memory_order_relaxed));
+ 
+   // If we need to transpose, we can swap dimensions in layout claim the matrix
+   // is just column-major. Set ordering so transpose.
+diff --git a/inference/marian-fork/src/tensors/cpu/ruy_interface.h b/inference/marian-fork/src/tensors/cpu/ruy_interface.h
+index e9d1c99..004d313 100644
+--- a/inference/marian-fork/src/tensors/cpu/ruy_interface.h
++++ b/inference/marian-fork/src/tensors/cpu/ruy_interface.h
+@@ -10,6 +10,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include "integer_common.h"
++#include "ruy_threads.h"
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wcomment"
+ #include "ruy/platform.h"
+@@ -205,7 +206,9 @@ inline void transpose(const int8_t *input, Index rows, Index cols, int8_t *outpu
+       // The following is adapted from
+       // https://github.com/google/ruy/blob/878283640de7946a43053e8ebf4f15114fbc9156/example/example.cc#L129-L152
+ 
+-      ruy::Context context;
++      // one Context per thread, kept: its thread pool and buffers live across multiplies
++      static thread_local ruy::Context context;
++      context.set_max_num_threads(::marian::cpu::ruyThreads().load(std::memory_order_relaxed));
+       ruy::Matrix<std::int8_t> lhs;
+       ruy::MakeSimpleLayout(rows_A, width, ruy::Order::kRowMajor, lhs.mutable_layout());
+       lhs.set_data(input_A_prepared);
+diff --git a/inference/marian-fork/src/tensors/cpu/ruy_threads.h b/inference/marian-fork/src/tensors/cpu/ruy_threads.h
+new file mode 100644
+index 0000000..a562006
+--- /dev/null
++++ b/inference/marian-fork/src/tensors/cpu/ruy_threads.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include <atomic>
++
++namespace marian {
++namespace cpu {
++// How many threads each ruy multiply may use (Tirgum patch). A default ruy::Context runs on one thread, and marian
++// made a new Context for every multiply, so a phone used one core. Set it before translating; 1 is marian's own.
++inline std::atomic<int>& ruyThreads() {
++  static std::atomic<int> threads{1};
++  return threads;
++}
++}  // namespace cpu
++}  // namespace marian

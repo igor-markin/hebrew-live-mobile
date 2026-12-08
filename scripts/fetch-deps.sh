@@ -37,6 +37,13 @@ if [ "$(git -C $TR rev-parse HEAD 2>/dev/null || true)" != "$TRANSLATIONS_COMMIT
         git -C $TR submodule update -q --init --recursive --depth 1 "$m"
     done
 fi
+# Patches over the engine, as in Tirgum (igor-markin/offline-translator): ruy-threads gives each matrix multiply the
+# cores of «Ядер для перевода» (08.12); sentencepiece-clang21 lets a Mac's clang 21 build it. Applied once.
+for p in scripts/patches/*.patch; do
+    if git -C $TR apply --reverse --check "$PWD/$p" 2>/dev/null; then continue; fi
+    git -C $TR apply "$PWD/$p"
+    echo "patched: $p"
+done
 
 mkdir -p app/libs
 if [ ! -f "app/libs/$SHERPA_AAR" ]; then
