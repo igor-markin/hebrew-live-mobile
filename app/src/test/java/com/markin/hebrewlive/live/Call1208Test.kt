@@ -11,7 +11,9 @@ import org.junit.Test
  * фиксить»): the draft translated piece by piece, the name, «מועד תואר», «למעבר לנציג», «ты» to a menu.
  */
 class Call1208Test {
-    @After fun back() { LiveSettings.draftWhole = true }
+    // these cases are about the draft: drafts on (off by default since 0.30.0)
+    @org.junit.Before fun drafts() { LiveSettings.drafts = true }
+    @After fun back() { LiveSettings.draftWhole = true; LiveSettings.drafts = false }
 
     // ---------- the draft: the whole open sentence each call ----------
 

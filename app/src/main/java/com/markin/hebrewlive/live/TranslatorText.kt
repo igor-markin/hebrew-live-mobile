@@ -245,6 +245,12 @@ object TranslatorText {
     )
 
     /** The Russian a translator call gives back. */
+    /**
+     * «Вы» with a capital inside a sentence: the translator started a new sentence there («в приложении Maccabi Dent Вы
+     * можете», replay of the call 08.12 16:18 on 0.30.0). Lower case after a word without a sentence end.
+     */
+    private val YOU_MID = Regex("(?<=[\\p{L}\\d,;:»)\\-] )В(?:ы|ас|ам|ами|аш|аша|аше|аши|ашего|ашей|ашему|ашим|ашими|ашу|аших)(?!\\p{L})")
+
     fun russian(text: String): String {
         if (text.isBlank()) return text
         var out = NIS.replace(text, "шекелей")
@@ -258,6 +264,7 @@ object TranslatorText {
         out = DENT.fold(out) { t, (re, to) -> re.replace(t, to) }
         out = AT_YOUR_SERVICE.replace(out) { m -> if (m.groupValues[1] == "Н") "К вашим услугам" else "к вашим услугам" }
         out = NOT_WAITING.fold(out) { t, (re, to) -> re.replace(t, to) }
+        out = YOU_MID.replace(out) { m -> m.value.lowercase() }
         if (out.count { it in 'а'..'я' || it in 'А'..'Я' } > 0)
             out = LATIN.replace(out) { m -> ENGLISH[m.value.lowercase()] ?: m.value }
         return out

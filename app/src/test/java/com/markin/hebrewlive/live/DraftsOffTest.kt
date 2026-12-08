@@ -13,7 +13,7 @@ import org.junit.Test
  */
 class DraftsOffTest {
     @Before fun off() { LiveSettings.drafts = false }
-    @After fun on() { LiveSettings.drafts = true }
+    @After fun back() { LiveSettings.drafts = false }
 
     /** Word for word, the whole text each call. */
     private class Words : RawModel {
@@ -95,6 +95,17 @@ class DraftsOffTest {
         LiveSettings.drafts = true
         val (_, shown) = run("כלב, חתול סוס, פרה עז.", .4)
         assertTrue(shown.any { it.ru.isNotEmpty() && !it.closed })
+    }
+
+    @Test fun aMenuItemIsNotCutAtItsCommas() {
+        val (cards, _) = run("למעבר למכבי אסתטיקה, רשת מרפאות האסתטיקה המובילה מבית מכבי, הקישו שש.", .7)
+        assertEquals(cards.map { it.hebrewText() }.toString(), 1, cards.size)
+    }
+
+    @Test fun youInsideASentenceIsLowerCase() {
+        assertEquals("в приложении Maccabi Dent вы можете", TranslatorText.russian("в приложении Maccabi Dent Вы можете"))
+        assertEquals("Спасибо. Вы можете", TranslatorText.russian("Спасибо. Вы можете"))
+        assertEquals("Вы можете", TranslatorText.russian("Вы можете"))
     }
 
     @Test fun theSwitchIsInTheJournal() {
