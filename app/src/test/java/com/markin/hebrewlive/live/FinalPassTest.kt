@@ -1,6 +1,8 @@
 package com.markin.hebrewlive.live
 
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,6 +11,11 @@ import org.junit.Test
  * a final translation with a number the Hebrew does not have, or with Hebrew letters, is not taken.
  */
 class FinalPassTest {
+    // The final pass after a draft in pieces: since 0.29.2 a sentence the draft translated whole to its end is final at
+    // once (Card.wholeClose), so these cases run with the pieces of up to 0.28.
+    @Before fun pieces() { LiveSettings.draftWhole = false }
+    @After fun whole() { LiveSettings.draftWhole = true }
+
     /** Answers the n-th call with `answers[n]` (the last one again after that), word by word. */
     private class Scripted(private val answers: List<String>) : RawModel {
         /** The source of each call. */
