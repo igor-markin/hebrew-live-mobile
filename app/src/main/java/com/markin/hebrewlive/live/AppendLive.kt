@@ -768,8 +768,13 @@ class AppendLive(
         if (close) {
             synchronized(lock) {
                 // the whole sentence to its end in one call, nothing cut: as the final pass would translate it
-                c.wholeClose = whole && c.reason == "sentence" && c.base == 0 && c.src == "he" && result?.stop == "end" &&
-                    stop == "end" && c.out.isNotEmpty() && words.size == c.words.size
+                // Without drafts (0.30.1, Igor 08.12 «да»): a card cut at a comma or a pause is translated whole by
+                // this one call too; its final pass was «same» 3 of 3 in the call of 08.12 16:39 and cost 0.2–0.4 s.
+                val ended = result?.stop in setOf("end", "sentence") && stop in setOf("end", "sentence") &&
+                    !LiveText.endedEarly(result!!.words, words.size)
+                c.wholeClose = whole && c.base == 0 && c.src == "he" && c.out.isNotEmpty() && words.size == c.words.size &&
+                    (c.reason == "sentence" && result?.stop == "end" && stop == "end" ||
+                        !LiveSettings.drafts && c.reason != "sentence" && ended)
                 if (stop == "cap" && c.out.isNotEmpty() && !c.out.last().endsWith("…")) {
                     // cut at the limit: say so, and keep it out of the next card's context
                     c.out[c.out.size - 1] = c.out.last() + "…"
