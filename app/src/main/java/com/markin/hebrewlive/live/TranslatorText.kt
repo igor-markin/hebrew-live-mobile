@@ -104,6 +104,16 @@ object TranslatorText {
             out += tokens[i]
             i++
         }
+        // OPUS-MT big (0.29.2, call of 08.12 16:05): «לקבלת שירות בוואטסאפ לחצו 1» went «For service on WhatsApp press 1» →
+        // «За услуга в WhatsApp press 1», with a comma before «לחצו» «Для обслуживания в WhatsApp, нажмите 1» (and
+        // «Для беседы с представителем службы нажмите 4»); checked with bergamot 0.4.5. Only for the big model: the
+        // small one's menus were measured without it.
+        if (LiveSettings.heModel == "big") for (k in 1 until out.size) {
+            val before = split(out[k - 1])
+            if (split(out[k]).core == "לחצו" && before.core.isNotEmpty() && before.tail.isEmpty() && before.core !in PRESS_LEAD &&
+                out.getOrNull(k + 1)?.let { split(it).core.all { c -> c.isDigit() || c in "*#" } && split(it).core.isNotEmpty() } == true)
+                out[k - 1] = out[k - 1] + ","
+        }
         // one menu item a sentence: «לחצו 2, להגשת תביעה … לחצו 3» lost its «нажмите 3» as one sentence (06.12)
         for (k in 1 until out.size) {
             val w = split(out[k])
@@ -220,7 +230,7 @@ object TranslatorText {
      * «Press N» that en→ru 3.0 leaves a noun: «9301 Press 2.» → «Пресс 2.», the draft's «Пресса 2» (the call of 08.12
      * 15:28, OPUS-MT big then en→ru 3.0).
      */
-    private val PRESS_RU = Regex("(?<![\\p{L}])(?:([Пп])ресс[аеуы]?|([Нн])ажат[оаы]?)(?=\\s+[0-9*#]+\\s*(?:[.,;!?]|$))")
+    private val PRESS_RU = Regex("(?<![\\p{L}])(?:([Пп])ресс[аеуы]?|([Нн])ажат[оаы]?|[Pp]ress)(?=\\s+[0-9*#]+\\s*(?:[.,;!?]|$))")
 
     /** «לשירותכם» (at your service) went «На вашем сервисе» (replay of the call of 08.12 15:28, 0.29.0). */
     private val AT_YOUR_SERVICE = Regex("(?<![\\p{L}])([Нн])а вашем сервисе(?![\\p{L}])")
