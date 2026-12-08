@@ -80,6 +80,14 @@ class DraftsOffTest {
         assertTrue(cards[0].hebrewText().endsWith("גמל,"))
     }
 
+    @Test fun aCardCutAtACommaHasNoSecondPass() {
+        val model = Words()
+        val (cards, _) = run("כלב חתול סוס פרה עז גמל, דג ציפור.", 1.0, model)
+        assertEquals(2, cards.size)
+        assertTrue(cards.all { it.wholeClose && it.finalState == "same" })
+        assertEquals(2, model.calls)   // one call a card, no final pass
+    }
+
     @Test fun aCommaBeforeFiveSecondsDoesNotCut() {
         val (cards, _) = run("לתיאום תור, הקישו אחת.", 1.0)
         assertEquals(1, cards.size)
