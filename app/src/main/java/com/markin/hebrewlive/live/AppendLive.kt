@@ -619,7 +619,7 @@ class AppendLive(
         }
         val words: List<Word>
         val text: String
-        val forced: String
+        val shownForced: String
         val context: List<Pair<String, String>>
         val upto: Int
         synchronized(lock) {
@@ -627,16 +627,21 @@ class AppendLive(
             upto = if (close) c.words.size else upto0
             // The whole open sentence, as on the desktop: the words after `upto` are seen but not to be translated.
             text = c.hebrew(c.base)
-            forced = c.out.subList(c.baseOut, c.out.size).joinToString(" ")
+            shownForced = c.out.subList(c.baseOut, c.out.size).joinToString(" ")
             context = contextFor(c)
         }
+        // The whole open sentence each call (0.29.0, [LiveSettings.draftWhole]): nothing is forced, and the new
+        // translation takes the place of the open sentence's draft below.
+        val whole = LiveSettings.draftWhole
+        val forced = if (whole) "" else shownForced
         var result: ClauseResult? = null
         if (text.isNotEmpty() && LiveText.hasWords(text) && !cancelled) {
             if (close && c.reason != "sentence") {
                 // A pause is not a sentence end: the model must not finish the sentence for the speaker. Stops on,
                 // and no more new words than the Hebrew left can need.
                 val left = words.size - (c.covered - c.base)
-                result = mt.generate(text, forced, context, close = false, maxNew = LiveText.newWordsCap(left), from = c.src, why = "close-pause")
+                result = mt.generate(text, forced, context, close = false,
+                    maxNew = if (whole) null else LiveText.newWordsCap(left), from = c.src, why = "close-pause")
                 if (result.stop == "sentence" && LiveText.endedEarly(result.words, left)) {
                     // it ended its sentence long before the Hebrew did: the rest is the next sentence of this card
                     val first = result.words
@@ -662,11 +667,19 @@ class AppendLive(
         var days: List<WeekdayGuard.Issue> = emptyList()
         var covered: List<Word> = emptyList()
         val lagList: List<Double>
+        var replaced: String? = null
         synchronized(lock) {
+            // the whole sentence again: its draft so far goes, the new translation comes in its place (kept when the
+            // new one is empty, or the guards below cut all of it)
+            val before = if (whole && added.isNotEmpty() && c.out.size > c.baseOut) c.out.subList(c.baseOut, c.out.size).toList() else null
+            if (before != null) {
+                while (c.out.size > c.baseOut) c.out.removeAt(c.out.size - 1)
+                replaced = before.joinToString(" ")
+            }
             // A mark the model puts first («?», «»», «.») belongs to the word before it.
             while (added.isNotEmpty() && LiveText.PUNCTUATION_WORD.matches(added[0])) {
                 val mark = added.removeAt(0)
-                if (c.out.isNotEmpty()) c.out[c.out.size - 1] = c.out.last() + mark
+                if (c.out.size > (if (whole) c.baseOut else 0)) c.out[c.out.size - 1] = c.out.last() + mark
             }
             // the number and weekday guards compare with the Hebrew: an English card has none (0.25.0)
             if (!close && added.isNotEmpty() && c.src == "he") {
@@ -685,9 +698,10 @@ class AppendLive(
             days = dayIssues
             added.clear()
             added.addAll(newText.split(Regex("\\s+")).filter { it.isNotEmpty() })
-            if (added.isNotEmpty() && c.out.isNotEmpty() && LiveText.opening(c.out.last()) && !LiveText.PUNCTUATION_WORD.matches(added[0])) {
+            if (added.isNotEmpty() && c.out.size > (if (whole) c.baseOut else 0) && LiveText.opening(c.out.last()) && !LiveText.PUNCTUATION_WORD.matches(added[0])) {
                 added[0] = c.out.removeAt(c.out.size - 1) + added[0]   // «« 2».» → «2».»
             }
+            if (before != null && added.isEmpty()) { c.out.addAll(before); replaced = null }
             c.out.addAll(added)
             val t = audioNow()
             var reach = upto
@@ -714,7 +728,7 @@ class AppendLive(
             }
             timings.addLast(maxOf(1, covered.size) to (System.nanoTime() - began) / 1e9)
             while (timings.size > 20) timings.removeFirst()
-            if (added.isNotEmpty() || close) publish(c)
+            if (added.isNotEmpty() || close || replaced != null) publish(c)
         }
         if (close) {
             synchronized(lock) {
@@ -740,7 +754,8 @@ class AppendLive(
         }
         listener.trace("append_chunk", mapOf("card" to c.id, "why" to why, "stop" to stop, "words" to covered.size,
             "added" to added.size, "seconds" to Math.round((System.nanoTime() - began) / 1e6) / 1000.0,
-            "capped" to (stop == "cap"), "lags" to lagList, "he" to text, "ru_added" to added.joinToString(" ")))
+            "capped" to (stop == "cap"), "lags" to lagList, "he" to text, "ru_added" to added.joinToString(" "),
+            "whole" to whole, "ru_was" to replaced))
         if (days.isNotEmpty()) listener.trace("weekday_check", mapOf("card" to c.id, "issues" to days.map { it.toString() }))
     }
 

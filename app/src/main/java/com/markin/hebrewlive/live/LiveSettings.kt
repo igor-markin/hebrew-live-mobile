@@ -51,6 +51,15 @@ object LiveSettings {
      */
     @Volatile var mtThreads = 4
 
+    /**
+     * The draft of the open sentence (0.29.0, the call of 08.12 15:28: «качество — надо фиксить»): true, every call
+     * translates the sentence from its start up to the words heard and its translation takes the place of the draft
+     * shown so far; false, as up to 0.28: each call translates only the words no earlier call did, and the screen adds
+     * it («Пресса 2», «Пытка на сервис-представителя»: a piece of three words without the sentence around it). With the
+     * big model on 4 cores a call of a whole sentence takes 0.13–0.46 s, so the sentence fits in each call.
+     */
+    @Volatile var draftWhole = true
+
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
 
@@ -64,7 +73,7 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang,
-        "he_model" to heModel, "mt_threads" to mtThreads)
+        "he_model" to heModel, "mt_threads" to mtThreads, "draft_whole" to draftWhole)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -80,6 +89,7 @@ object LiveSettings {
             "lang" -> otherLang = value.takeIf { it == "he" || it == "en" } ?: return false
             "he_model" -> heModel = value.takeIf { it == "tiny" || it == "big" } ?: return false
             "mt_threads" -> mtThreads = value.toIntOrNull()?.takeIf { it in listOf(1, 2, 4) } ?: return false
+            "draft_whole" -> draftWhole = value.toBooleanStrictOrNull() ?: return false
             else -> return false
         }
         return true
