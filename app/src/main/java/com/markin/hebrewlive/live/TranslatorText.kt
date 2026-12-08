@@ -220,7 +220,10 @@ object TranslatorText {
      * «Press N» that en→ru 3.0 leaves a noun: «9301 Press 2.» → «Пресс 2.», the draft's «Пресса 2» (the call of 08.12
      * 15:28, OPUS-MT big then en→ru 3.0).
      */
-    private val PRESS_RU = Regex("(?<![\\p{L}])([Пп])ресс[аеуы]?(?=\\s+[0-9*#])")
+    private val PRESS_RU = Regex("(?<![\\p{L}])(?:([Пп])ресс[аеуы]?|([Нн])ажат[оаы]?)(?=\\s+[0-9*#]+\\s*(?:[.,;!?]|$))")
+
+    /** «לשירותכם» (at your service) went «На вашем сервисе» (replay of the call of 08.12 15:28, 0.29.0). */
+    private val AT_YOUR_SERVICE = Regex("(?<![\\p{L}])([Нн])а вашем сервисе(?![\\p{L}])")
 
     /**
      * The name Maccabi Dent as the models turn it (the call of 08.12 15:28): «Dant Maccabi», «Dennet Maccabi»,
@@ -243,6 +246,7 @@ object TranslatorText {
         }
         out = CLICK_TWICE.replace(out) { m -> m.groupValues[1] }
         out = DENT.fold(out) { t, (re, to) -> re.replace(t, to) }
+        out = AT_YOUR_SERVICE.replace(out) { m -> if (m.groupValues[1] == "Н") "К вашим услугам" else "к вашим услугам" }
         out = NOT_WAITING.fold(out) { t, (re, to) -> re.replace(t, to) }
         if (out.count { it in 'а'..'я' || it in 'А'..'Я' } > 0)
             out = LATIN.replace(out) { m -> ENGLISH[m.value.lowercase()] ?: m.value }
