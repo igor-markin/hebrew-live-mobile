@@ -285,13 +285,13 @@ fun BottomNav(current: String, go: (String) -> Unit) {
 
 /** A header: back arrow, title and subtitle, actions. */
 @Composable
-fun Header(title: String, subtitle: String? = null, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun Header(title: String, subtitle: String? = null, back: (() -> Unit)? = null, maxLines: Int = 2, actions: @Composable RowScope.() -> Unit = {}) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (back != null) 4.dp else 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (back != null) IconBtn(Icons.Back, "Назад", p.text, back)
         Column(Modifier.weight(1f)) {
-            T(title, if (subtitle != null) 20.sp else 22.sp, weight = if (subtitle != null) FontWeight.Medium else FontWeight.Normal, line = 28.sp, maxLines = 2)
+            T(title, if (subtitle != null) 20.sp else 22.sp, weight = if (subtitle != null) FontWeight.Medium else FontWeight.Normal, line = 28.sp, maxLines = maxLines)
             if (subtitle != null) T(subtitle, 13.sp, p.muted, line = 18.sp)
         }
         actions()

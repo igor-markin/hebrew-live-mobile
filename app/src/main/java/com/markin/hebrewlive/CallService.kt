@@ -27,7 +27,7 @@ class CallService : Service() {
     private var mic = false
     private val listener = AudioManager.OnModeChangedListener { mode -> onMode(mode) }
     private val refresh: () -> Unit = { refresh() }
-    private val endLater = Runnable { if (audio.mode != AudioManager.MODE_IN_CALL) core.callEnded() }
+    private val endLater = Runnable { if (!inCall(audio.mode)) core.callEnded() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,7 +67,9 @@ class CallService : Service() {
     }
 
     private fun onMode(mode: Int) {
-        if (mode == AudioManager.MODE_IN_CALL) {
+        // 0.26.0 (T-497): a VoIP call (WhatsApp, Telegram) — what the shell can capture of it, once a call
+        if (mode == android.media.AudioManager.MODE_IN_COMMUNICATION) core.voipSeen()
+        if (inCall(mode)) {
             main.removeCallbacks(endLater)
             if (core.autostart || core.sessionKind == "call") core.callStarted()
         } else if (core.sessionKind == "call") {

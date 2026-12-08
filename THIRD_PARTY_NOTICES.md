@@ -8,7 +8,10 @@ Checked on 2026-11-29 against the licence published by each project.
 | --- | --- | --- | --- | --- |
 | Hebrew streaming recognizer zipformer2-66m | [ivrit-ai/zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) (ivrit.ai, from Zengwei's icefall zipformer) | CC BY 4.0 | yes, `assets/asr` | credit ivrit.ai, link the licence, say if changed (not changed) |
 | English/Russian recognizer NeMo Parakeet TDT 0.6B v3 (int8) | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), ONNX by [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8) | CC BY 4.0 | no, downloaded on press | credit NVIDIA, link the licence |
+| My Russian speech: Vosk small streaming Russian (zipformer, int8) | [alphacep/vosk-model-small-streaming-ru](https://huggingface.co/alphacep/vosk-model-small-streaming-ru), ONNX by [csukuangfj](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16) (checked 06.12.2026) | Apache 2.0 | no, downloaded on press | keep the licence notice |
 | Translator: Mozilla Firefox Translations models he→en 1.0, en→he 1.0, en→ru 2.1, ru→en 2.1 (tiny, int8) | [Firefox Remote Settings](https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records), [mozilla/firefox-translations-models](https://github.com/mozilla/firefox-translations-models) | MPL 2.0 (repository licence) | no, downloaded on press (Настройки → Языки) | keep the licence notice; changes to MPL files stay MPL (not changed) |
+| Hebrew voice and my cloned voice: BlueTTS BlueV3 (ONNX: duration, text encoder, vector estimator int8, vocoder, reference encoder; the men's voices) | [notmax123/BlueV3-onnx](https://huggingface.co/notmax123/BlueV3-onnx), code ported from [maxmelichov/BlueTTS](https://github.com/maxmelichov/BlueTTS) (checked 06.12.2026) | MIT (model card and repository) | no, put on the phone from a computer (`models/bluev3`, about 0.6 GB) | keep the copyright and licence notice |
+| Hebrew letters to IPA for BlueTTS: RenikudPlus, quantized here to int8 | [notmax123/RenikudPlus](https://huggingface.co/notmax123/RenikudPlus) (weights: Apache 2.0), the bundle's `frontend/renikud`; runtime ported from `renikud-plus` 0.5.0 ([PyPI](https://pypi.org/project/renikud-plus/): MIT). The GitHub repository's LICENSE file reads CC BY 4.0 (checked 06.12.2026) | Apache 2.0 weights, MIT runtime; CC BY 4.0 in the repository | no, with BlueTTS | keep the notices; credit the author and say it was changed (quantized to int8) |
 
 ## Data
 
@@ -21,11 +24,11 @@ Checked on 2026-11-29 against the licence published by each project.
 | Library | Licence |
 | --- | --- |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.3 AAR | Apache 2.0 |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) (inside the sherpa-onnx AAR) | MIT |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.2 (inside the sherpa-onnx AAR); its Java API from onnxruntime-android 1.28.0 (`classes.jar`, and the JNI library with its symbol version relabelled to 1.28.2 by `scripts/ort_vers_patch.py`) | MIT |
 | [libadb-android](https://github.com/MuntashirAkon/libadb-android) 3.1.1 (on-device adb client) | GPL-3.0-or-later OR Apache-2.0; used under Apache 2.0 |
 | [spake2-java](https://github.com/MuntashirAkon/spake2-java) 2.2.1 (adb pairing, a separate native library) | LGPL-3.0 |
 | [Conscrypt](https://github.com/google/conscrypt) 2.5.3 (TLS 1.3 for adb pairing) | Apache 2.0 |
-| [bergamot-translator](https://github.com/browsermt/bergamot-translator) with Marian, SentencePiece, ruy, ssplit, PCRE2 (pinned commit) | MPL 2.0 (Marian MIT, SentencePiece and ruy Apache 2.0, PCRE2 BSD) |
+| Firefox's translator engine v0.6.0 ([mozilla/translations](https://github.com/mozilla/translations) `inference/`, pinned commit) with its Marian fork, SentencePiece, ruy, ssplit, PCRE2 | MPL 2.0 (Marian MIT, SentencePiece and ruy Apache 2.0, PCRE2 BSD) |
 | [Bouncy Castle](https://www.bouncycastle.org/) bcprov 1.81 (the adb key's certificate) | MIT |
 | AndroidX, Jetpack Compose, Kotlin coroutines | Apache 2.0 |
 

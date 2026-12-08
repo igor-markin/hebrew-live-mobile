@@ -9,6 +9,8 @@ class Word(var text: String, var end: Double) {
 
 /** One card on screen: Hebrew words and their translation, both only ever added to. */
 class Card(val id: Int, val start: Double, val source: String) {
+    /** The language its words were heard in: "he", or "en" when the other side speaks English (0.25.0). */
+    var src = "he"
     val words = mutableListOf<Word>()
     /** Translation words shown. */
     val out = mutableListOf<String>()
@@ -117,6 +119,8 @@ class AppendLive(
      */
     @Volatile var undecidedFrom: () -> Double? = { null }
     @Volatile var hebrewScore: (String) -> Double = { 1.0 }
+    /** The language the recognizer hears now (0.25.0): a new card takes it. */
+    @Volatile var srcLang = "he"
     private class Job(val card: Card?, val upto: Int, val why: String, val stopWorker: Boolean = false)
 
     /** (words, seconds) of recent translation calls. */
@@ -282,7 +286,7 @@ class AppendLive(
             }
             if (card == null || card!!.closing) {
                 counter++
-                val c = Card(counter, word.end, source)
+                val c = Card(counter, word.end, source).also { it.src = srcLang }
                 card = c
                 cards += c
                 remember(c)
@@ -413,11 +417,17 @@ class AppendLive(
      * the last of them yet: their translation waits (or nothing waits, when no check runs or the owner chose).
      */
     private fun waiting(c: Card, upto: Int): Boolean {
-        if (c.langSet || c.lang != "he" || upto <= c.covered) return false
+        // an English card (0.25.0): the check does not run in an English call
+        if (c.langSet || c.lang != "he" || c.src != "he" || upto <= c.covered) return false
+        // a menu item («… הקישו 7») is the answering machine's Hebrew: it never waits (0.24.7)
+        if (c.button) return false
         val from = undecidedFrom() ?: return false
         val words = c.words.subList(c.covered, minOf(upto, c.words.size))
         if (words.isEmpty() || words.last().end < from - .3) return false
-        return hebrewScore(words.joinToString(" ") { it.text }) < Foreign.HEBREW_BELOW
+        // The whole card is judged, not its untranslated tail of 2–3 words, and below [Foreign.WAIT_BELOW] (0.24.7):
+        // in the call 06.12 18:25 every Hebrew window scored 0.73–0.78 against 0.8, so most cards waited up to
+        // [HOLD_MAX] for the check; the Russian ones scored 0.20–0.33.
+        return hebrewScore(c.words.subList(0, minOf(upto, c.words.size)).joinToString(" ") { it.text }) < Foreign.WAIT_BELOW
     }
 
     private fun remember(c: Card) {
@@ -626,24 +636,24 @@ class AppendLive(
                 // A pause is not a sentence end: the model must not finish the sentence for the speaker. Stops on,
                 // and no more new words than the Hebrew left can need.
                 val left = words.size - (c.covered - c.base)
-                result = mt.generate(text, forced, context, close = false, maxNew = LiveText.newWordsCap(left), why = "close-pause")
+                result = mt.generate(text, forced, context, close = false, maxNew = LiveText.newWordsCap(left), from = c.src, why = "close-pause")
                 if (result.stop == "sentence" && LiveText.endedEarly(result.words, left)) {
                     // it ended its sentence long before the Hebrew did: the rest is the next sentence of this card
                     val first = result.words
                     val more = mt.generate(text, (listOf(forced) + first).joinToString(" ").trim(), context, close = false,
-                        maxNew = LiveText.newWordsCap(left), why = "close-more")
+                        maxNew = LiveText.newWordsCap(left), from = c.src, why = "close-more")
                     result = ClauseResult(first + more.words, more.stop, more.endMark)
                 }
             } else if (close) {
-                result = mt.generate(text, forced, context, close = true, why = "close")
+                result = mt.generate(text, forced, context, close = true, from = c.src, why = "close")
             } else {
                 // the translator covers exactly the words up to `upto` (0.20.0, Bergamot: no attention, no word count)
-                result = mt.generate(text, forced, context, why = why, upto = upto - c.base)
+                result = mt.generate(text, forced, context, from = c.src, why = why, upto = upto - c.base)
             }
             if (close && result.words.isEmpty() && c.out.isEmpty() && context.isNotEmpty() && LiveText.speech(text)) {
                 // Nothing at all for real words: the context made the model think them translated. Without it, it
                 // translates them (Mor call replay 26.11).
-                result = mt.generate(text, forced, emptyList(), close = true, why = "close-no-context")
+                result = mt.generate(text, forced, emptyList(), close = true, from = c.src, why = "close-no-context")
                 listener.trace("append_without_context", mapOf("card" to c.id, "words" to result.words.size))
             }
         }
@@ -658,7 +668,8 @@ class AppendLive(
                 val mark = added.removeAt(0)
                 if (c.out.isNotEmpty()) c.out[c.out.size - 1] = c.out.last() + mark
             }
-            if (!close && added.isNotEmpty()) {
+            // the number and weekday guards compare with the Hebrew: an English card has none (0.25.0)
+            if (!close && added.isNotEmpty() && c.src == "he") {
                 val hebrewOpen = c.hebrew(c.base)
                 val shownOpen = c.out.subList(c.baseOut, c.out.size).joinToString(" ")
                 if (LiveSettings.numbers) NumberGuard.unheard(hebrewOpen, shownOpen, added)?.let { cut ->
@@ -738,7 +749,7 @@ class AppendLive(
      * translation already has the number said there («הקישו | 2,» - «нажмите 2.»).
      */
     private fun withItsNumber(c: Card, upto: Int, heard: Int): Int {
-        fun issues(end: Int) = mismatches(c.hebrew(c.base, end), c.out.subList(c.baseOut, c.out.size).joinToString(" ")).toSet()
+        fun issues(end: Int) = mismatches(c.hebrew(c.base, end), c.out.subList(c.baseOut, c.out.size).joinToString(" "), c.src).toSet()
         val now = issues(upto)
         if (now.any { it.startsWith("extra ") }) {
             for (end in upto + 1..minOf(upto + REACH, heard)) {
@@ -750,8 +761,9 @@ class AppendLive(
     }
 
     /** Numbers and days that differ between a sentence and its translation. */
-    private fun mismatches(hebrew: String, translation: String): List<String> {
+    private fun mismatches(hebrew: String, translation: String, src: String = "he"): List<String> {
         val found = mutableListOf<String>()
+        if (src != "he") return found
         if (LiveSettings.numbers) found += NumberGuard.check(hebrew, translation, "he", "ru").map { "${it.kind} ${it.number}" }
         if (LiveSettings.weekdays) {
             val (_, days) = WeekdayGuard.fix(hebrew, translation, translation.length + 1)   // nothing replaced, all reported
@@ -781,9 +793,9 @@ class AppendLive(
             pause = c.reason != "sentence" && !LiveText.SENTENCE.containsMatchIn(text)
         }
         fun run(context: List<Pair<String, String>>): ClauseResult {
-            if (!pause) return mt.generate(text, "", context, close = true, why = "final")
+            if (!pause) return mt.generate(text, "", context, close = true, from = c.src, why = "final")
             val n = text.split(Regex("\\s+")).count { it.isNotEmpty() }
-            val r = mt.generate(text, "", context, close = false, maxNew = LiveText.newWordsCap(n), why = "final-pause")
+            val r = mt.generate(text, "", context, close = false, maxNew = LiveText.newWordsCap(n), from = c.src, why = "final-pause")
             // a pause card: the model's own sentence end is fine unless it came long before the Hebrew's end
             return if (r.stop == "sentence" && !LiveText.endedEarly(r.words, n)) ClauseResult(r.words, "end", r.endMark, r.tokens) else r
         }
@@ -801,11 +813,11 @@ class AppendLive(
             return
         }
         var again = result.words.joinToString(" ")
-        if (LiveSettings.weekdays && again.isNotEmpty()) again = WeekdayGuard.fix(text, again).first
+        if (LiveSettings.weekdays && c.src == "he" && again.isNotEmpty()) again = WeekdayGuard.fix(text, again).first
         if (again.isNotEmpty()) again = LiveText.balanceQuotes(again.split(" ")).joinToString(" ")
         if (pause && result.endMark != null && again.isNotEmpty() && !LiveText.SENTENCE.containsMatchIn(again)) again += result.endMark
-        val before = if (shown.isNotEmpty()) mismatches(text, shown) else emptyList()
-        val after = if (again.isNotEmpty()) mismatches(text, again) else emptyList()
+        val before = if (shown.isNotEmpty()) mismatches(text, shown, c.src) else emptyList()
+        val after = if (again.isNotEmpty()) mismatches(text, again, c.src) else emptyList()
         val whyNot = when {
             again.isEmpty() || !LiveText.saysSomething(again) -> "empty"
             result.stop != "end" -> "cut:${result.stop}"
@@ -839,7 +851,7 @@ class AppendLive(
 
     /** The call's new words with a weekday the Hebrew does not name replaced; only the new words can change. */
     private fun weekdays(c: Card, upto: Int, shown: String, out: String): Pair<String, List<WeekdayGuard.Issue>> {
-        if (out.isEmpty() || !LiveSettings.weekdays) return out to emptyList()
+        if (out.isEmpty() || !LiveSettings.weekdays || c.src != "he") return out to emptyList()
         val source = c.words.subList(0, minOf(upto, c.words.size)).joinToString(" ") { it.text }
         val frozen = if (shown.isNotEmpty()) shown.length + 1 else 0
         val (fixed, issues) = WeekdayGuard.fix(source, if (shown.isNotEmpty()) "$shown $out" else out, frozen)

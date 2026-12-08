@@ -50,6 +50,8 @@ object CallText {
 
     /** The translation worth showing under the original: none when the line is already in that language. */
     fun translation(s: History.Session, l: History.Line): String = when {
+        // my phrase said through the app (0.24.4): its Hebrew went into the call
+        l.side == "me" && l.lang == "ru" && l.he.isNotBlank() -> l.he
         s.target == "ru" && l.ru2.isNotBlank() -> l.ru2   // the second translation (0.19.1, 4B) where there is one
         s.target.isEmpty() || l.ru.isBlank() || (l.lang == s.target && l.ru.trim() == l.original.trim()) -> ""
         else -> l.ru
@@ -62,8 +64,9 @@ object CallText {
     fun txt(title: String, date: String, s: History.Session): String {
         val (lang, transcript, translation) = labels(s)
         val out = mutableListOf("$title, $date", "$lang\n$transcript\n$translation")
-        val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any }).sortedBy { it.first }
+        val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any } + s.voiced.map { it.at to it as Any }).sortedBy { it.first }
         for ((_, e) in events) when (e) {
+            is History.Voiced -> out += "Мне вслух · ${clock(e.at)}\n${e.text}"
             is History.Line -> {
                 val head = "${side(e)} · ${clock(e.at)} · ${langName(e.lang)}"
                 val tr = translation(s, e)

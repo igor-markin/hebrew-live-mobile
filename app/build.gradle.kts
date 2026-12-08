@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// bergamot-translator checkout used for the native translator (scripts/fetch-deps.sh pins the commit).
-val bergamotSrc = rootProject.file("third_party/bergamot-translator").absolutePath
+// Firefox's translator engine (mozilla/translations inference/, v0.6.0; scripts/fetch-deps.sh pins the commit).
+val bergamotSrc = rootProject.file("third_party/translations/inference").absolutePath
 // -Pvocabulary=/path/vocabulary.json: the desktop app's word list, built into the APK. It holds family names,
 // so it is never in the repository; without it the app runs with an empty list.
 val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 69
-        versionName = "0.20.3.0-pixel"
+        versionCode = 108
+        versionName = "0.27.2-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {
@@ -71,7 +71,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Host replay of a recorded call (ReplayTest): -Preplay.events=… -Preplay.model=… -Preplay.lib=<dir of a host build>.
         unitTests.all { test ->
-            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings", "screens.out",
+            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings", "screens.out", "corpus",
                 "robolectric.dependency.repo.url").forEach { key ->
                 project.findProperty(key)?.let { test.systemProperty(key, it) }
             }
@@ -116,6 +116,10 @@ tasks.named("preBuild") { dependsOn(copyVocabulary) }
 
 dependencies {
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
+    // BlueTTS and its G2P (0.23): their ONNX graphs through ONNX Runtime's Java API 1.28.0 (onnxruntime-android's
+    // classes.jar; scripts/fetch-deps.sh). Its JNI library (src/main/jniLibs) is relabelled to the ONNX Runtime 1.28.2
+    // inside sherpa-onnx (scripts/ort_vers_patch.py), the one libonnxruntime.so in the APK.
+    implementation(files("libs/onnxruntime-android-1.28.0-classes.jar"))
     // Call audio without Shizuku: the app's own adb client over Wireless debugging (shell/ and adb/).
     // libadb-android is dual GPL-3.0-or-later OR Apache-2.0: we take Apache-2.0. It brings spake2-android (LGPL-3.0,
     // a separate .so) and BouncyCastle (MIT).

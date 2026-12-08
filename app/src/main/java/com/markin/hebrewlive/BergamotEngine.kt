@@ -1,5 +1,6 @@
 package com.markin.hebrewlive
 
+import com.markin.hebrewlive.live.MyText
 import com.markin.hebrewlive.live.TranslatorText
 import java.io.File
 
@@ -20,7 +21,7 @@ data class MtStats(val tokens: Int = 0, val genMs: Double = 0.0, val stop: Strin
  */
 class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     /** The language sets downloaded now. */
-    constructor(store: ModelStore) : this(store.pairs().associateWith { store.dir(it) })
+    constructor(store: ModelStore) : this(store.dirs())
 
     val modelName: String = "bergamot"
     var lastStats: MtStats = MtStats()
@@ -38,7 +39,18 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         }
     }
 
-    val pairs: Set<String> get() = models.keys
+    val pairs: Set<String> get() = models.keys - ENRU_SPARE
+
+    /** The last translation lost a mark of [com.markin.hebrewlive.live.Terms]: done again without them (for the journal). */
+    @Volatile var lastTermsLost: Boolean = false
+        private set
+    /** The last [addressed] lost a mark of a name: done again without them. */
+    @Volatile var lastNamesLost: Boolean = false
+        private set
+
+    /** The last translation into Russian came from en→ru 2.1, since 3.0 lost a digit (for the journal). */
+    @Volatile var lastSpare: Boolean = false
+        private set
 
     /** `from` → `to` is possible with the sets loaded. */
     fun can(from: String, to: String): Boolean = from == to || route(from, to) != null
@@ -60,12 +72,60 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         val t0 = System.nanoTime()
         // numbers and menus said in words, as the small models understand them (TranslatorText)
         val source = if (from == "he") TranslatorText.hebrew(text) else text
-        var out = NativeBergamot.translate(a, b, source).trim()
+        // the dictionary of terms (0.25.1): marks the translator keeps, the Russian after it
+        val (marked, terms) = if (from == "he" && to == "ru") com.markin.hebrewlive.live.Terms.mark(source) else source to emptyList()
+        lastTermsLost = false
+        fun run(a: Long, b: Long): String {
+            val raw = NativeBergamot.translate(a, b, marked).trim()
+            return if (terms.isEmpty()) raw else com.markin.hebrewlive.live.Terms.unmark(raw, terms)
+                ?: NativeBergamot.translate(a, b, source).trim().also { lastTermsLost = true }
+        }
+        var out = run(a, b)
+        lastSpare = false
+        // П21 (Igor's yes 07.12): 3.0 dropped the last of «…5, 6» (mt_ab 07.12); with fewer digits than the source,
+        // the phrase again through 2.1, taken when it keeps more of them
+        val spare = models[ENRU_SPARE]
+        if (to == "ru" && spare != null && digits(out) < digits(source)) {
+            val again = if (from == "en") run(spare, 0L) else models["${from}en"]?.let { run(it, spare) }
+            if (spareBetter(source, out, again)) { out = again!!; lastSpare = true }
+        }
         if (to == "ru") out = TranslatorText.russian(out)
         val ms = (System.nanoTime() - t0) / 1e6
         lastStats = MtStats(out.split(' ').count { it.isNotEmpty() }, ms, "eos")
         return out
     }
+
+    /**
+     * My own phrase in `from`, said to one person of `gender` ("f"; else a man) in Hebrew (0.22, [MyText]): through
+     * English with «Madam,» or «Sir,» in front, cut off after; without it when its Hebrew is not found. Null where a
+     * set is missing.
+     */
+    fun addressed(text: String, from: String, gender: String?): String? {
+        lastAddressed = null
+        lastNamesLost = false
+        // names as marks (П22): a lost mark, the phrase once more without them
+        val (marked, names) = if (from == "ru") MyText.markNames(text) else text to emptyList()
+        if (names.isNotEmpty()) addressedOnce(marked, from, gender)?.let { he -> MyText.unmarkNames(he, names)?.let { return MyText.spelling(it) } }
+        if (names.isNotEmpty()) lastNamesLost = true
+        return addressedOnce(text, from, gender)?.let { if (from == "ru") MyText.spelling(it) else it }
+    }
+
+    private fun addressedOnce(text: String, from: String, gender: String?): String? {
+        val en = translateText(text, from, "en") ?: return null
+        val b = models["enhe"] ?: return null
+        val t0 = System.nanoTime()
+        val labelled = NativeBergamot.translate(b, 0L, MyText.label(gender) + en).trim()
+        val cut = MyText.cutLabel(labelled)
+        lastAddressed = Addressed(en, labelled, cut != null, (System.nanoTime() - t0) / 1_000_000)
+        val he = cut ?: translateText(en, "en", "he") ?: return null
+        // I am a man whoever I speak to (П23)
+        return MyText.masculineMe(if (gender == "f") MyText.feminine(he) else he)
+    }
+
+    /** The last [addressed] call, for the journal. */
+    data class Addressed(val english: String, val labelled: String, val cut: Boolean, val ms: Long)
+    @Volatile var lastAddressed: Addressed? = null
+        private set
 
     /** The open sentence as far as the earlier calls translated it. */
     private var covered = 0
@@ -124,6 +184,16 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     }
 
     companion object {
+        /** The key of en→ru 2.1 when 3.0 is loaded: only the second try of [translateText], not a direction. */
+        const val ENRU_SPARE = "enru_spare"
+
+        /** How many digits a text has (a term's mark is replaced before this is counted). */
+        fun digits(text: String): Int = text.count { it in '0'..'9' }
+
+        /** 3.0's `first` lost digits of `source` and 2.1's `again` keeps more of them. */
+        fun spareBetter(source: String, first: String, again: String?): Boolean =
+            again != null && digits(first) < digits(source) && digits(again) > digits(first)
+
         /**
          * As Firefox runs these models (toolkit/components/translations, bergamot-translator's tiny settings), but
          * max-length-factor 3: with 2 a one-word source is cut, «שלום» → «Hello» → «Здравству» (Pixel 06.12 10:50;

@@ -32,8 +32,14 @@ data class CardUi(
 /** One English or Russian phrase of a card: as heard, and in Russian (null while it is being translated). */
 data class SpeechUi(val lang: String, val text: String, val ru: String?)
 
+/** One phrase of mine sent into the call in Hebrew (0.22): as heard, in Hebrew, and what became of it. */
+data class MineUi(val id: Int, val ru: String, val he: String?, val status: String)
+
 /** One button of the answering machine's menu. */
 data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
+
+/** One «other side» for «Пробный звонок» (0.26.0). */
+data class SimSourceUi(val id: String, val title: String, val hint: String)
 
 /** A session going on now. */
 data class SessionUi(
@@ -46,6 +52,8 @@ data class SessionUi(
     /** The recording has my side too. */
     val bothSides: Boolean = false,
     val paused: Boolean = false,
+    /** «Пробный звонок» (0.26.0). */
+    val sim: Boolean = false,
 )
 
 /** The app's own shell process for call audio (started over Wireless debugging, no Shizuku). */
@@ -55,6 +63,10 @@ enum class CallAccessUi { NOT_PAIRED, OFF, STARTING, READY }
 data class ModelUi(val line: String, val action: String?, val progress: Float?, val ready: Boolean)
 
 /** Everything the screens show; written on the main thread only. */
+/** One model as «Настройки → О моделях» shows it (0.25.4): everything from the app's code and files, nothing typed in. */
+data class ModelAbout(val purpose: String, val name: String, val version: String, val size: Long?, val source: String,
+                      val license: String, val status: String)
+
 class AppState {
     var tick by mutableIntStateOf(0)
     /** A screen the app was asked to open (from the notification or the panel over the dialer). */
@@ -112,6 +124,11 @@ class AppState {
     var showHebrew by mutableStateOf(true)
     var textSize by mutableStateOf("large")
     var modelsLine by mutableStateOf("")
+    /** «О моделях» (0.25.4). */
+    var about by mutableStateOf(emptyList<ModelAbout>())
+    /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
+    var simSources by mutableStateOf(emptyList<SimSourceUi>())
+    var simNote by mutableStateOf("")
 
     // debug
     var status by mutableStateOf("")
@@ -129,6 +146,42 @@ class AppState {
     /** The last journal save: where it went, or why not. */
     var logLine by mutableStateOf("")
     var version by mutableStateOf("")
+    /** «Голос в звонок» probe (0.21.0): the voices found, the chosen ones and the last result. */
+    var voiceLine by mutableStateOf("")
+    var voiceResult by mutableStateOf("")
+    var heVoices by mutableStateOf(emptyList<String>())
+    var ruVoices by mutableStateOf(emptyList<String>())
+    var heVoice by mutableStateOf("")
+    /** My voice in the call (0.22): "off" «Говорю сам», "auto" «Перевожу», "hold" «Рация»; what it does now. */
+    var mineMode by mutableStateOf("off")
+    var mineLine by mutableStateOf("")
+    /** My microphone is off in the call (0.24.5): the call's mute, and nothing of mine is recognized or sent. */
+    var micOff by mutableStateOf(false)
+    /** The other side against the Russian said to me, 0..100: 0 only the other side loud, 100 only the translator (0.24.5). */
+    var balance by mutableStateOf(50)
+    var minePartial by mutableStateOf<String?>(null)
+    val mineLines = mutableStateListOf<MineUi>()
+    /** The Russian recognizer for my own speech (Vosk small). */
+    var ruPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
+    /**
+     * The Russian voice I hear the other side in (0.23.3, Igor 06.12: «русский язык - нужно разделение на мужской и
+     * женский. по умолчанию женский star02, мужской star05»): a woman's, also while the gender is not known, and a man's.
+     */
+    var ruVoice by mutableStateOf("")
+    var ruVoiceMale by mutableStateOf("")
+    /** The English voice the other side hears me in (0.25.0), and the phone's English voices. */
+    var enVoice by mutableStateOf("")
+    var enVoices by mutableStateOf(emptyList<String>())
+    /** The other side's English recognizer (0.25.0): downloaded on a press, like [ruPack]. */
+    var enPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
+    /** BlueTTS (0.23): its models here; my voice recorded; why not ready; recording now (seconds, level dB); busy; result. */
+    var blueReady by mutableStateOf(false)
+    var blueMine by mutableStateOf(false)
+    var blueLine by mutableStateOf("")
+    var blueRec by mutableStateOf<Float?>(null)
+    var blueLevel by mutableStateOf(-90f)
+    var blueBusy by mutableStateOf(false)
+    var blueResult by mutableStateOf("")
 
     val ready: Boolean
         get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed && asrReady && translatorReady
@@ -136,8 +189,19 @@ class AppState {
 
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
 interface AppActions {
+    /**
+     * The voices: start, he/ru (choose a voice, arg its name), sample_he/sample_ru (▶, arg the voice), record_me and
+     * stop_me («Мой голос»), and the old probe's hear_he, hear_ru, call0, call1, mute_on, mute_off, level.
+     */
+    fun voice(action: String, arg: String = "") {}
     fun startMic() {}
+    /** «Мой голос» from a ready file (0.23): the system file picker, then the voice is taken from the file. */
+    fun pickVoiceFile() {}
     fun stopSession() {}
+    /** «Пробный звонок» (0.26.0): the sources to choose from, read again. */
+    fun refreshSim() {}
+    /** Starts a sim call with the source `id` ([SimSourceUi.id]). */
+    fun startSim(id: String) {}
     fun togglePause() {}
     fun toDialer() {}
     fun press(digit: Char, fromApp: Boolean) {}
@@ -158,6 +222,17 @@ interface AppActions {
     fun deleteModel(id: String) {}
     /** Download, stop or delete the language pack. */
     fun speechAction(delete: Boolean = false) {}
+    /** The Russian recognizer for my own speech: download, stop, or delete. */
+    fun ruPackAction(delete: Boolean = false) {}
+    fun enPackAction(delete: Boolean = false) {}
+    /** My voice in the call: "off", "auto", "hold". */
+    fun mine(mode: String) {}
+    /** «Микрофон» on or off in the call (0.24.5). */
+    fun micToggle() {}
+    /** The balance «Собеседник ↔ Переводчик», 0..100 (0.24.5); kept. */
+    fun balance(value: Int) {}
+    /** The «Рация» button is pressed (true) or released. */
+    fun mineHold(down: Boolean) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */
     fun setLanguage(id: Int, lang: String) {}
     fun setPref(name: String, value: String) {}

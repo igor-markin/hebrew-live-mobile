@@ -23,7 +23,7 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
 | --- | --- | --- |
 | Recognition | zipformer2-66m streaming, sherpa-onnx | same model and hashes, sherpa-onnx 2.0.3 AAR, bundled in the APK (72 MB) |
 | Pauses | Silero VAD | sherpa-onnx endpoint rules |
-| Translation | MiLMMT-46-4B 4-bit MLX | bergamot-translator (pinned commit), Mozilla's he↔en and ru↔en models, through English |
+| Translation | MiLMMT-46-4B 4-bit MLX | Firefox's translator engine v0.6.0 (mozilla/translations, pinned commit), Mozilla's he↔en and ru↔en models, through English |
 | Live screen | `append_live.py`, `clause_mt.py` | `live/AppendLive.kt`, `live/ClauseMt.kt`, `BergamotEngine.chunk` |
 | Checks | weekday_guard, number_guard, menu_words, vocabulary | `live/WeekdayGuard.kt`, `NumberGuard.kt`, `MenuWords.kt`; `Vocabulary.kt` is kept but not used since 0.20.0 |
 | Audio | microphone, phone call via scrcpy | microphone; during a phone call the other side's voice via the app's own shell process (Wireless debugging) |
@@ -57,12 +57,105 @@ The 3 s default comes from a replay of a recorded call (below): with the desktop
 (each model's size, the files of 0.19 and before) and the English/Russian recognizer. The first run's setup has no
 test call; back and «Готово» go to Главная.
 
+## Voice into the call: probe (0.21.0)
+
+Igor 06.12: «Я говорю на русском -> моментальный перевод на иврит и озвучка через TTS на иврите собеседнику. Мой голос
+оригинальный не слышит человек». An ordinary app cannot play into a call or mute the call's microphone. The Pixel 10
+Pro XL (Android 17) has an `in-call-playback` output (AUDIO_OUTPUT_FLAG_INCALL_MUSIC) mixed into `telephony-tx` with the
+microphones, and the shell user holds CALL_AUDIO_INTERCEPTION, MODIFY_PHONE_STATE and MODIFY_AUDIO_ROUTING (dumpsys,
+06.12). «Для отладки → Голос в звонок (проба)» lists the phone's Hebrew and Russian voices (`CallVoice.kt`, journal
+`tts_voices`), plays each to Igor, and during a call speaks a Hebrew test phrase into it from the shell process
+(`ICallAudio.playToCall`: 1 = `AudioManager.getCallUplinkInjectionAudioTrack`, 2 = an AudioTrack of
+USAGE_CALL_ASSISTANT), mutes and unmutes the microphone and measures its level (`call_voice*` in the journal). Whether
+the other side hears the phrase, and not Igor, with the microphone muted is what the probe is for.
+
+Calls on 06.12 (0.21.0.1): the other side heard the phrase both ways, and did not hear Igor with the microphone muted.
+But muting silences every capture: `micLevel` gave −120 dBFS, and the call recording had no Igor in it. So 0.21.1
+probes the call through the app: «Звонок через приложение» (`ICallAudio.redirect`) sets MODE_CALL_REDIRECT from the
+shell process, relays the other side (`getCallDownlinkExtractionAudioRecord`) to the earpiece and leaves the
+microphone to the app, while «В звонок 1» still injects into the uplink. It ends with the call, after 10 minutes, with
+«Звонок как обычно», or with the shell process (the mode request dies with its binder). Journal: `call_voice_redirect`.
+
+Call at 12:20 (0.21.1.0): the mode became CALL_REDIRECT, the other side heard only the Hebrew phrase and not Igor. But
+Igor heard nothing from the earpiece, the app's session ended on the new mode (fixed in 0.21.1.1: `inCall` counts mode
+5), and at 12:27 the call ended while redirected and the mode stayed until the shell process died (a read() waiting for a
+downlink that never came). 0.21.1.2: a watchdog asks Telecom every 0.5 s and gives the mode back; the relay goes to the
+earpiece («Через приложение: трубка») or the loudspeaker as media («…: динамик»), and logs the other side's level and
+the route every second (logcat `HebrewLiveCall`).
+
+Call at 12:53 (0.21.1.2): in the redirect the app hears Igor (`micLevel` −29 dBFS, not muted) and the Hebrew phrase
+goes out. But the watchdog could not ask Telecom from the shell process («SystemFeaturesCache not initialized»), so the
+mode and the relay stayed after the call. 0.21.1.3: the app, which follows calls (`CallWatch`), confirms the call every
+2 s (`redirect(true)` again) and turns the redirect off when the call is gone; the shell ends it after 6 s without a
+confirmation.
+
+## My voice in Hebrew (0.22)
+
+Since 0.22.5 both voices of a call are chosen in Настройки → Голоса (Igor 06.12: «надо выбирать голос TTS мною в
+настройках»): the Hebrew one the other side hears instead of me and the Russian one I hear the other side in, each with
+«Послушать». Only the phone's own voices (no network); the choice is kept.
+
+The call screen has three modes (Igor 06.12: «переключатель или режим рации», «типа голосовые сообщения делаю»):
+«Говорю сам» (the call as usual), «Перевожу» (every phrase after a 0.8 s pause) and «Рация» (only what is said while
+the button is held, sent on release). In the last two the call goes through the app, relayed to the loudspeaker (the
+earpiece stayed silent in 0.21.1.2), so the other side hears only the Hebrew voice. `MyVoice.kt`: the microphone from
+the shell process (`ICallAudio.startMine`, VOICE_COMMUNICATION, else VOICE_RECOGNITION) → Vosk small streaming Russian
+(`VoskPack.kt`, 28.6 MB, downloaded in the settings) → Bergamot ru→en→he → the phone's Hebrew voice into the call
+(`CallVoice.toCall`, the uplink injection track). The other side's gender (the chip «Собеседник», else as heard, else
+a man) goes in as an address in front of the English, «Madam,» or «Sir,», and its Hebrew is cut off (`MyText.kt`,
+after Moryossef et al. 2019). Measured on the tiny en→he model (host build, 12 phrases): «I told her:» changed nothing,
+«Madam,» gave the feminine in all 10 phrases with a gender. The first switch of a call says a ready warning
+(`MyVoice.INTRO`, as short as it can be since 0.23.4: «אני מדבר דרך מתרגם.», «I speak through a translator»). The relay prefers connected headphones to the loudspeaker. Journal: `my_voice_*`.
+
+First try on 0.22.0 (13:26): the microphone from the shell process as VOICE_COMMUNICATION gave nothing but silence
+(−90 dBFS) while the call went through the app, and came alive the moment it stopped; Vosk heard empty phrases, so
+nothing was translated or said. 0.22.2 opens VOICE_RECOGNITION first (−29 dBFS in the same mode at 12:53), then MIC,
+then VOICE_COMMUNICATION, and moves to the next source when one stays silent for 2.5 s (`my_voice_source*`).
+
+Call at 13:42 (0.22.2): the warning and all six phrases went into the call (`call_voice ok`), 2–4 s from the end of
+a phrase to its Hebrew. «Madam,» in front left «you» masculine when it came later in a long sentence («ואתה תשמע»), so
+0.22.3 mends the Hebrew for a woman (`MyText.feminine`: «אתה» → «את» and the verb after it). 0.22.3 also says the other
+side's finished cards in Russian to Igor alone while the call goes through the app (`voice_to_me`, its own TTS engine);
+in «Перевожу» the microphone is not listened to while it speaks, and pressing «Рация» stops it.
+
+Call at 13:53 (0.22.3): the feminine held («את שומעת», «ואת יכולה», «שאת הולכת»), but 4 of 9 Russian phrases started
+while Igor held «Рация» («голос перебивает меня»): a card that closes while the button is held now waits for its
+release (0.22.4).
+
+### My own voice: BlueTTS (0.23)
+
+Igor 06.12: «мне очень нужна возможность клонировать мой голос и делать озвучку моим голосом», «без цены, только
+локально», «нужно, чтобы это работало моментально»; after hearing the clone of his voice note: «Похож, встраивай».
+[BlueTTS](https://github.com/maxmelichov/BlueTTS) BlueV3 (MIT) speaks Hebrew offline and takes a voice from a few
+seconds of speech. `blue/`: `BlueText.kt` (the IPA normalisation and the ids `<he>`…`</he>`, numbers in Hebrew words),
+`BlueG2P.kt` (RenikudPlus letters → IPA, one model run a phrase, gender of «you» from the other side), `BlueTts.kt`
+(duration → text encoder → 8 flow steps → vocoder at 44.1 kHz; the voice from a recording by the reference encoder),
+`BlueVoice.kt` (the app's side). Checked on the host JVM against the Python package: the IPA is the same on 10
+phrases, the fp32 graphs give the same sound (max difference 2.5·10⁻⁴). On 4 CPU cores: load 1.6 s, a phrase 0.3–0.6 s.
+
+Настройки → Голоса → «Мой голос»: read the text on the screen for up to 15 s, or «Выбрать файл» (any sound Android
+decodes, its first 20 s, or a BlueTTS voice `.json`). The sound is cleaned here: rumble under 70 Hz out, silence at the
+ends cut, −20 dBFS RMS, peaks under −2 dBFS; the voice (`me.json`, `me.wav`) is chosen for the call by itself. «Мой
+голос» and the bundle's men's voices stand first in the Hebrew list, each with ▶. In a call, a «blue:…» voice goes
+through BlueTTS at 24 kHz into the same uplink track as the phone's voice; if BlueTTS fails, the phone's voice says the
+phrase. The models are not in the APK: from a computer, into
+`/sdcard/Android/data/com.markin.hebrewlive/files/models/bluev3/` (`onnx/*`, `voices/*`,
+`frontend/renikud/model.int8.onnx`, about 0.6 GB). ONNX Runtime's Java API is `onnxruntime-android` 1.28.0's; its JNI
+library is relabelled to sherpa-onnx's ONNX Runtime 1.28.2, the one native copy (`scripts/ort_vers_patch.py`). Journal: `blue_load`, `blue_say`, `blue_record`,
+`blue_clone`.
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator
 (`BergamotEngine.kt`, `cpp/bergamot_jni.cpp`), built from a pinned commit by CMake with the app, with the settings
 Firefox runs these models with (beam 1, int8 shiftAlphaAll, shortlist). Mozilla trains only pairs with English, so
 Hebrew to Russian is he→en then en→ru in one native call (`pivotMultiple`).
+
+Since 0.24 the engine is v0.6.0 from the live repository mozilla/translations (`inference/`, what Firefox builds
+its translator from; Igor 06.12), instead of browsermt/bergamot-translator of 12.05.2024: the same API, the library
+target renamed to `bergamot-translator-source`. Checked 06.12 on the host build (x86, intgemm) with the phone's models
+and settings: 100 phrases of calls give the same Russian word for word, 1.7–2.7 s for both engines in 3 runs. The
+phone's ruy is not measured by that.
 
 - **Языки** in Настройки: one set per language, to and from English. Иврит is he→en 1.0 and en→he 1.0, Русский is
   en→ru 2.1 and ru→en 2.1 (`LangPacks`). A set downloads into `files/bergamot/<pair>/`, resumes after a break, is
@@ -115,7 +208,7 @@ Every start goes to the journal as `shell_link`.
 ## Build
 
 ```sh
-./scripts/fetch-deps.sh     # bergamot-translator at a pinned commit, sherpa-onnx AAR, recognizer files; all SHA-256 checked
+./scripts/fetch-deps.sh     # the translator engine (mozilla/translations) at a pinned commit, sherpa-onnx AAR, recognizer files; all SHA-256 checked
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleRelease   # JDK 17+, Android SDK 36, NDK 28.2.13676358, CMake 3.31.6
 adb install -r app/build/outputs/apk/release/app-release.apk

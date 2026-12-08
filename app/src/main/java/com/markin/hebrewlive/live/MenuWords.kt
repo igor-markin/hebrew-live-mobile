@@ -22,10 +22,12 @@ object MenuWords {
     private val NEAR = setOf("הקישור", "הקיישור", "הקישוש", "קישוש", "הקשוש", "קישור", "כישור", "הקיש", "הקישום", "קישום")
     /** «הקישו» and the number heard as one word. */
     private val GLUED = mapOf("הקישוחת" to "אחת", "קישוחת" to "אחת", "הקישותיים" to "שתיים")
-    private val PLEASE = setOf("אנה", "אנאה", "ענה", "הענה", "אמא", "אימא", "אנהג")
+    // «ההנאה הקישו 2» (the pleasure, press 2): Maccabi Dent, Pixel 06.12 18:47 (0.25.1)
+    private val PLEASE = setOf("אנה", "אנאה", "ענה", "הענה", "אמא", "אימא", "אנהג", "ההנאה")
     private val SPLIT = mapOf(
         "שו" to setOf("כי", "קי", "הקי"),
-        "ישו" to setOf("הענק", "ענק", "אנהג"),
+        // «ההנהג ישו אחת» (the driver Jesus one → «водитель Иисус»): Maccabi Dent, Pixel 06.12 18:47 (0.25.1)
+        "ישו" to setOf("הענק", "ענק", "אנהג", "ההנהג", "הנהג"),
         "ישוע" to setOf("הענק", "ענק", "אנהג"),
         // Maccabi Dent, Pixel 29.11: «ה-K שהוא 0», «ענקי שהוא אחת», «אנארקי שהוא שמונה».
         "שהוא" to setOf("ה-K", "ענקי", "הענקי", "אנארקי", "הענק", "ענק"),
@@ -49,12 +51,33 @@ object MenuWords {
 
     @Volatile var enabled = true
 
+    private val NUMBER_AHEAD = "(?=\\s+(?:[0-9]{1,2}|" + DIGITS.keys.joinToString("|") + ")(?![\\p{L}]))"
+    private const val WORD_START = "(?<![\\p{L}\\-])"
+    private const val WORD_END = "(?![\\p{L}0-9])"
+    /**
+     * Whole menu words heard as other words, which the word by word pass does not see (Maccabi Dent, Pixel 06.12;
+     * the log review of 07.12, П1–П5, Igor's yes 07.12). Only these exact forms; some change the count of words.
+     */
+    private val HEARD = listOf(
+        // «הענה כי שוש 2» → «есть ответ, что Shosh 2»
+        Regex(WORD_START + "הענה כי שוש" + NUMBER_AHEAD) to "אנא הקישו",
+        // «אנאקי שושיש» → «Анаки Шошиш»: «please press six»
+        Regex(WORD_START + "אנאקי שושיש" + WORD_END) to "אנא הקישו 6",
+        // «הקיש הוא אפס» → «0 0»
+        Regex(WORD_START + "הקיש הוא" + NUMBER_AHEAD) to "הקישו",
+        // «ה-Q0», «ה-Q שהוא 0» → «Q0»
+        Regex(WORD_START + "ה-Q0" + WORD_END) to "הקישו 0",
+        Regex(WORD_START + "ה-Q שהוא 0" + WORD_END) to "הקישו 0",
+        // «הכי שואפס» → «самое скачиваемую приложение»
+        Regex(WORD_START + "הכי שואפס" + WORD_END) to "הקישו 0",
+    )
+
     private fun core(word: String) = word.trim { it in EDGE }
     private fun tail(word: String) = word.substring(word.trimEnd { it in EDGE }.length)
     private fun number(word: String) = core(word) in NUMBERS || TWO_DIGITS.matches(core(word))
 
     fun fix(text: String): String {
-        val words = text.split(" ")
+        val words = HEARD.fold(text) { t, (re, to) -> re.replace(t, to) }.split(" ")
         val out = words.toMutableList()
         for ((i, word) in words.withIndex()) {
             val core = core(word)

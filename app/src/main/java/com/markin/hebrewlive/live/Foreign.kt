@@ -71,6 +71,11 @@ object Foreign {
     const val MIN_KNOWN = 0.7
     /** A phrase goes to the English/Russian recognizer when its Hebrew has fewer real Hebrew words than this share. */
     const val HEBREW_BELOW = 0.8
+    /**
+     * A card's translation waits for the check only when its Hebrew scores below this (0.24.7): an answering
+     * machine's Hebrew with its names (מכבי, דנט, אסותא) scored 0.67–1.0, Russian heard as Hebrew 0.20–0.33.
+     */
+    const val WAIT_BELOW = 0.6
     /** A card is English or Russian when phrases in those cover this share of its time. */
     const val CARD_SHARE = 0.5
 

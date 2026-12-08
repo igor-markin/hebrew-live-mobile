@@ -1,7 +1,7 @@
 #!/bin/bash
 # The phone's JNI translator (app/src/main/cpp/bergamot_jni.cpp) built for this computer, for ReplayTest:
 #   scripts/host_jni.sh OUT_DIR
-# Uses the bergamot-translator checkout of scripts/fetch-deps.sh (third_party/bergamot-translator).
+# Uses the translator engine checkout of scripts/fetch-deps.sh (third_party/translations/inference).
 set -e
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "$1"); mkdir -p "$OUT"
@@ -14,7 +14,7 @@ cat > "$STUB/android/log.h" <<'H'
 #define ANDROID_LOG_ERROR 6
 #define __android_log_print(level, tag, ...) (fprintf(stderr, __VA_ARGS__), fprintf(stderr, "\n"))
 H
-cmake -S scripts/host-jni -B build/host-jni -DCMAKE_BUILD_TYPE=Release -DBERGAMOT_SRC="$PWD/third_party/bergamot-translator" -DSTUB="$STUB" >/dev/null
+cmake -S scripts/host-jni -B build/host-jni -DCMAKE_BUILD_TYPE=Release -DBERGAMOT_SRC="$PWD/third_party/translations/inference" -DSTUB="$STUB" >/dev/null
 cmake --build build/host-jni --target bergamot_jni -j >/dev/null
 cp build/host-jni/libbergamot_jni.* "$OUT/"
 rm -rf "$STUB"
