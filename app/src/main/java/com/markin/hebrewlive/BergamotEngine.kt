@@ -1,6 +1,7 @@
 package com.markin.hebrewlive
 
 import com.markin.hebrewlive.live.MyText
+import com.markin.hebrewlive.live.LiveSettings
 import com.markin.hebrewlive.live.TranslatorText
 import java.io.File
 
@@ -19,9 +20,9 @@ data class MtStats(val tokens: Int = 0, val genMs: Double = 0.0, val stop: Strin
  * so the screen still only adds words; the final pass translates the whole sentence once more.
  * Not thread safe: one caller at a time (the live engine's call lock).
  */
-class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
-    /** The language sets downloaded now. */
-    constructor(store: ModelStore) : this(store.dirs())
+class BergamotEngine(dirs: Map<String, File>, engine: Map<String, Map<String, String>> = emptyMap()) : AutoCloseable {
+    /** The language sets downloaded now, each direction with its set's engine settings. */
+    constructor(store: ModelStore) : this(store.dirs(), store.ready().flatMap { p -> p.pairs.map { it to p.engine } }.toMap())
 
     val modelName: String = "bergamot"
     var lastStats: MtStats = MtStats()
@@ -32,7 +33,7 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
 
     init {
         try {
-            for ((pair, dir) in dirs) models[pair] = NativeBergamot.load(config(dir))
+            for ((pair, dir) in dirs) models[pair] = NativeBergamot.load(config(dir, engine[pair].orEmpty()))
         } catch (e: Throwable) {
             close()
             throw e
@@ -58,11 +59,20 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     /** The one or two models of `from` → `to` (through English), or null where a set is missing. */
     private fun route(from: String, to: String): Pair<Long, Long>? {
         if (from == "en") return models["en$to"]?.let { it to 0L }
-        if (to == "en") return models["${from}en"]?.let { it to 0L }
-        val a = models["${from}en"] ?: return null
+        if (to == "en") return model("${from}en")?.let { it to 0L }
+        val a = model("${from}en") ?: return null
         val b = models["en$to"] ?: return null
         return a to b
     }
+
+    /** A direction's model; Hebrew to English is the big one when chosen and here (Igor 08.12), else Mozilla's. */
+    private fun model(pair: String): Long? {
+        if (pair == "heen" && LiveSettings.heModel == "big") models[LangPacks.HE_BIG_PAIR]?.let { return it }
+        return models[pair]
+    }
+
+    /** The Hebrew to English model the next call uses: "big" or "tiny" (for the journal). */
+    val heModel: String get() = if (LiveSettings.heModel == "big" && LangPacks.HE_BIG_PAIR in models) "big" else "tiny"
 
     /** `text` from `from` to `to` ("he", "en", "ru"); null where there is no model for that way. */
     fun translateText(text: String, from: String, to: String): String? {
@@ -86,7 +96,7 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
         // the phrase again through 2.1, taken when it keeps more of them
         val spare = models[ENRU_SPARE]
         if (to == "ru" && spare != null && digits(out) < digits(source)) {
-            val again = if (from == "en") run(spare, 0L) else models["${from}en"]?.let { run(it, spare) }
+            val again = if (from == "en") run(spare, 0L) else model("${from}en")?.let { run(it, spare) }
             if (spareBetter(source, out, again)) { out = again!!; lastSpare = true }
         }
         if (to == "ru") out = TranslatorText.russian(out)
@@ -176,7 +186,7 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
     /** Forgets the open sentence: the next call starts as after a load. */
     fun forget() { covered = 0; produced = "" }
 
-    fun info(): Map<String, Any?> = mapOf("engine" to "bergamot", "pairs" to models.keys.sorted().joinToString(","))
+    fun info(): Map<String, Any?> = mapOf("engine" to "bergamot", "pairs" to models.keys.sorted().joinToString(","), "he_model" to heModel)
 
     override fun close() {
         for (m in models.values) NativeBergamot.free(m)
@@ -199,27 +209,22 @@ class BergamotEngine(dirs: Map<String, File>) : AutoCloseable {
          * max-length-factor 3: with 2 a one-word source is cut, «שלום» → «Hello» → «Здравству» (Pixel 06.12 10:50;
          * bergamot 0.4.5: 3 and 5 give «Здравствуйте»).
          */
-        fun config(dir: File): String {
+        fun config(dir: File, engine: Map<String, String> = emptyMap()): String {
             val d = dir.absolutePath
-            return """
-                models: [$d/model.bin]
-                vocabs: [$d/vocab.spm, $d/vocab.spm]
-                shortlist: [$d/lex.bin, false]
-                beam-size: 1
-                normalize: 1.0
-                word-penalty: 0
-                max-length-break: 128
-                mini-batch-words: 1024
-                workspace: 128
-                max-length-factor: 3.0
-                skip-cost: true
-                cpu-threads: 0
-                quiet: true
-                quiet-translation: true
-                gemm-precision: int8shiftAlphaAll
-                alignment: soft
-            """.trimIndent()
+            // OPUS-MT big (08.12): a source and a target vocab, and no shortlist
+            val vocabs = if (File(dir, "srcvocab.spm").isFile) "[$d/srcvocab.spm, $d/trgvocab.spm]" else "[$d/vocab.spm, $d/vocab.spm]"
+            val settings = LinkedHashMap(SETTINGS).apply { putAll(engine) }
+            return (listOf("models: [$d/model.bin]", "vocabs: $vocabs") +
+                (if (File(dir, "lex.bin").isFile) listOf("shortlist: [$d/lex.bin, false]") else emptyList()) +
+                settings.map { (k, v) -> "$k: $v" }).joinToString("\n")
         }
+
+        private val SETTINGS = linkedMapOf(
+            "beam-size" to "1", "normalize" to "1.0", "word-penalty" to "0", "max-length-break" to "128",
+            "mini-batch-words" to "1024", "workspace" to "128", "max-length-factor" to "3.0", "skip-cost" to "true",
+            "cpu-threads" to "0", "quiet" to "true", "quiet-translation" to "true", "gemm-precision" to "int8shiftAlphaAll",
+            "alignment" to "soft",
+        )
 
         /** Mostly Cyrillic letters, no Hebrew: the check phrase of a load came back as Russian. */
         fun looksRussian(text: String): Boolean {

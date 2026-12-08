@@ -38,6 +38,12 @@ object LiveSettings {
     /** The other side's gender now: as set, else as heard, else null. */
     fun otherGender(): String? = other.ifEmpty { otherHeard }.ifEmpty { null }
 
+    /**
+     * Hebrew to English model (Igor 08.12): "tiny" Mozilla's, "big" OPUS-MT big once its set is downloaded
+     * ([com.markin.hebrewlive.LangPacks.HE_BIG]); without it the next call still takes tiny. Takes effect at the next call.
+     */
+    @Volatile var heModel = "tiny"
+
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
 
@@ -50,7 +56,8 @@ object LiveSettings {
     const val context = 0
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
-        "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang)
+        "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang,
+        "he_model" to heModel)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -64,6 +71,7 @@ object LiveSettings {
             "me" -> me = value.takeIf { it == "m" || it == "f" } ?: return false
             "other" -> other = value.takeIf { it == "" || it == "m" || it == "f" } ?: return false
             "lang" -> otherLang = value.takeIf { it == "he" || it == "en" } ?: return false
+            "he_model" -> heModel = value.takeIf { it == "tiny" || it == "big" } ?: return false
             else -> return false
         }
         return true
