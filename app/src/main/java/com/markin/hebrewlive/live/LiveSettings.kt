@@ -46,10 +46,10 @@ object LiveSettings {
 
     /**
      * Cores of the translator's matrix multiplies (Igor 08.12): 1, 2 or 4. Tirgum on the Pixel, big model: 4 cores
-     * 1.7× faster than 1, 6 slower than 4. Here the recognizer (2 threads) and the voice (4) run beside it, so 2 by
-     * default until a call on 2 and on 4 shows which. Read before each translation.
+     * 1.7× faster than 1, 6 slower than 4. 4 by default (Igor 08.12, after a call on 4 cores: final translation of a
+     * phrase 0.13–0.46 s, «скорость — топ»). Read before each translation.
      */
-    @Volatile var mtThreads = 2
+    @Volatile var mtThreads = 4
 
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
