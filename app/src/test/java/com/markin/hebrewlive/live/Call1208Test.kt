@@ -45,7 +45,7 @@ class Call1208Test {
         for ((k, last) in listOf(2, 4).withIndex()) {
             t = last * .4 + .1
             live.setClock(t)
-            live.collect(tokens.copyOf(last), stamps.copyOf(last), 0.0, true)
+            live.collect(tokens.copyOfRange(0, last), stamps.copyOfRange(0, last), 0.0, true)
             Thread.sleep(150 + 50L * k)
         }
         t = words.size * .4 + .5
