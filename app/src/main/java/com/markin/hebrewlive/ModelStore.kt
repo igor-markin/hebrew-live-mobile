@@ -13,8 +13,8 @@ import java.security.MessageDigest
  * SHA-256 as Mozilla publishes them (records read 06.12.2026). `pair` is the direction, «heen» is Hebrew to English.
  */
 data class PackFile(val pair: String, val name: String, val attachment: String, val size: Long, val sha256: String,
-                    val folder: String = pair) {
-    val url: String get() = LangPacks.CDN + attachment
+                    val folder: String = pair, val base: String = LangPacks.CDN) {
+    val url: String get() = base + attachment
 }
 
 /**
@@ -28,13 +28,17 @@ data class PairInfo(val pair: String, val version: String, val v2: String, val k
  * language and English, because Mozilla trains every language only with English and Firefox translates through it.
  * Hebrew to Russian takes he→en of the Hebrew set and en→ru of the Russian set. English needs no set.
  */
-data class LangPack(val lang: String, val label: String, val files: List<PackFile>) {
+data class LangPack(val lang: String, val label: String, val files: List<PackFile>,
+                    /** Engine settings that differ from Firefox's for Mozilla's models ([BergamotEngine.config]). */
+                    val engine: Map<String, String> = emptyMap()) {
     val size: Long get() = files.sumOf { it.size }
     val pairs: Set<String> get() = files.map { it.pair }.toSet()
 }
 
 object LangPacks {
     const val CDN = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models/"
+    /** Our model mirror's release with the big Hebrew model (CC-BY 4.0, Helsinki-NLP OPUS-MT, converted 08.12). */
+    const val MIRROR = "https://github.com/igor-markin/tirgum-models/releases/download/models-v3-heen-big/"
 
     /** he↔en 1.0 (tiny, the only Hebrew models). */
     val HE = LangPack("he", "Иврит", listOf(
@@ -74,7 +78,23 @@ object LangPacks {
         PackFile("ruen", "vocab.spm", "20260901210058--222363ca-4a98-48a9-9162-65acdffc2572--ba370dc8-709d-42cd-b68c-83b912bd3e38.spm", 952_371L, "de8af5f87e231ee4016cec4bb482e6b584cb1ca34dcb624fc7b8398f25bb35df"),
     ))
 
-    val ALL = listOf(HE, RU)
+    /**
+     * Hebrew to English with OPUS-MT big (Helsinki-NLP, CC-BY 4.0), Igor 08.12: «переключатель», beside Mozilla's tiny
+     * he→en. Downloaded on its own, not needed for a call; [LiveSettings.heModel] chooses it. Its files are OPUS-MT's
+     * converted for Bergamot: no shortlist, a source and a target vocab (srcvocab.spm, trgvocab.spm), int8 without
+     * alphas (gemm-precision int8shiftAll). From our mirror's release, not Mozilla's server. 08.12 on x86, one thread:
+     * about 20 times slower than tiny.
+     */
+    val HE_BIG: LangPack? = LangPack("he-big", "Иврит, точная модель", listOf(
+        PackFile(HE_BIG_PAIR, "model.bin", "heen-opus-big-model.bin", 238_948_782L, "bda8b3d537f33969de7bbc032d84da95844b0e050eac75c5ca44224a78566a61", MIRROR),
+        PackFile(HE_BIG_PAIR, "srcvocab.spm", "heen-opus-big-src.spm", 1_512_632L, "3e3ef6cc5084bc0acef70d9f737ffbff230035c12d9bf41c350d7c5e6044b766", MIRROR),
+        PackFile(HE_BIG_PAIR, "trgvocab.spm", "heen-opus-big-trg.spm", 1_512_632L, "e18d42745a1a6ff4c71f9b00ca8897c00dad71b17478514067e0c8c3f7ce5639", MIRROR),
+    ), engine = mapOf("gemm-precision" to "int8shiftAll"))
+
+    /** The direction of the big Hebrew model, beside «heen». */
+    const val HE_BIG_PAIR = "heen-big"
+
+    val ALL = listOfNotNull(HE, RU, HE_BIG)
 
     /** The directions as the screen «О моделях» names them (versions from the registries read 07.12.2026). */
     val INFO = listOf(

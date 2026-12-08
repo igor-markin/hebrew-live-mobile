@@ -433,6 +433,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 "Mozilla Remote Settings, translations-models", "MPL 2.0",
                 if (store.dirs().containsKey(info.pair)) (if (translator?.pairs?.contains(info.pair) == true) "Скачана, загружена" else "Скачана") else "Не скачана")
         }
+        LangPacks.HE_BIG?.let { big ->
+            val here = store.isReady(big)
+            out += com.markin.hebrewlive.ui.ModelAbout("Перевод he→en, точная модель (по выбору)", "OPUS-MT transformer-big (Helsinki-NLP), для Bergamot",
+                "2022-03-13", big.size, "github.com/igor-markin/tirgum-models, models-v3-heen-big", "CC BY 4.0",
+                if (!here) "Не скачана" else if (translator?.heModel == "big") "Скачана, выбрана" else "Скачана")
+        }
         val tts = runCatching { app.packageManager.getPackageInfo("com.google.android.tts", 0) }.getOrNull()
         val google = listOf(state.heVoice, state.ruVoice, state.ruVoiceMale, state.enVoice).filter { it.isNotEmpty() && !it.startsWith("blue:") }
         out += com.markin.hebrewlive.ui.ModelAbout("Голоса: собеседник по-русски, я по-английски" + if (state.heVoice.startsWith("blue:")) "" else ", я на иврите",
@@ -524,7 +530,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             state.models[p.lang] = ui
             if (live) state.model = ui.copy(line = "${p.label}: ${ui.line}")
         }
-        show(ModelUi("Подключаюсь к серверу Mozilla…", "Стоп", null, false))
+        show(ModelUi(if (p.files.all { it.base == LangPacks.CDN }) "Подключаюсь к серверу Mozilla…" else "Подключаюсь к серверу…", "Стоп", null, false))
         Trace.event("pack_mt_download", "lang" to p.lang, "bytes" to p.size)
         thread(name = "pack-${p.lang}") {
             try {
@@ -537,6 +543,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     loadFailed = null
                     state.modelsLine = modelsLine()
                     state.status = "${p.label}: набор скачан"
+                    // the big Hebrew model is downloaded to be used: chosen at once (Igor 08.12), switched back in Языки
+                    if (p == LangPacks.HE_BIG) setKnob("he_model", "big")
                     reloadTranslator()
                     then(true)
                 }
@@ -559,6 +567,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         val p = LangPacks.byLang(id) ?: return
         if (p.lang in busyPacks) return
         if (session != null || passRunning) { state.note = "Сейчас идёт перевод, удали набор после звонка"; return }
+        if (p == LangPacks.HE_BIG) setKnob("he_model", "tiny")
         val old = translator
         translator = null
         loadGen++

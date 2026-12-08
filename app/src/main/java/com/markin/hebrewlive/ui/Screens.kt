@@ -583,6 +583,7 @@ private fun LanguagesBlock(state: AppState, actions: AppActions) {
             }
         }
     }
+    HeModelBlock(state, actions)
     deleting?.let { lp ->
         AlertDialog(onDismissRequest = { deleting = null },
             title = { Text("Удалить набор «${lp.label}»?") },
@@ -608,6 +609,27 @@ private fun AboutBlock(state: AppState, actions: AppActions) {
         T("Лицензия: ${m.license}", 13.sp, p.muted, line = 18.sp)
         T("Состояние: ${m.status}", 13.sp, p.muted, line = 18.sp)
     }
+}
+
+/**
+ * Igor 08.12: Hebrew to English by Mozilla's tiny model or by OPUS-MT big, switched here; the choice holds from the
+ * next translation call, also during a call, and goes to the journal (`he_model`). The big set downloads in the list
+ * above; until it is here only the fast model is offered.
+ */
+@Composable
+private fun HeModelBlock(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    watch(state)
+    SectionTitle("Модель для иврита")
+    val big = LangPacks.HE_BIG
+    if (big == null || state.models[big.lang]?.ready != true) {
+        T(if (big == null) "Сейчас переводит быстрая модель Mozilla. Точная (OPUS-MT big) готовится и появится здесь."
+            else "Сейчас переводит быстрая модель Mozilla. Чтобы выбрать точную, скачай набор «${big.label}» выше.",
+            13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        return
+    }
+    ChoiceRow("С иврита на английский", "Точная лучше понимает смысл, но переводит медленнее. Меняется со следующей фразы.",
+        actions.knob("he_model"), listOf("tiny" to "Быстрая (Mozilla)", "big" to "Точная (OPUS-MT big)")) { actions.setKnob("he_model", it) }
 }
 
 /** «Сохранить журнал»: straight to Downloads/Hebrew Live; «Отправить» adds the share sheet. */
