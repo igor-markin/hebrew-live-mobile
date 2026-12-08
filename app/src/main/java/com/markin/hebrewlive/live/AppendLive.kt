@@ -26,6 +26,12 @@ class Card(val id: Int, val start: Double, val source: String) {
     var refined: String? = null
     /** null: no final pass yet; "replaced", "same", "kept" (the draft was better), "skipped". */
     var finalState: String? = null
+    /**
+     * Its last call translated the whole sentence to its end ([LiveSettings.draftWhole], a sentence end): the final
+     * pass would make the same call on the same Hebrew, so the draft is final at once (0.29.2, call of 08.12 16:05: the
+     * final pass came 2.04 s after speech, median, against 1.7 s on 0.28.0, and was «same» 13 times of 13).
+     */
+    var wholeClose = false
     /** Times a final pass of this card gave way to a draft. */
     var finalTries = 0
     /** (words heard, upto) of a call that added nothing: not again. */
@@ -551,6 +557,10 @@ class AppendLive(
         c.closed = true
         cards.remove(c)
         if (c.lang != "he") c.finalState = "foreign"
+        else if (c.wholeClose && LiveText.speech(c.hebrewText())) {
+            c.finalState = "same"
+            listener.trace("final_pass", mapOf("card" to c.id, "state" to "same", "why" to "whole_close", "seconds" to 0.0))
+        }
         else if (LiveSettings.finalPass && !cancelled && LiveText.speech(c.hebrewText()) && LiveText.hasWords(c.hebrewText())) finals.addLast(c)
         else c.finalState = "skipped"
         publish(c)
@@ -732,6 +742,9 @@ class AppendLive(
         }
         if (close) {
             synchronized(lock) {
+                // the whole sentence to its end in one call, nothing cut: as the final pass would translate it
+                c.wholeClose = whole && c.reason == "sentence" && c.base == 0 && c.src == "he" && result?.stop == "end" &&
+                    stop == "end" && c.out.isNotEmpty() && words.size == c.words.size
                 if (stop == "cap" && c.out.isNotEmpty() && !c.out.last().endsWith("…")) {
                     // cut at the limit: say so, and keep it out of the next card's context
                     c.out[c.out.size - 1] = c.out.last() + "…"

@@ -117,6 +117,25 @@ class Call1208Test {
         assertEquals("Maccabi Aesthetics", TranslatorText.russian("Maccabi Aesthetics"))
     }
 
+    // ---------- the call of 08.12 16:05 (0.29.1) ----------
+
+    @Test fun aCommaBeforePressForTheBigModel() {
+        LiveSettings.heModel = "big"
+        try {
+            assertEquals("לקבלת שירות בוואטסאפ, לחצו 1.", TranslatorText.hebrew("לקבלת שירות בוואטסאפ אנא הקישו 1."))
+            assertEquals("לשיחה עם נציג אסותא, לחצו 5.", TranslatorText.hebrew("למעבר לנציג אסותא, אנא הקישו 5."))
+            assertEquals("לחצו 4 לשירות", TranslatorText.hebrew("הקישו-4 לשירות"))
+        } finally { LiveSettings.heModel = "tiny" }
+        // the small model as it was measured
+        assertEquals("לקבלת שירות בוואטסאפ לחצו 1.", TranslatorText.hebrew("לקבלת שירות בוואטסאפ אנא הקישו 1."))
+    }
+
+    @Test fun pressLeftInEnglish() =
+        assertEquals("За услуга в WhatsApp нажмите 1.", TranslatorText.russian("За услуга в WhatsApp press 1."))
+
+    @Test fun callRoutingHeardAsPassover() =
+        assertEquals("לשירותכם, מערכת לניתוב שיחות.", LiveText.heardFix("לשירותכם, מערכת לניתוף פסיחות."))
+
     // ---------- what the recognizer hears ----------
 
     @Test fun anAppointmentNotADegree() {
