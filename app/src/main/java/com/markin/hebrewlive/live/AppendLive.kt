@@ -69,6 +69,11 @@ class Card(val id: Int, val start: Double, val source: String) {
     }
 
     fun hebrewText() = words.joinToString(" ") { it.text }
+    /** The Russian the screen shows: without drafts ([LiveSettings.drafts]) a Hebrew card has none until its final translation. */
+    fun screenRussian(drafts: Boolean = LiveSettings.drafts) =
+        if (lang == "he" && !drafts && !(closed && finalState != null)) "" else russianText()
+    /** Seconds of speech in it so far. */
+    fun speechSeconds() = (words.lastOrNull()?.end ?: start) - (start - FIRST_WORD)
     fun russianText() = if (lang != "he") speech.joinToString(" ") { it.ru ?: "…" } else refined ?: out.joinToString(" ")
     /** The English and Russian as heard. */
     fun foreignText() = speech.joinToString(" ") { it.speech.text }
@@ -266,6 +271,15 @@ class AppendLive(
     }
 
     /**
+     * A menu item still waiting for its button: «למעבר למכבי אסתטיקה, רשת …, הקישו 6» is not cut at its commas (replay of
+     * the call 08.12 15:28 on 0.30.0: «Переезд в Maccabi Aesthetics,» and the button in a card of its own).
+     */
+    private fun menuItem(c: Card): Boolean {
+        val first = c.words.firstOrNull()?.text ?: return false
+        return first.length >= 3 && first.startsWith("ל") && c.words.none { PRESS_HE.containsMatchIn(it.text) }
+    }
+
+    /**
      * A token without a space right after a pause goes on the open card's last word: the pause detector took the
      * quiet end of a word for silence («בבית הכר» and then «ם.», Maccabi call 26.11).
      */
@@ -306,6 +320,13 @@ class AppendLive(
             if (c.button || LiveText.SENTENCE.containsMatchIn(word.text)) {
                 c.closing = true
                 c.reason = "sentence"
+            } else if (!LiveSettings.drafts && c.lang == "he") {
+                // no drafts: a long phrase is cut at a comma after SPLIT_AT s of speech, and at SPLIT_MAX s anyway
+                val s = c.speechSeconds()
+                if (s >= LiveSettings.SPLIT_MAX || s >= LiveSettings.SPLIT_AT && LiveText.CLAUSE.containsMatchIn(word.text) && !menuItem(c)) {
+                    c.closing = true
+                    c.reason = if (s >= LiveSettings.SPLIT_MAX) "length" else "clause"
+                }
             }
         }
         for (c in touched) if (!c.closed) publish(c)
@@ -329,7 +350,9 @@ class AppendLive(
     private fun chunk(final: Boolean, reason: String?, pause: Boolean) {
         val c = card
         if (final && c != null && !c.closing) {
-            if (pause && reason == "silence" && join > 0 && c.words.isNotEmpty()) {
+            // no drafts: after SPLIT_AT s of speech a pause ends the card at once
+            val long = !LiveSettings.drafts && c.speechSeconds() >= LiveSettings.SPLIT_AT
+            if (pause && reason == "silence" && join > 0 && c.words.isNotEmpty() && !long) {
                 c.held = true
             } else {
                 c.closing = true
@@ -367,6 +390,8 @@ class AppendLive(
         val words = c.words
         val uncovered = words.subList(c.covered, words.size)
         if (uncovered.isEmpty()) return null
+        // no drafts on screen: the card is translated once, when it closes (and then by the final pass)
+        if (!LiveSettings.drafts) return null
         if (c.held) return if (audioNow() - uncovered[0].shown < HOLD_MAX && waiting(c, words.size)) null else words.size to "pause"
         val clause = (0 until uncovered.size - 1).lastOrNull { LiveText.CLAUSE.containsMatchIn(uncovered[it].text) }
         val t = audioNow()
@@ -940,6 +965,8 @@ class AppendLive(
         const val PAUSE_JOIN = .5  // a word within this many seconds of the card's last word goes on in the same card
         const val HOLD_LAG = 2.5   // how long after that a held card waits for such a word
         const val CONTEXT = 2      // most previous sentences the panel gives the translator (desktop: 4)
+        /** «הקישו», «קישו», «הקש», «לחצו» as the recognizer writes them. */
+        private val PRESS_HE = Regex("(?<!\\p{L})(?:ה?קיש|הקש|לחצ)")
         const val SAFETY = .3      // seconds kept in reserve before the deadline
         const val QUIET = 1.0      // seconds without a newer word after which the last word may be translated
         const val REACH = 3        // words after a call's Hebrew whose number its translation may already have
