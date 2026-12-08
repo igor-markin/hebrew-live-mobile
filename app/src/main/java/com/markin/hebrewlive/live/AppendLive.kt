@@ -69,6 +69,11 @@ class Card(val id: Int, val start: Double, val source: String) {
     }
 
     fun hebrewText() = words.joinToString(" ") { it.text }
+    /** The Russian the screen shows: without drafts ([LiveSettings.drafts]) a Hebrew card has none until its final translation. */
+    fun screenRussian(drafts: Boolean = LiveSettings.drafts) =
+        if (lang == "he" && !drafts && !(closed && finalState != null)) "" else russianText()
+    /** Seconds of speech in it so far. */
+    fun speechSeconds() = (words.lastOrNull()?.end ?: start) - (start - FIRST_WORD)
     fun russianText() = if (lang != "he") speech.joinToString(" ") { it.ru ?: "…" } else refined ?: out.joinToString(" ")
     /** The English and Russian as heard. */
     fun foreignText() = speech.joinToString(" ") { it.speech.text }
@@ -306,6 +311,13 @@ class AppendLive(
             if (c.button || LiveText.SENTENCE.containsMatchIn(word.text)) {
                 c.closing = true
                 c.reason = "sentence"
+            } else if (!LiveSettings.drafts && c.lang == "he") {
+                // no drafts: a long phrase is cut at a comma after SPLIT_AT s of speech, and at SPLIT_MAX s anyway
+                val s = c.speechSeconds()
+                if (s >= LiveSettings.SPLIT_MAX || s >= LiveSettings.SPLIT_AT && LiveText.CLAUSE.containsMatchIn(word.text)) {
+                    c.closing = true
+                    c.reason = if (s >= LiveSettings.SPLIT_MAX) "length" else "clause"
+                }
             }
         }
         for (c in touched) if (!c.closed) publish(c)
@@ -329,7 +341,9 @@ class AppendLive(
     private fun chunk(final: Boolean, reason: String?, pause: Boolean) {
         val c = card
         if (final && c != null && !c.closing) {
-            if (pause && reason == "silence" && join > 0 && c.words.isNotEmpty()) {
+            // no drafts: after SPLIT_AT s of speech a pause ends the card at once
+            val long = !LiveSettings.drafts && c.speechSeconds() >= LiveSettings.SPLIT_AT
+            if (pause && reason == "silence" && join > 0 && c.words.isNotEmpty() && !long) {
                 c.held = true
             } else {
                 c.closing = true
@@ -367,6 +381,8 @@ class AppendLive(
         val words = c.words
         val uncovered = words.subList(c.covered, words.size)
         if (uncovered.isEmpty()) return null
+        // no drafts on screen: the card is translated once, when it closes (and then by the final pass)
+        if (!LiveSettings.drafts) return null
         if (c.held) return if (audioNow() - uncovered[0].shown < HOLD_MAX && waiting(c, words.size)) null else words.size to "pause"
         val clause = (0 until uncovered.size - 1).lastOrNull { LiveText.CLAUSE.containsMatchIn(uncovered[it].text) }
         val t = audioNow()

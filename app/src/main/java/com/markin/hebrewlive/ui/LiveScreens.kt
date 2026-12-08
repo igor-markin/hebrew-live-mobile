@@ -113,22 +113,27 @@ fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, 
                 Spacer(Modifier.width(4.dp))
                 T("чистовик", 12.sp, p.primary, FontWeight.Medium, spacing = .4.sp)
             } else {
+                // no drafts (Igor 08.12): a Hebrew card without Russian is waiting for its final translation
+                val waiting = card.lang == "he" && card.russian.isBlank()
                 Ico(Icons.Pencil, p.muted, 14.dp)
                 Spacer(Modifier.width(4.dp))
-                T("черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
+                T(if (waiting) "перевожу" else "черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
             }
         }
-        val ru = card.russian.ifBlank { if (open) "…" else "" }
+        val waiting = !card.final && card.lang == "he" && card.russian.isBlank()
+        val ru = card.russian.ifBlank { if (open || waiting) "…" else "" }
         if (ru.isNotEmpty()) T(ru, (20 * scale).sp, if (open && card.lang == "he") p.muted else p.text, line = (28 * scale).sp)
         if (card.lang == "en") {
             // the English as heard, under its translation
             T(card.speech.joinToString(" ") { it.text }, (15 * scale).sp, p.muted, line = (22 * scale).sp)
         }
-        if (card.lang == "he" && showHebrew && card.hebrew.isNotEmpty()) {
+        // the Hebrew while its translation is not there yet, even with «показывать иврит» off (Igor 08.12: «иврит,
+        // перевод в конце»)
+        if (card.lang == "he" && (showHebrew || waiting) && card.hebrew.isNotEmpty()) {
             val text = buildAnnotatedString {
                 card.hebrew.forEachIndexed { i, w ->
                     if (i > 0) append(' ')
-                    if (i < card.covered || !open) append(w)
+                    if (i < card.covered || !open || waiting) append(w)
                     else withStyle(SpanStyle(color = p.unheard, textDecoration = TextDecoration.Underline)) { append(w) }
                 }
                 if (open && partial != null) {

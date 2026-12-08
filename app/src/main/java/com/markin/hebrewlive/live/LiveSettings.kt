@@ -60,6 +60,18 @@ object LiveSettings {
      */
     @Volatile var draftWhole = true
 
+    /**
+     * Drafts on screen (Igor 08.12 16:19: «убери черновые переводы. показывай только чистовики»): false, a card shows its
+     * Hebrew as it is heard and its Russian once, when the final translation is ready; no translation call is made
+     * while the phrase goes on, and a phrase without a sentence end is cut at a comma or a pause after [SPLIT_AT] s of
+     * speech, and at [SPLIT_MAX] s without one (Igor 08.12: «делить по паузам ~5 с»). true, as up to 0.29: the
+     * draft grows on screen and the final pass replaces it. A switch in «Для отладки» (Igor 08.12: «оставь
+     * выключатель»).
+     */
+    @Volatile var drafts = false
+    const val SPLIT_AT = 5.0
+    const val SPLIT_MAX = 8.0
+
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
 
@@ -73,7 +85,7 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang,
-        "he_model" to heModel, "mt_threads" to mtThreads, "draft_whole" to draftWhole)
+        "he_model" to heModel, "mt_threads" to mtThreads, "draft_whole" to draftWhole, "drafts" to drafts)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -90,6 +102,7 @@ object LiveSettings {
             "he_model" -> heModel = value.takeIf { it == "tiny" || it == "big" } ?: return false
             "mt_threads" -> mtThreads = value.toIntOrNull()?.takeIf { it in listOf(1, 2, 4) } ?: return false
             "draft_whole" -> draftWhole = value.toBooleanStrictOrNull() ?: return false
+            "drafts" -> drafts = value.toBooleanStrictOrNull() ?: return false
             else -> return false
         }
         return true

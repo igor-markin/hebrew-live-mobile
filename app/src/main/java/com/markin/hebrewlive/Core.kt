@@ -1614,7 +1614,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     override fun onCard(card: Card) {
         // A snapshot on the engine's thread: the card keeps changing there.
         val side = if (card.source.startsWith("звонок")) "other" else "mic"
-        val snap = CardUi(card.id, card.words.map { it.text }, card.covered, card.russianText(), !card.closing && !card.closed,
+        val snap = CardUi(card.id, card.words.map { it.text }, card.covered, card.screenRussian(), !card.closing && !card.closed,
             card.start, side, card.settled, card.lang,
             card.speech.map { SpeechUi(it.speech.lang, it.speech.text, it.ru ?: if (it.speech.lang == "ru") it.speech.text else null) }, card.langSet)
         val owner = cardsOwner

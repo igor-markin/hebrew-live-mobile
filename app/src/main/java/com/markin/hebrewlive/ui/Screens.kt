@@ -897,6 +897,8 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Triple("weekdays", "Дни недели", "День, которого нет в иврите, исправляется"),
                 Triple("numbers", "Числа", "Число, до которого иврит ещё не дошёл, убирается"),
                 Triple("menu", "Меню «нажмите»", "Исправляет «нажмите 2» в голосовых меню"),
+                // Igor 08.12: only final translations on screen, drafts behind this switch
+                Triple("drafts", "Черновой перевод", "Перевод по ходу фразы, до чистовика"),
             )) {
                 val on = actions.knob(name) == "true"
                 SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) }
