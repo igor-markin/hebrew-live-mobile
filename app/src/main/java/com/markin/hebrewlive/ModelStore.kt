@@ -86,9 +86,9 @@ object LangPacks {
      * about 20 times slower than tiny.
      */
     val HE_BIG: LangPack? = LangPack("he-big", "Иврит, точная модель", listOf(
-        PackFile(HE_BIG_PAIR, "model.bin", "heen-opus-big-model.bin", 238_948_782L, "bda8b3d537f33969de7bbc032d84da95844b0e050eac75c5ca44224a78566a61", MIRROR),
-        PackFile(HE_BIG_PAIR, "srcvocab.spm", "heen-opus-big-src.spm", 1_512_632L, "3e3ef6cc5084bc0acef70d9f737ffbff230035c12d9bf41c350d7c5e6044b766", MIRROR),
-        PackFile(HE_BIG_PAIR, "trgvocab.spm", "heen-opus-big-trg.spm", 1_512_632L, "e18d42745a1a6ff4c71f9b00ca8897c00dad71b17478514067e0c8c3f7ce5639", MIRROR),
+        PackFile(HE_BIG_PAIR, "model.bin", "heen-opus-big-model.bin", 238_948_782L, "bda8b3d537f33969de7bbc032d84da95844b0e050eac75c5ca44224a78566a61", base = MIRROR),
+        PackFile(HE_BIG_PAIR, "srcvocab.spm", "heen-opus-big-src.spm", 1_512_632L, "3e3ef6cc5084bc0acef70d9f737ffbff230035c12d9bf41c350d7c5e6044b766", base = MIRROR),
+        PackFile(HE_BIG_PAIR, "trgvocab.spm", "heen-opus-big-trg.spm", 1_512_632L, "e18d42745a1a6ff4c71f9b00ca8897c00dad71b17478514067e0c8c3f7ce5639", base = MIRROR),
     ), engine = mapOf("gemm-precision" to "int8shiftAll"))
 
     /** The direction of the big Hebrew model, beside «heen». */
