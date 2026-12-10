@@ -392,7 +392,7 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
 private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Unit) {
     val p = LocalPalette.current
     SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
-    SpeakerChoice(actions)
+    SpeakerChoice(state, actions)
     SwitchRow("Кружок поверх звонилки", if (state.overlayAllowed) "Из звонилки назад к переводу одним нажатием"
     else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
         if (it && !state.overlayAllowed) actions.requestOverlay()
@@ -411,18 +411,19 @@ private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Uni
 
 /** «Я говорю как 👨/👩» (10.12): the speaker's gender for my own Hebrew forms. */
 @Composable
-private fun SpeakerChoice(actions: AppActions) {
+private fun SpeakerChoice(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         T("Я говорю как", 16.sp, p.text)
         T("На иврите о себе: «אני יכול» (мужчина) или «אני יכולה» (женщина)", 13.sp, p.muted, line = 18.sp)
-        SpeakerButtons(actions)
+        SpeakerButtons(state, actions)
     }
 }
 
 @Composable
-private fun SpeakerButtons(actions: AppActions) {
+private fun SpeakerButtons(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
+    watch(state)   // 10.12: without it a tap changed nothing on screen until the page was opened again
     val chosen = actions.knob("me_chosen") == "true"
     val me = actions.knob("me")
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -741,12 +742,13 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
             // 10.12 (Igor gives the app to Olya): my own Hebrew forms («אני יכול» / «אני יכולה») follow who speaks
+            watch(state)
             val chosen = actions.knob("me_chosen") == "true"
             val woman = actions.knob("me") == "f"
             Step(if (chosen) StepState.DONE else StepState.TODO, "Ты говоришь как",
                 if (chosen) (if (woman) "👩 Женщина" else "👨 Мужчина") + ": так перевод на иврит говорит о тебе"
                 else "Перевод на иврит говорит о тебе в мужском или женском роде") {
-                SpeakerButtons(actions)
+                SpeakerButtons(state, actions)
             }
             Step(if (state.micAllowed) StepState.DONE else StepState.TODO, "Микрофон", if (state.micAllowed) "Разрешено" else "Нужно для перевода разговора рядом") {
                 if (!state.micAllowed) LinkBtn("Разрешить") { actions.requestMic() }

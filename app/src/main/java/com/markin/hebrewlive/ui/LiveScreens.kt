@@ -434,11 +434,13 @@ private fun CellBox(modifier: Modifier, emoji: String, on: Boolean, hint: String
 fun SayButton(state: AppState, actions: AppActions, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     val current by androidx.compose.runtime.rememberUpdatedState(actions)
-    val say by androidx.compose.runtime.rememberUpdatedState(state.say)
+    // The gesture reads state.say itself, not a copy made at the last drawing: on 10.12 12:12 a 65 ms tap released
+    // before the copy saw «starting», so the press was taken for a hold and ended at once.
+    val now by androidx.compose.runtime.rememberUpdatedState(state)
     var latched by remember { mutableStateOf(false) }
-    if (say == "idle" || say == "sending" || say == "ending") latched = false
+    if (state.say == "idle" || state.say == "sending" || state.say == "ending") latched = false
     // leaving the screen while it is on ends the phrase, as a release would
-    DisposableEffect(Unit) { onDispose { if (say == "speaking" || say == "starting") current.say(false) } }
+    DisposableEffect(Unit) { onDispose { if (now.say == "speaking" || now.say == "starting") current.say(false) } }
     val (bg, fg, icon, label) = when (state.say) {
         "starting" -> listOf(SPEAKING, ON_SPEAKING, "⏳", "Включаю")
         "speaking" -> listOf(SPEAKING, ON_SPEAKING, "🔴", "Говорю")
@@ -462,12 +464,12 @@ fun SayButton(state: AppState, actions: AppActions, modifier: Modifier = Modifie
                     current.say(false)
                     return@detectTapGestures
                 }
-                if (say != "idle") return@detectTapGestures
+                if (now.say != "idle") return@detectTapGestures
                 val start = android.os.SystemClock.uptimeMillis()
                 current.say(true)
                 var released = false
                 try { released = tryAwaitRelease() } finally {
-                    if (released && android.os.SystemClock.uptimeMillis() - start < HOLD_TAP_MS && (say == "starting" || say == "speaking")) latched = true
+                    if (released && android.os.SystemClock.uptimeMillis() - start < HOLD_TAP_MS && (now.say == "starting" || now.say == "speaking")) latched = true
                     else current.say(false)
                 }
             })

@@ -170,6 +170,27 @@ class ScreensTest {
         rule.waitForIdle()
         assertEquals(listOf(true, false), got)
     }
+    /**
+     * 10.12 12:12: a 65 ms tap, with «starting» set by the press but not yet drawn, was taken for a hold and ended at
+     * once. A quick tap latches it on; the second tap ends it.
+     */
+    @Test fun quickTapLatchesBeforeRedraw() {
+        val got = mutableListOf<Boolean>()
+        val st = inCall()
+        val acts = object : AppActions by actions {
+            override fun say(down: Boolean) { got += down; st.say = if (down) "starting" else "sending" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Сказать: нажми или держи и говори").performTouchInput { down(center); up() }
+        rule.waitForIdle()
+        assertEquals(listOf(true), got)
+        st.say = "speaking"
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Говорю: нажми ещё раз или отпусти, когда договоришь").performTouchInput { down(center); up() }
+        rule.waitForIdle()
+        assertEquals(listOf(true, false), got)
+    }
     /** On: orange «🔴 Говорю» and the yellow line; going out: green «⏳ Отправляю». Words and icons, not colours alone. */
     @Test fun saySpeaking() {
         shot("live-speaking", inCall().apply { say = "speaking"; minePartial = "Мне подходит воскресенье после обеда" }, "live")
@@ -398,6 +419,23 @@ class ScreensTest {
         rule.onNodeWithText("Автозапуск на звонке").assertExists()
         rule.onNodeWithText("Я говорю как").assertExists()
         rule.onNodeWithText("👩 Женщина").assertExists()
+    }
+    /** 10.12 (Igor: «меняется что-то только если уйти куда-то и вернуться обратно»): the choice shows at once. */
+    @Test fun speakerChoiceRedraws() {
+        val st = ready()
+        val knobs = mutableMapOf("me" to "m", "me_chosen" to "false")
+        val acts = object : AppActions by actions {
+            override fun knob(name: String) = knobs[name] ?: ""
+            override fun setKnob(name: String, value: String): Boolean { knobs[name] = value; st.tick++; return true }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/calls") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("👩 Женщина").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Я говорю как женщина, выбрано").assertExists()
+        rule.onNodeWithText("👨 Мужчина").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Я говорю как мужчина, выбрано").assertExists()
     }
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
