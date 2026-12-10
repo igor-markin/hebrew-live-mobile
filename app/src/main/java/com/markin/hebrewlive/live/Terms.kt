@@ -44,12 +44,36 @@ object Terms {
     /** Off: the dictionary is not used (the measurement of marks). */
     @Volatile var enabled = true
 
+    /**
+     * Built-in names that are also everyday words («כללית» "general", «מאוחדת» "united", «לאומית» "national"): a mark
+     * would turn «רפואה כללית» into «медицина Клалит». Not forced; the owner's own list may still hold them.
+     */
+    private val AMBIGUOUS = setOf("כללית", "מאוחדת", "לאומית")
+
+    /**
+     * Our own word list on the live translation (Igor 10.12: «лайв корректировка перевода на основе наших словарей»):
+     * the desktop app's vocabulary.json built into the APK, then [Vocabulary.BUILT_IN]. Each entry heard in a phrase
+     * goes to the translator as a mark, as [ENTRIES] do: a regex and a list lookup, well under a millisecond.
+     */
+    @Volatile var vocabulary: Vocabulary = Vocabulary(Vocabulary.BUILT_IN.filter { it.he !in AMBIGUOUS })
+        set(v) { field = Vocabulary(v.entries.filter { it.he !in AMBIGUOUS }) }
+
+    /** [ENTRIES] and the [vocabulary] entries heard in `text`, a glued prefix («בכרמיאל») kept before the mark. */
+    fun forText(text: String): List<Term> = ENTRIES + vocabulary.heard(text).map { (he, ru) ->
+        Term(Regex("(?<![\\p{L}])([${Vocabulary.PREFIXES}]{0,2})" + Regex.escape(he) + "(?![\\p{L}])"), ru)
+    }
+
     /** `text` with its terms as marks, and the Russian of each mark in order; the same text when there is none. */
-    fun mark(text: String, entries: List<Term> = ENTRIES): Pair<String, List<String>> {
+    fun mark(text: String, entries: List<Term> = forText(text)): Pair<String, List<String>> {
         if (entries.isEmpty() || !enabled) return text to emptyList()
         val ru = mutableListOf<String>()
         var out = text
-        for (t in entries) out = t.he.replace(out) { ru += t.ru; markOf(ru.size - 1) }
+        for (t in entries) out = t.he.replace(out) { m ->
+            ru += t.ru
+            // «ב-9301»: Hebrew joins a prefix to a number with a hyphen
+            val prefix = if (m.groups.size > 1) m.groups[1]?.value.orEmpty() else ""
+            (if (prefix.isEmpty()) "" else "$prefix-") + markOf(ru.size - 1)
+        }
         return out to ru
     }
 

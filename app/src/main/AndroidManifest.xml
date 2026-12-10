@@ -33,7 +33,7 @@
         android:name=".App"
         android:allowBackup="false"
         android:label="${appLabel}"
-        android:icon="@android:drawable/ic_btn_speak_now"
+        android:icon="@mipmap/ic_launcher"
         android:largeHeap="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity

@@ -95,6 +95,19 @@ class CallWatch : InCallService() {
         /** The call that is talking now, if Telecom has given us one. */
         val active: Call? get() = followed.firstOrNull { stateOf(it) == Call.STATE_ACTIVE }
 
+        /**
+         * The other side as the phone knows it (10.12, Igor: «вместо собеседник пиши имя из контактов если записано или
+         * номер»): the contact's name Telecom gives (no contacts permission needed), else the number; null without a
+         * Telecom call (WhatsApp and other apps).
+         */
+        val who: String? get() {
+            val c = followed.firstOrNull { stateOf(it) != Call.STATE_DISCONNECTED } ?: return null
+            val d = c.details
+            return d.contactDisplayName?.takeIf { it.isNotBlank() }
+                ?: d.callerDisplayName?.takeIf { it.isNotBlank() }
+                ?: d.handle?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+        }
+
         /** Plays `digit` into the active call for a quarter second; false when there is no call to play it into. */
         fun dtmf(digit: Char): Boolean {
             val c = active ?: return false

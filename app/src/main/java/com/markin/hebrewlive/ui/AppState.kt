@@ -33,7 +33,7 @@ data class CardUi(
 data class SpeechUi(val lang: String, val text: String, val ru: String?)
 
 /** One phrase of mine sent into the call in Hebrew (0.22): as heard, in Hebrew, and what became of it. */
-data class MineUi(val id: Int, val ru: String, val he: String?, val status: String)
+data class MineUi(val id: Int, val ru: String, val he: String?, val status: String, val at: Double = 0.0)
 
 /** One button of the answering machine's menu. */
 data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
@@ -152,13 +152,21 @@ class AppState {
     var heVoices by mutableStateOf(emptyList<String>())
     var ruVoices by mutableStateOf(emptyList<String>())
     var heVoice by mutableStateOf("")
-    /** My voice in the call (0.22): "off" «Говорю сам», "auto" «Перевожу», "hold" «Рация»; what it does now. */
+    /** My voice in the call: "off" (as usual) or "hold" (while «Сказать» is on); what it does now. */
     var mineMode by mutableStateOf("off")
     var mineLine by mutableStateOf("")
     /** My microphone is off in the call (0.24.5): the call's mute, and nothing of mine is recognized or sent. */
     var micOff by mutableStateOf(false)
-    /** The other side against the Russian said to me, 0..100: 0 only the other side loud, 100 only the translator (0.24.5). */
-    var balance by mutableStateOf(50)
+    /**
+     * «Сказать» (10.12): "idle" (my own voice in the call), "starting" (the call switches to go through the app, about
+     * 1.8 s: «⏳ Включаю»), "speaking" («🔴 Говорю»), "sending" (the last word and its speech going out: «⏳
+     * Отправляю»), "ending" (the call back to usual).
+     */
+    var say by mutableStateOf("idle")
+    /** The call that just ended, for «💾 Сохранить» and «📤 Отправить» on the live screen. */
+    var lastCall by mutableStateOf<String?>(null)
+    /** Its title: the other side's name or number, or «Звонок». */
+    var lastTitle by mutableStateOf("Звонок")
     var minePartial by mutableStateOf<String?>(null)
     val mineLines = mutableStateListOf<MineUi>()
     /** The Russian recognizer for my own speech (Vosk small). */
@@ -225,14 +233,12 @@ interface AppActions {
     /** The Russian recognizer for my own speech: download, stop, or delete. */
     fun ruPackAction(delete: Boolean = false) {}
     fun enPackAction(delete: Boolean = false) {}
-    /** My voice in the call: "off", "auto", "hold". */
-    fun mine(mode: String) {}
+    /** «Сказать» pressed (`down`: a tap or a hold) or let go (a release or a second tap). */
+    fun say(down: Boolean) {}
+    /** «💾 Сохранить» after a call: its recording is kept past «Хранить записи». */
+    fun keepCall(id: String) {}
     /** «Микрофон» on or off in the call (0.24.5). */
     fun micToggle() {}
-    /** The balance «Собеседник ↔ Переводчик», 0..100 (0.24.5); kept. */
-    fun balance(value: Int) {}
-    /** The «Рация» button is pressed (true) or released. */
-    fun mineHold(down: Boolean) {}
     /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */
     fun setLanguage(id: Int, lang: String) {}
     fun setPref(name: String, value: String) {}

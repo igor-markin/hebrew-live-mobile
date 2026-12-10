@@ -22,9 +22,9 @@ import java.util.concurrent.Executors
  * ([VoskPack]) → Bergamot ru→en→he, said to a man or a woman ([LiveEngine.translateMine]) → the phone's Hebrew voice
  * into the call ([CallVoice.toCall]).
  *
- * Modes (Igor 12:14–12:18: «переключатель или режим рации», «типа голосовые сообщения делаю»): [Mode.OFF] «Говорю
- * сам», the call as usual; [Mode.AUTO] «Перевожу», every phrase after a pause; [Mode.HOLD] «Рация», only what is said
- * while the button is held, sent on release.
+ * Modes: [Mode.OFF], the call as usual (the other side hears my own voice); [Mode.HOLD] while «Сказать» is on (10.12,
+ * Igor: tap or hold, a second tap or the release ends it), only what is said while it is on goes out, after the
+ * recognizer's last word. «Перевожу» (every phrase after a pause) is gone (Igor 10.12: «Удали совсем»).
  */
 class MyVoice(
     private val voice: CallVoice,
@@ -35,7 +35,7 @@ class MyVoice(
     /** BlueTTS (0.23): my own voice or one of its men, when [voiceName] is «blue:…» and its models are on the phone. */
     private val blue: com.markin.hebrewlive.blue.BlueVoice? = null,
 ) {
-    enum class Mode { OFF, AUTO, HOLD }
+    enum class Mode { OFF, HOLD }
 
     /** One phrase of mine: as heard, in Hebrew (null while translating), and what became of it. */
     data class Line(val id: Int, val ru: String, val he: String?, val status: String)
@@ -44,12 +44,19 @@ class MyVoice(
         fun onMode(mode: Mode, line: String)
         fun onLine(line: Line)
         fun onPartial(text: String?)
+        /**
+         * A phrase said while «Сказать» was on is over (10.12): it went into the call (`ok`), or there was nothing to
+         * say, or it failed. The button waits for this before it lets the other side be heard again.
+         */
+        fun onDone(ok: Boolean, why: String) {}
     }
 
     @Volatile var mode = Mode.OFF
         private set
     /** The «Рация» button is held now. */
     @Volatile var held = false
+    /** When a phrase last ended in the recognizer (elapsedRealtime): «Сказать» knows a release was heard. */
+    @Volatile var lastHeardAt = 0L
     /**
      * Until when (elapsedRealtime) the microphone is not listened to after a press that stopped the Russian said to me
      * (0.25.0): 06.12 18:47 its «в вашем сервисе» was heard at −19…−34 dB, louder than my own voice (−30…−37 dB).
@@ -95,12 +102,6 @@ class MyVoice(
             stopLocked("выключено")
             return
         }
-        if (mode != Mode.OFF) {   // AUTO ↔ HOLD: the same microphone and redirect, another rule
-            mode = want
-            held = false
-            listener.onMode(want, line(want))
-            return
-        }
         val why = startLocked()
         if (why != null) {
             Trace.event("my_voice_failed", "why" to why)
@@ -108,11 +109,10 @@ class MyVoice(
             return
         }
         mode = want
-        held = false
         listener.onMode(want, line(want))
         if (!introduced) {
             introduced = true
-            if (LiveSettings.english) speak(INTRO_RU, INTRO_EN) else speak(INTRO_RU, INTRO)
+            if (LiveSettings.english) speak(INTRO_RU, INTRO_EN) else speak(INTRO_RU, intro(LiveSettings.me))
         }
     }
 
@@ -121,6 +121,18 @@ class MyVoice(
      * рега и надо воспроизвести что-то типа заготовки, очень коротко»).
      */
     @Volatile private var introduced = false
+
+    /**
+     * Loads the Russian recognizer ahead (10.12): at the call's start, so the first «Сказать» waits only for the
+     * call's sound to switch (about 1.8 s), not for the recognizer too.
+     */
+    @Synchronized
+    fun warm() {
+        if (recognizer != null || !pack.isReady()) return
+        val t0 = System.nanoTime()
+        runCatching { recognizer = OnlineRecognizer(null, config()) }.onFailure { Trace.error("my_voice_warm", it) }
+        Trace.event("my_voice_warm", "ms" to (System.nanoTime() - t0) / 1_000_000, "ok" to (recognizer != null))
+    }
 
     /** A new call: its first switch says [INTRO] again. */
     fun newCall() {
@@ -273,6 +285,7 @@ class MyVoice(
         }, "my-voice-watch").also { it.start() }
         val pressDb = mutableListOf<Int>()
         fun finish(reason: String, flush: Boolean) {
+            lastHeardAt = SystemClock.elapsedRealtime()
             if (flush) {
                 stream.acceptWaveform(FloatArray(LiveEngine.RATE * 3 / 10), LiveEngine.RATE)   // the last word's tail
                 stream.inputFinished()
@@ -290,7 +303,8 @@ class MyVoice(
                     "source" to input.label)
             heardMs = 0
             peakDb = -90.0
-            if (text.isNotEmpty()) say(text)
+            if (text.isNotEmpty()) say(text, released = reason == "released")
+            else if (reason == "released") listener.onDone(false, "ничего не услышал")
         }
         try {
             while (generation == gen) {
@@ -406,7 +420,7 @@ class MyVoice(
     }
 
     /** Translates and speaks one phrase, in turn after the earlier ones. */
-    private fun say(heard: String) {
+    private fun say(heard: String, released: Boolean = false) {
         val id = ids.getAndIncrement()
         val ru = MyText.sentence(heard)
         listener.onLine(Line(id, ru, null, "перевожу…"))
@@ -421,6 +435,7 @@ class MyVoice(
             if (he.isNullOrBlank()) {
                 listener.onLine(Line(id, ru, null, "не перевелось"))
                 Trace.event("my_voice_said", "ru" to ru, "he" to he, "mt_ms" to mtMs, "result" to "no translation")
+                if (released) listener.onDone(false, "не перевелось")
                 return@execute
             }
             listener.onLine(Line(id, ru, he, "говорю…"))
@@ -434,6 +449,7 @@ class MyVoice(
             listener.onLine(Line(id, ru, he, if (ok) "сказано" else "не сказано: ${out.substringAfter("; ")}"))
             Trace.event("my_voice_said", "ru" to ru, "he" to he, "other" to other, "mt_ms" to mtMs, "voice" to name,
                 "result" to out)
+            if (released) listener.onDone(ok, if (ok) "сказано" else out.substringAfter("; "))
         }
     }
 
@@ -462,6 +478,9 @@ class MyVoice(
         /** «Я говорю через помощника с искусственным интеллектом, который переводит наш разговор. Возможны задержки на секунду-две.» */
         // as short as it can be (0.23.4, Igor 06.12: «фраза-приветствие при включении иврита должна быть максимально короткой»)
         const val INTRO = "אני מדבר דרך מתרגם."
+        /** The same said by a woman (10.12, Olya). */
+        const val INTRO_F = "אני מדברת דרך מתרגם."
+        fun intro(me: String?): String = if (me == "f") INTRO_F else INTRO
         const val INTRO_RU = "Я говорю через переводчика."
         /** The same in an English call (0.25.0). */
         const val INTRO_EN = "I'm speaking through a translator."
