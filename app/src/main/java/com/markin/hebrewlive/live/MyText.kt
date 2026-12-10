@@ -115,6 +115,14 @@ object MyText {
         "פנוי" to "פנויה", "מעוניין" to "מעוניינת", "מסכים" to "מסכימה", "מכיר" to "מכירה", "אוהב" to "אוהבת",
         "הולך" to "הולכת", "בא" to "באה", "נמצא" to "נמצאת", "חוזר" to "חוזרת", "מתקשר" to "מתקשרת", "שואל" to "שואלת",
         "מחכה" to "מחכה", "עושה" to "עושה", "מרגיש" to "מרגישה", "יכל" to "יכלה",
+        // 10.12 12:48 («как мне соединиться с оператором» went out as «איך אני מתחברת»): the verbs of calls and
+        // services; a list, not a guess by the word's shape, which took «מחיפה» («from Haifa») for a verb
+        "מתחבר" to "מתחברת", "מצטער" to "מצטערת", "משלם" to "משלמת", "מזמין" to "מזמינה", "מסביר" to "מסבירה",
+        "כותב" to "כותבת", "יושב" to "יושבת", "מחפש" to "מחפשת", "מבקש" to "מבקשת", "מנסה" to "מנסה",
+        "מתכוון" to "מתכוונת", "מטפל" to "מטפלת", "מגיע" to "מגיעה", "מודה" to "מודה",
+        "מתעניין" to "מתעניינת", "מעדיף" to "מעדיפה", "מבטל" to "מבטלת", "מאשר" to "מאשרת", "שולח" to "שולחת",
+        "מקווה" to "מקווה", "חייב" to "חייבת", "זקוק" to "זקוקה", "נוסע" to "נוסעת", "מתלונן" to "מתלוננת",
+        "מחליף" to "מחליפה", "מזכיר" to "מזכירה", "מבקר" to "מבקרת", "מטלפן" to "מטלפנת", "ממתין" to "ממתינה",
     )
 
     /**
@@ -176,29 +184,12 @@ object MyText {
             while (j < words.size && j <= i + 3) {
                 val (l, c, t) = parts(words[j])
                 if (c in SKIP) { j++; continue }
-                (forms[c] ?: if (forms === MASCULINE) masculine(c) else null)?.let { words[j] = l + it + t }
+                forms[c]?.let { words[j] = l + it + t }
                 break
             }
         }
         return words.joinToString(" ")
     }
-
-    /**
-     * A feminine present not in [PRESENT], made masculine by its shape (10.12 12:48: «как мне соединиться с оператором»
-     * went out as «איך אני מתחברת»): «מתחברת», «מצטערת» → without «ת»; «מסבירה», «מבינה» → without «ה»; «כותבת»,
-     * «יושבת» → without «ת». Null when the word has none of these shapes.
-     */
-    private fun masculine(w: String): String? = when {
-        // «ממשפחת כהן» («from the Cohen family») is «מ» + a noun, not a verb
-        w.length >= 5 && w.startsWith("מ") && !w.startsWith("ממ") && w.endsWith("ת") -> final(w.dropLast(1))
-        w.length >= 5 && w.startsWith("מ") && w.endsWith("ה") && w[w.length - 3] == 'י' -> final(w.dropLast(1))
-        w.length == 5 && w[1] == 'ו' && w.endsWith("ת") -> final(w.dropLast(1))
-        else -> null
-    }
-
-    /** The last letter in its final form: «משלמ» → «משלם», «מזמינ» → «מזמין». */
-    private fun final(w: String): String = w.dropLast(1) + (FINALS[w.last()] ?: w.last())
-    private val FINALS = mapOf('מ' to 'ם', 'נ' to 'ן', 'צ' to 'ץ', 'פ' to 'ף', 'כ' to 'ך')
 
     private val ME = setOf("אני", "ואני", "שאני", "הייתי", "והייתי", "שהייתי")
     private val MASCULINE: Map<String, String> by lazy { PRESENT.entries.filter { it.key != it.value }.associate { it.value to it.key } }

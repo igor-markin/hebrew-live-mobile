@@ -17,7 +17,7 @@ class SpeakerGenderTest {
     }
 
     /** 10.12 12:48: «как мне правильно соединиться с оператором» went out as «איך אני מתחברת». */
-    @Test fun manSpeakingByShape() {
+    @Test fun manSpeakingMoreVerbs() {
         assertEquals("איך אני מתחבר עם המפעיל?", MyText.masculineMe("איך אני מתחברת עם המפעיל?"))
         assertEquals("אני מצטער", MyText.masculineMe("אני מצטערת"))
         assertEquals("אני לא מסביר טוב", MyText.masculineMe("אני לא מסבירה טוב"))
@@ -25,8 +25,12 @@ class SpeakerGenderTest {
         // the last letter in its final form
         assertEquals("אני משלם", MyText.masculineMe("אני משלמת"))
         assertEquals("אני מזמין תור", MyText.masculineMe("אני מזמינה תור"))
-        // «from» + a noun is not a verb
+        // «from» + a place or a company is not a verb
         assertEquals("אני ממשפחת כהן", MyText.masculineMe("אני ממשפחת כהן"))
+        assertEquals("אני מחיפה", MyText.masculineMe("אני מחיפה"))
+        assertEquals("אני מחברת ביטוח", MyText.masculineMe("אני מחברת ביטוח"))
+        // and a woman's forms from the same list
+        assertEquals("אני מתחברת", MyText.feminineMe("אני מתחבר"))
         // already masculine, and words of other shapes, stay
         assertEquals("אני מקווה", MyText.masculineMe("אני מקווה"))
         assertEquals("אני מתחבר", MyText.masculineMe("אני מתחבר"))
