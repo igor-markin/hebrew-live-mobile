@@ -69,6 +69,8 @@ class History(private val dir: File) {
         var secondSeconds: Double = 0.0,
         /** «Пробный звонок» (0.26.0): a call simulated from a file. */
         var sim: Boolean = false,
+        /** «💾 Сохранить» after the call (10.12): the recording is kept past «Хранить записи», until deleted. */
+        var kept: Boolean = false,
     ) {
         val seconds: Long get() = maxOf(0L, (endMs - startMs) / 1000)
         /** The first translated sentence of the other side: the list's second line. */
@@ -90,6 +92,7 @@ class History(private val dir: File) {
             put("loudest_db", loudestDb)
             put("lang", lang)
             if (sim) put("sim", true)
+            if (kept) put("kept", true)
             if (otherGender.isNotEmpty()) put("other_gender", otherGender)
             put("transcript", transcript)
             put("target", target)
@@ -124,6 +127,7 @@ class History(private val dir: File) {
                 s.loudestDb = o.optDouble("loudest_db", -90.0)
                 s.lang = o.optString("lang", "auto")
                 s.sim = o.optBoolean("sim")
+                s.kept = o.optBoolean("kept")
                 s.otherGender = o.optString("other_gender")
                 s.transcript = o.optString("transcript", "live")
                 s.target = o.optString("target", "ru")
@@ -190,5 +194,5 @@ class History(private val dir: File) {
     /** Sessions whose recording is older than `days`: the recording goes, the text stays. */
     @Synchronized
     fun expired(days: Int, now: Long = System.currentTimeMillis()): List<Session> =
-        if (days <= 0) emptyList() else sessions.filter { it.recording != null && now - it.startMs > days * 86_400_000L }
+        if (days <= 0) emptyList() else sessions.filter { it.recording != null && !it.kept && now - it.startMs > days * 86_400_000L }
 }

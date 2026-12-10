@@ -157,7 +157,18 @@ object MyText {
      * I speak of myself as a man (П23, Igor's yes 07.12): «Madam,» in front made my «Должен был сказать» «הייתי צריכה»
      * (Pixel 06.12 16:57). After «אני» or «הייתי», a feminine form of [PRESENT] becomes masculine again.
      */
-    fun masculineMe(hebrew: String): String {
+    fun masculineMe(hebrew: String): String = meAs(hebrew, MASCULINE)
+
+    /**
+     * The same for a woman speaking (Igor 10.12: «я говорю как мужчина, она как женщина»; Olya speaks through the app
+     * too): after «אני» or «הייתי», a masculine form of [PRESENT] becomes feminine («אני יכול» → «אני יכולה»).
+     */
+    fun feminineMe(hebrew: String): String = meAs(hebrew, PRESENT)
+
+    /** My own forms for the speaker of `gender` ("f" a woman; else a man). */
+    fun me(hebrew: String, gender: String?): String = if (gender == "f") feminineMe(hebrew) else masculineMe(hebrew)
+
+    private fun meAs(hebrew: String, forms: Map<String, String>): String {
         val words = hebrew.split(' ').toMutableList()
         for (i in words.indices) {
             if (parts(words[i]).second !in ME) continue
@@ -165,7 +176,7 @@ object MyText {
             while (j < words.size && j <= i + 3) {
                 val (l, c, t) = parts(words[j])
                 if (c in SKIP) { j++; continue }
-                MASCULINE[c]?.let { words[j] = l + it + t }
+                forms[c]?.let { words[j] = l + it + t }
                 break
             }
         }

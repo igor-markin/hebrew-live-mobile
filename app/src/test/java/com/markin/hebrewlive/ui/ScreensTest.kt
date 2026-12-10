@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import com.markin.hebrewlive.History
 import org.junit.Assert.assertEquals
@@ -58,7 +59,8 @@ class ScreensTest {
 
     private val actions = object : AppActions {
         override fun nameOf(s: History.Session) = if (s.kind == "mic") "Микрофон" else "Маккаби Дент"
-        override fun knob(name: String) = mapOf("deadline" to "3.0", "pause" to "0.8", "weekdays" to "true")[name] ?: "true"
+        override fun knob(name: String) = mapOf("deadline" to "3.0", "pause" to "0.8", "weekdays" to "true", "lang" to "he",
+            "other" to "f", "me" to "m")[name] ?: "true"
     }
 
     private fun ready() = AppState().apply {
@@ -72,7 +74,7 @@ class ScreensTest {
     }
 
     private fun inCall() = ready().apply {
-        session = SessionUi("call", "Звонок", now - 72_000, "звонок, голос собеседника", recording = true, bothSides = true)
+        session = SessionUi("call", "Маккаби Дент", now - 72_000, "звонок, голос собеседника", recording = true, bothSides = true)
         elapsed = 72
         cards += CardUi(1, "מכבי דנט שלום, המרפאות והמוקד סגורים כעת".split(' '), 7, "«Маккаби Дент», здравствуйте. Клиники и центр сейчас закрыты.", at = 16.0, final = true)
         cards += CardUi(2, "מועדי פעילות המוקד הינם בימים א' עד ה'".split(' '), 8, "Центр работает с воскресенья по четверг с 8:00 до 20:00.", at = 20.0, final = true)
@@ -117,111 +119,101 @@ class ScreensTest {
     @Test fun home() { shot("home", ready(), "home"); rule.onNodeWithText("Готов к звонку").assertExists() }
     @Test fun homeDark() = shot("home-dark", ready(), "home", dark = true)
     @Test fun homeNotReady() { shot("home-notready", firstRun(), "home"); rule.onNodeWithText("Не всё готово к звонку").assertExists() }
-    /** 0.24.1 (Igor 06.12, «UI перегружен»): one line on top, the recording as a dot, the menu in one row. */
+    /** 10.12: the other side by name, the recording in words, the menu in one row, the grid of buttons. */
     @Test fun live() {
         shot("live", inCall(), "live")
-        rule.onNodeWithContentDescription("Запись идёт").assertExists()
-        rule.onNodeWithText("Звонок · ", substring = true).assertExists()
+        rule.onNodeWithText("Маккаби Дент · ", substring = true).assertExists()
+        rule.onNodeWithText("МАККАБИ ДЕНТ · 0:16", substring = true).assertExists()
+        rule.onNodeWithText("запись и расшифровка").assertExists()
         rule.onNodeWithText("Меню: 5 пунктов").assertExists()
-        rule.onNodeWithText("Слушаю обе стороны").assertDoesNotExist()
-        rule.onNodeWithText("Звонок идёт", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Сказать").assertExists()
+        rule.onNodeWithText("Звонилка").assertExists()
+        rule.onNodeWithText("Пауза перевода").assertDoesNotExist()
+        rule.onNodeWithText("Говорю сам").assertDoesNotExist()
+        rule.onNodeWithText("Собеседник говорит:").assertDoesNotExist()
+        rule.onNodeWithText("черновик").assertExists()
+        rule.onNodeWithText("перевожу").assertDoesNotExist()
     }
-    /** Only my last phrase, on one line. */
+    /** My phrases in the feed, each with what became of it. */
     @Test fun liveMine() {
         shot("live-mine", inCall().apply {
-            mineMode = "auto"
-            mineLines += MineUi(1, "Здравствуйте, я хотел записаться", "שלום, רציתי לקבוע תור", "сказано")
-            mineLines += MineUi(2, "На следующую неделю, если можно", "לשבוע הבא, אם אפשר", "сказано")
+            mineLines += MineUi(1, "Здравствуйте, я хотел записаться", "שלום, רציתי לקבוע תור", "сказано", at = 30.0)
+            mineLines += MineUi(2, "На следующую неделю, если можно", "לשבוע הבא, אם אפשר", "говорю…", at = 40.0)
         }, "live")
-        rule.onNodeWithText("Я: На следующую неделю, если можно · сказано").assertExists()
-        rule.onNodeWithText("Я: Здравствуйте", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Здравствуйте, я хотел записаться").assertExists()
+        rule.onNodeWithText("✓ ушло на иврите").assertExists()
+        rule.onNodeWithText("⏳ озвучиваю").assertExists()
     }
-    /** 0.24.5: my microphone on and off from the call screen; the state in words, not only a colour. */
-    @Test fun micChipToggles() {
+    /** 🎙️ on by default, framed; a tap turns it off and the picture is 🔇. */
+    @Test fun micToggles() {
         val got = mutableListOf<String>()
         val st = inCall()
         val acts = object : AppActions by actions { override fun micToggle() { got += "mic"; st.micOff = !st.micOff } }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
         rule.waitForIdle()
-        rule.onNodeWithText("Микрофон вкл").assertExists().performClick()
+        rule.onNodeWithText("🎙️").assertExists()
+        rule.onNodeWithContentDescription("Микрофон включён").assertExists().performClick()
         rule.waitForIdle()
         assertEquals(listOf("mic"), got)
-        rule.onNodeWithText("✕ Микрофон выкл").assertExists()
+        rule.onNodeWithText("🔇").assertExists()
         rule.onNodeWithContentDescription("Микрофон выключен").assertExists()
         save("live-mic-off")
     }
-    /** 0.24.5: the balance shows only in a translation mode, both loudnesses in words, and reaches the actions. */
-    @Test fun balanceInTranslationMode() {
-        val got = mutableListOf<Int>()
-        val st = inCall().apply { mineMode = "auto"; balance = 25 }
-        val acts = object : AppActions by actions { override fun balance(value: Int) { got += value } }
+    /** «Сказать»: a tap reaches the actions as a press and a release. */
+    @Test fun sayReachesTheActions() {
+        val got = mutableListOf<Boolean>()
+        val st = inCall()
+        val acts = object : AppActions by actions { override fun say(down: Boolean) { got += down } }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
         rule.waitForIdle()
-        rule.onNodeWithText("Собеседник 100 %").assertExists()
-        rule.onNodeWithText("Переводчик 57 %").assertExists()
-        save("live-balance")
-    }
-    @Test fun noBalanceWithoutTranslation() {
-        shot("live-plain", inCall(), "live")
-        rule.onNodeWithText("Собеседник 100 %").assertDoesNotExist()
-    }
-    @Test fun balanceGains() {
-        assertEquals(1f to 1f, com.markin.hebrewlive.Core.balanceGains(50))
-        assertEquals(1f to 0.15f, com.markin.hebrewlive.Core.balanceGains(0))
-        assertEquals(0.15f to 1f, com.markin.hebrewlive.Core.balanceGains(100))
-    }
-    @Test fun overlayMicAndBalance() {
-        val got = mutableListOf<String>()
-        val st = inCall().apply { mineMode = "ptt" }
-        val acts = object : AppActions by actions { override fun micToggle() { got += "mic" } }
-        rule.setContent { Frame(false, 1f) { Box(Modifier.fillMaxSize().background(Color(0xFF1B1C20))) { OverlayPanel(st, false, {}, {}, {}, {}, acts) } } }
+        rule.onNodeWithContentDescription("Сказать: нажми или держи и говори").performTouchInput { down(center); up() }
         rule.waitForIdle()
-        rule.onNodeWithText("Микрофон вкл").assertExists().performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("mic"), got)
-        rule.onNodeWithText("Переводчик 100 %").assertExists()
-        save("overlay-mic")
+        assertEquals(listOf(true, false), got)
     }
-    /** 0.24.6: the text I am saying wraps whole instead of running off the line. */
-    @Test fun livePartialWraps() {
-        val long = "Здравствуйте, я хотел бы записаться к стоматологу на следующую неделю, лучше во вторник или в среду после обеда"
-        shot("live-partial", inCall().apply { mineMode = "hold"; minePartial = long }, "live")
-        rule.onNodeWithText("Я: $long…").assertExists()
-        rule.onNodeWithContentDescription("Держи и говори · или нажми один раз").assertExists()
+    /** On: orange «🔴 Говорю» and the yellow line; going out: green «⏳ Отправляю». Words and icons, not colours alone. */
+    @Test fun saySpeaking() {
+        shot("live-speaking", inCall().apply { say = "speaking"; minePartial = "Мне подходит воскресенье после обеда" }, "live")
+        rule.onNodeWithText("Говорю").assertExists()
+        rule.onNodeWithText("🔇 Собеседника не слышишь", substring = true).assertExists()
+        rule.onNodeWithText("Мне подходит воскресенье после обеда…").assertExists()
     }
-    /** 0.24.6: a woman by default, one tap makes a man. */
-    @Test fun genderButtonToggles() {
+    @Test fun saySending() {
+        shot("live-sending", inCall().apply { say = "sending"; mineLines += MineUi(3, "Мне подходит воскресенье", "יום ראשון מתאים לי", "говорю…", at = 60.0) }, "live")
+        rule.onNodeWithText("Отправляю").assertExists()
+        rule.onNodeWithText("звук собеседника вернётся сам", substring = true).assertExists()
+    }
+    /** The other side's gender and language: one tap on the emoji. */
+    @Test fun genderAndLanguage() {
         val got = mutableListOf<String>()
-        var other = "f"
         val st = inCall()
         val acts = object : AppActions by actions {
-            override fun knob(name: String) = if (name == "other") other else actions.knob(name)
-            override fun setKnob(name: String, value: String): Boolean { got += "$name=$value"; other = value; st.tick++; return true }
+            override fun setKnob(name: String, value: String): Boolean { got += "$name=$value"; st.tick++; return true }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
         rule.waitForIdle()
-        rule.onNodeWithText("♀ Женщина").assertExists().performClick()
+        rule.onNodeWithContentDescription("Собеседник — мужчина").performClick()
+        rule.onNodeWithContentDescription("Собеседник говорит по-английски").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("other=m"), got)
-        rule.onNodeWithText("♂ Мужчина").assertExists()
+        assertEquals(listOf("other=m", "lang=en"), got)
+        rule.onNodeWithContentDescription("Собеседник говорит на иврите, выбрано").assertExists()
     }
-    /** 0.25.0: the other side's language on the call screen, Hebrew by default, English one tap away. */
-    @Test fun langRowSwitches() {
+    /** After the call: 💾 Сохранить, 📤 Отправить, ✅ Готово. */
+    @Test fun afterCall() {
         val got = mutableListOf<String>()
-        var lang = "he"
-        val st = inCall()
+        val st = inCall().apply { session = null; lastCall = call.id; lastTitle = "Маккаби Дент" }
         val acts = object : AppActions by actions {
-            override fun knob(name: String) = if (name == "lang") lang else actions.knob(name)
-            override fun setKnob(name: String, value: String): Boolean { got += "$name=$value"; lang = value; st.tick++; return true }
+            override fun keepCall(id: String) { got += "keep $id" }
+            override fun shareCall(id: String) { got += "share $id" }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
         rule.waitForIdle()
-        rule.onNodeWithText("✓ Иврит").assertExists()
-        rule.onNodeWithText("English").performClick()
+        save("live-after")
+        rule.onNodeWithText("Сохранить").performClick()
+        rule.onNodeWithText("Отправить").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("lang=en"), got)
-        rule.onNodeWithText("✓ English").assertExists()
-        save("live-english")
+        assertEquals(listOf("keep ${call.id}", "share ${call.id}"), got)
+        rule.onNodeWithText("Готово").assertExists()
+        rule.onNodeWithText("Сказать").assertDoesNotExist()
     }
     @Test fun liveDark() = shot("live-dark", inCall(), "live", dark = true)
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)
@@ -237,7 +229,7 @@ class ScreensTest {
             at = 24.1, final = true, speech = listOf(SpeechUi("ru", "Пожалуйста, нажмите три.", null)))
         speechPack = ModelUi("Загружены (670 МБ): русский показываю как есть, английский перевожу", "Удалить", null, true)
     }
-    @Test fun liveLanguages() { shot("live-languages", languages(), "live"); rule.onNodeWithText("СОБЕСЕДНИК · 0:13 · ПО-АНГЛИЙСКИ").assertExists() }
+    @Test fun liveLanguages() { shot("live-languages", languages(), "live"); rule.onNodeWithText("МАККАБИ · 0:13 · ПО-АНГЛИЙСКИ").assertExists() }
     @Test fun packButtonReachesTheActions() {
         val pressed = mutableListOf<Boolean>()
         val st = ready().apply {
@@ -401,7 +393,12 @@ class ScreensTest {
         save("settings-languages-page")
     }
     @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
-    @Test fun settingsCalls() { shot("settings-calls", ready(), "settings/calls"); rule.onNodeWithText("Автозапуск на звонке").assertExists() }
+    @Test fun settingsCalls() {
+        shot("settings-calls", ready(), "settings/calls")
+        rule.onNodeWithText("Автозапуск на звонке").assertExists()
+        rule.onNodeWithText("Я говорю как").assertExists()
+        rule.onNodeWithText("👩 Женщина").assertExists()
+    }
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
 
@@ -544,7 +541,7 @@ class ScreensTest {
         shot("live-speed", inCall().apply { speedLine = "12 мс на перевод (до 40 мс), переводов: 85" }, "live")
         rule.onNodeWithText("12 мс на перевод (до 40 мс), переводов: 85").assertDoesNotExist()
     }
-    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Связать").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
+    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Ты говоришь как").assertExists(); rule.onNodeWithText("Связать").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
     /** 0.20.2 (Igor 06.12): the first run opens on setup alone; back and «Готово» go home instead of nowhere. */
     @Test fun firstSetupGoesBack() {
         val got = mutableListOf<String>()
@@ -566,19 +563,10 @@ class ScreensTest {
     @Test fun setupDark() = shot("setup-dark", firstRun(), "setup", dark = true)
     @Test fun debug() = shot("debug", ready().apply { metrics = "ввод выключен\nраспознавание 0.150 с на 1 с звука"; oldLine = "Других файлов моделей нет" }, "debug")
 
-    @Test fun overlay() = overlayShot("overlay", false, 1f)
-    @Test fun overlayDark() = overlayShot("overlay-dark", true, 1f)
-    @Test fun overlayXl() = overlayShot("overlay-xl", false, 2f)
     @Test fun bubble() {
-        rule.setContent { Frame(false, 1f) { Box(Modifier.fillMaxSize().background(Color(0xFF1B1C20))) { OverlayPanel(inCall(), true, {}, {}, {}, {}) } } }
-        save("bubble")
-    }
-
-    private fun overlayShot(name: String, dark: Boolean, font: Float) {
-        rule.setContent {
-            Frame(dark, font) { Box(Modifier.fillMaxSize().background(Color(0xFF1B1C20))) { OverlayPanel(inCall(), false, {}, {}, {}, {}) } }
-        }
+        rule.setContent { Frame(false, 1f) { Box(Modifier.fillMaxSize().background(Color(0xFF1B1C20))) { ReturnBubble(inCall(), {}, {}) } } }
         rule.waitForIdle()
-        save(name)
+        rule.onNodeWithContentDescription("Hebrew Live: вернуться к переводу звонка").assertExists()
+        save("bubble")
     }
 }

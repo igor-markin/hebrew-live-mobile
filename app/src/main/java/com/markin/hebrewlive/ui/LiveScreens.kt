@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -75,10 +78,11 @@ private fun clock(seconds: Double): String {
     return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
 }
 
-private fun sideLabel(side: String) = when (side) {
+/** «Я», «Рядом», or the other side: its name or number when the phone knows it (10.12), else «Собеседник». */
+private fun sideLabel(side: String, other: String? = null) = when (side) {
     "me" -> "Я"
     "mic" -> "Рядом"
-    else -> "Собеседник"
+    else -> other ?: "Собеседник"
 }
 
 /** A dashed outline: the card that is still being heard. */
@@ -95,7 +99,7 @@ fun langLabel(lang: String) = when (lang) {
 }
 
 @Composable
-fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, onLanguage: ((String) -> Unit)? = null) {
+fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, onLanguage: ((String) -> Unit)? = null, other: String? = null) {
     val p = LocalPalette.current
     val scale = LocalTextScale.current
     val open = card.open
@@ -107,17 +111,16 @@ fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, 
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val tag = if (card.lang != "he") " · ${langLabel(card.lang)}" else ""
-            Caps("${sideLabel(card.side)} · ${if (now) "сейчас" else clock(card.at)}$tag", modifier = Modifier.weight(1f))
+            Caps("${sideLabel(card.side, other)} · ${if (now) "сейчас" else clock(card.at)}$tag", modifier = Modifier.weight(1f))
             if (card.final) {
                 Ico(Icons.Check, p.primary, 14.dp)
                 Spacer(Modifier.width(4.dp))
                 T("чистовик", 12.sp, p.primary, FontWeight.Medium, spacing = .4.sp)
             } else {
-                // no drafts (Igor 08.12): a Hebrew card without Russian is waiting for its final translation
-                val waiting = card.lang == "he" && card.russian.isBlank()
+                // «перевожу» is «черновик» (Igor 10.12): the draft comes at once, the final pass replaces it
                 Ico(Icons.Pencil, p.muted, 14.dp)
                 Spacer(Modifier.width(4.dp))
-                T(if (waiting) "перевожу" else "черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
+                T("черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
             }
         }
         val waiting = !card.final && card.lang == "he" && card.russian.isBlank()
@@ -181,34 +184,37 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     val s = state.session
     val list = rememberLazyListState()
     val cards = state.cards
-    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, state.partial) {
-        if (cards.isNotEmpty()) list.animateScrollToItem(cards.size - 1)
+    // a call that just ended keeps its screen: its name, its cards and «💾 📤 ✅» (10.12)
+    val ended = s == null && state.lastCall != null
+    val call = s?.kind == "call" || ended
+    val mine = if (call) state.mineLines.toList() else emptyList()
+    val speaking = call && (state.say == "speaking" || state.say == "starting")
+    val other = (s?.title ?: state.lastTitle).takeIf { call && it != "Звонок" && it != "Пробный звонок" }
+    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, state.partial, mine.size, state.minePartial) {
+        val n = cards.size + mine.size + (if (speaking) 1 else 0)
+        if (n > 0) list.animateScrollToItem(n - 1)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        val title = s?.title ?: "Перевод"
-        // a call has one line on top: who and how long (0.24.1, Igor 06.12: the screen is overloaded)
-        val call = s?.kind == "call"
+        val title = s?.title ?: if (ended) state.lastTitle else "Перевод"
         val subtitle = when {
+            ended -> null
             s == null -> "Перевод закончился. Он сохранён в истории"
             call -> null
             else -> "Слушаю микрофон · ${duration(state.elapsed)}"
         }
         Header(if (call) "$title · ${duration(state.elapsed)}" else title, subtitle, back = back, maxLines = if (call) 1 else 2) {
-            if (s?.kind == "call") IconBtn(Icons.Layers, "Панель поверх звонилки") { actions.toDialer() }
             IconBtn(Icons.Gear, "Настройки") { go("settings") }
         }
-        // a call keeps only the recording dot here; the microphone and the gender are big buttons at the bottom (0.24.6)
-        if (s != null && s.kind == "call" && s.recording) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            // a dot and a word, not a colour alone (Igor does not tell colours apart)
-            if (s.recording) Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "Запись идёт" },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(p.text))
-                T("запись", 12.sp, p.muted)
-            }
+        // recording and transcription always go in a call (10.12): a dot and words, not a colour alone
+        if (call) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!ended && s?.recording == true) Box(Modifier.size(9.dp).clip(CircleShape).background(p.text))
+            T(when {
+                ended -> "звонок закончен · запись и расшифровка в истории"
+                s?.recording == true -> "запись и расшифровка"
+                else -> "расшифровка"
+            }, 12.sp, p.muted)
         }
-        if (s != null && s.kind == "call" && state.mineMode != "off")
-            BalanceRow(state, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) { actions.balance(it) }
         if (s != null && s.kind != "call") FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.recording) Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).background(p.warn).padding(horizontal = 12.dp),
@@ -218,237 +224,290 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             }
             Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, p.outlineSoft, RoundedCornerShape(8.dp))
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Ico(if (s.kind == "call") Icons.Ears else Icons.Mic, p.muted, 18.dp)
+                Ico(Icons.Mic, p.muted, 18.dp)
                 T(when {
                     s.paused -> "Перевод на паузе"
-                    s.input == null -> if (s.kind == "call") "Жду звук звонка…" else "Открываю микрофон…"
-                    s.kind == "mic" -> "Слушаю микрофон"
-                    s.bothSides -> "Слушаю обе стороны"
-                    else -> "Слушаю собеседника"
+                    s.input == null -> "Открываю микрофон…"
+                    else -> "Слушаю микрофон"
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
         }
+        // the other side's cards and my phrases, in time order (10.12: my phrases in the feed, not in a panel)
+        val feed: List<Any> = (cards.map { it.at to it as Any } + mine.map { it.at to it as Any }).sortedBy { it.first }.map { it.second }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
-            if (cards.isEmpty()) item {
-                T(if (s == null) "В этот раз ничего не прозвучало." else if (s.kind == "call") "Перевод появится, как только собеседник заговорит."
+            if (feed.isEmpty() && !speaking) item {
+                T(if (s == null && !ended) "В этот раз ничего не прозвучало." else if (call) "Перевод появится, как только собеседник заговорит."
                 else "Перевод появится, как только кто-то заговорит.", 16.sp, p.muted, line = 24.sp,
                     modifier = Modifier.padding(vertical = 24.dp))
             }
-            items(cards, key = { it.id }) { c ->
-                LiveCard(c, if (c === cards.lastOrNull()) state.partial else null, state.showHebrew, now = c.open,
-                    onLanguage = if (s != null) { lang -> actions.setLanguage(c.id, lang) } else null)
+            items(feed, key = { if (it is CardUi) "c${it.id}" else "m${(it as MineUi).id}" }) { e ->
+                if (e is CardUi) LiveCard(e, if (e === cards.lastOrNull()) state.partial else null, state.showHebrew, now = e.open,
+                    onLanguage = if (s != null) { lang -> actions.setLanguage(e.id, lang) } else null, other = other)
+                else MineCard(e as MineUi, english = actions.knob("lang") == "en")
             }
+            if (speaking) item(key = "speaking") { SpeakingCard(state.minePartial) }
         }
-        state.note?.let { note ->
+        if (call) SayStrip(state)
+        // the «Перевёл на русский» line under a call is gone (10.12); a microphone session keeps its notes
+        if (!call) state.note?.let { note ->
             Row(Modifier.fillMaxWidth().background(p.warn).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Ico(Icons.Warning, p.onWarn, 18.dp)
                 T(note, 14.sp, p.onWarn, line = 20.sp)
             }
         }
         if (state.menu.isNotEmpty() && s?.kind == "call") MenuStrip(state) { go("menu") }
-        if (s?.kind == "call") MineBar(state, actions)
-        val big = bigFont()
-        FlowRow(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (big) 1 else 2) {
-            when {
-                s == null -> Btn("Готово", Modifier.weight(1f), minHeight = 56.dp) { back() }
-                s.kind == "call" && s.sim -> {
-                    Btn("Закончить", Modifier.weight(1f), icon = if (big) null else Icons.Stop, container = p.secondaryBox, content = p.onSecondaryBox,
-                        shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.stopSession() }
-                    Btn(if (s.paused) "Продолжить перевод" else "Пауза перевода", Modifier.weight(1.4f), icon = if (big) null else if (s.paused) Icons.Play else Icons.Pause,
-                        container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.togglePause() }
-                }
-                s.kind == "call" -> {
-                    Btn("Звонилка", Modifier.weight(1f), icon = if (big) null else Icons.Dialpad, container = p.secondaryBox, content = p.onSecondaryBox,
-                        shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.toDialer() }
-                    Btn(if (s.paused) "Продолжить перевод" else "Пауза перевода", Modifier.weight(1.4f), icon = if (big) null else if (s.paused) Icons.Play else Icons.Pause,
-                        container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.togglePause() }
-                }
-                else -> {
-                    Btn(if (s.paused) "Продолжить" else "Пауза", Modifier.weight(1f), icon = if (s.paused) Icons.Play else Icons.Pause,
-                        container = p.secondaryBox, content = p.onSecondaryBox, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.togglePause() }
-                    Btn("Закончить", Modifier.weight(1.4f), icon = Icons.Stop, container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.stopSession() }
+        when {
+            ended -> AfterCall(state, actions, back)
+            s?.kind == "call" -> CallControls(state, actions)
+            else -> {
+                val big = bigFont()
+                FlowRow(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (big) 1 else 2) {
+                    if (s == null) Btn("Готово", Modifier.weight(1f), minHeight = 56.dp) { back() }
+                    else {
+                        Btn(if (s.paused) "Продолжить" else "Пауза", Modifier.weight(1f), icon = if (s.paused) Icons.Play else Icons.Pause,
+                            container = p.secondaryBox, content = p.onSecondaryBox, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.togglePause() }
+                        Btn("Закончить", Modifier.weight(1.4f), icon = Icons.Stop, container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.stopSession() }
+                    }
                 }
             }
         }
     }
 }
 
-/**
- * My microphone in the call (0.24.5, Igor 06.12 «вкл/выкл микрофон»): the state in words and a crossed sign, not
- * only a colour (Igor does not tell colours apart).
- */
-@Composable
-fun MicChip(state: AppState, modifier: Modifier = Modifier, big: Boolean = false, toggle: () -> Unit) {
-    val p = LocalPalette.current
-    val off = state.micOff
-    Row(modifier.heightIn(min = if (big) 56.dp else 36.dp).clip(RoundedCornerShape(if (big) 12.dp else 8.dp))
-        .background(if (off) p.warn else p.bg).border(1.dp, if (off) p.onWarn else if (big) p.outline else p.outlineSoft, RoundedCornerShape(if (big) 12.dp else 8.dp))
-        .clickable(role = Role.Switch, onClickLabel = if (off) "Включить микрофон" else "Выключить микрофон", onClick = toggle)
-        .semantics { contentDescription = if (off) "Микрофон выключен" else "Микрофон включён" }
-        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, if (big) Alignment.CenterHorizontally else Alignment.Start)) {
-        Ico(Icons.Mic, if (off) p.onWarn else p.text, if (big) 22.dp else 18.dp)
-        T(if (off) "✕ Микрофон выкл" else "Микрофон вкл", if (big) 18.sp else 14.sp, if (off) p.onWarn else p.text,
-            if (big) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-    }
-}
+/** «Сказать» on: orange as the button (10.12); «Отправляю»: green. Each with its own word and icon too. */
+private val SPEAKING = Color(0xFFFFB870)
+private val ON_SPEAKING = Color(0xFF2B1700)
+private val SENDING = Color(0xFF8FD9A0)
+private val ON_SENDING = Color(0xFF00210B)
 
-/**
- * The other side against the Russian said to me (0.24.5, Igor 06.12 «регулировка громкости собеседника относительно
- * голоса переводчика»): the slider and both loudnesses in words.
- */
+/** One phrase of mine that went or goes into the call: the Russian I said and the Hebrew (or English) the other side hears. */
 @Composable
-fun BalanceRow(state: AppState, modifier: Modifier = Modifier, set: (Int) -> Unit) {
+private fun MineCard(m: MineUi, english: Boolean) {
     val p = LocalPalette.current
-    var v by remember(state.balance) { mutableStateOf(state.balance.toFloat()) }
-    val (other, translator) = com.markin.hebrewlive.Core.balanceGains(v.toInt())
-    Column(modifier.fillMaxWidth()) {
+    val scale = LocalTextScale.current
+    val mark = when (m.status) {
+        "сказано" -> if (english) "✓ ушло по-английски" else "✓ ушло на иврите"
+        "говорю…" -> "⏳ озвучиваю"
+        "перевожу…" -> "⏳ перевожу"
+        else -> "⚠ не ушло: ${m.status.removePrefix("не сказано: ")}"
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 36.dp).clip(RoundedCornerShape(16.dp)).background(p.secondaryBox)
+        .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            T("Собеседник ${(other * 100).toInt()} %", 13.sp, p.muted, modifier = Modifier.weight(1f), maxLines = 1)
-            T("Переводчик ${(translator * 100).toInt()} %", 13.sp, p.muted, maxLines = 1)
+            Caps("Я · ${clock(m.at)}", p.onSecondaryBox, Modifier.weight(1f))
+            T(mark, 12.sp, p.onSecondaryBox, FontWeight.Medium, maxLines = 1)
         }
-        androidx.compose.material3.Slider(value = v, onValueChange = { v = it }, onValueChangeFinished = { set(v.toInt()) },
-            valueRange = 0f..100f, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                .semantics { contentDescription = "Громкость: собеседник ${(other * 100).toInt()} %, переводчик ${(translator * 100).toInt()} %" })
+        T(m.ru, (19 * scale).sp, p.onSecondaryBox, line = (26 * scale).sp)
+        m.he?.let { he ->
+            if (english) T(he, (15 * scale).sp, p.onSecondaryBox, line = (21 * scale).sp)
+            else Text(he, Modifier.fillMaxWidth(), color = p.onSecondaryBox, fontSize = (15 * scale).sp, lineHeight = (21 * scale).sp, style = HebrewStyle)
+        }
+    }
+}
+
+/** What I say while «Сказать» is on, as the recognizer hears it. */
+@Composable
+private fun SpeakingCard(partial: String?) {
+    val p = LocalPalette.current
+    val scale = LocalTextScale.current
+    Column(Modifier.fillMaxWidth().padding(start = 36.dp).clip(RoundedCornerShape(16.dp)).dashed(SPEAKING)
+        .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Caps("Я · говорю", p.muted, Modifier.weight(1f))
+            T("● слушаю тебя", 12.sp, p.text, FontWeight.Medium)
+        }
+        T(partial?.let { "$it…" } ?: "…", (19 * scale).sp, p.text, line = (26 * scale).sp)
+    }
+}
+
+/** The yellow line over the buttons while «Сказать» is on or its phrase goes out, and why a phrase did not go. */
+@Composable
+private fun SayStrip(state: AppState) {
+    val p = LocalPalette.current
+    val text = when (state.say) {
+        "starting" -> "⏳ Включаю: звонок переходит в приложение, подожди секунду"
+        "speaking" -> "🔇 Собеседника не слышишь · нажми «Сказать» ещё раз, когда договоришь"
+        "sending" -> "🔇 ⏳ " + (if (state.minePartial == null && state.mineLines.lastOrNull()?.status == "говорю…") "Фраза звучит в звонке" else "Дослушиваю и перевожу") +
+            " · звук собеседника вернётся сам"
+        "ending" -> "⏳ Возвращаю звук собеседника"
+        else -> state.mineLine.ifEmpty { null }
+    } ?: return
+    Row(Modifier.fillMaxWidth().background(p.warn).padding(horizontal = 14.dp, vertical = 9.dp)) {
+        T(text, 14.sp, p.onWarn, FontWeight.Medium, line = 20.sp)
     }
 }
 
 /**
- * The other side's gender for «я пришла», «ты» (0.24.6, Igor 06.12: «по-умолчанию собеседник женщина, но я могу
- * переключать сразу»): a woman from the call's start, one tap switches Ж ↔ М.
+ * The call's buttons (10.12, Igor's mockup «дизайн ок»): a grid of five columns. The first row is emoji only, a long
+ * press shows what each does: the other side's language 🇮🇱|🇬🇧 and gender 👩|👨, each pair one group, and my microphone
+ * 🎙️ (on, framed with ✓; off: 🔇). The chosen one has a frame and a ✓, the other is dimmed: not a colour alone. The second
+ * row: «🗣️ Сказать» over three columns, «🔢 Звонилка» over two.
  */
 @Composable
-fun GenderButton(state: AppState, actions: AppActions, modifier: Modifier = Modifier) {
+fun CallControls(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     state.tick   // drawn again after a tap
-    val man = actions.knob("other") == "m"
-    Row(modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).background(p.bg).border(1.dp, p.outline, RoundedCornerShape(12.dp))
-        .clickable(role = Role.Button, onClickLabel = if (man) "Собеседник — женщина" else "Собеседник — мужчина") {
-            actions.setKnob("other", if (man) "f" else "m")
-        }
-        .semantics { contentDescription = if (man) "Собеседник: мужчина" else "Собеседник: женщина" }
-        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        T(if (man) "♂ Мужчина" else "♀ Женщина", 18.sp, p.text, FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-/**
- * My voice in the call (0.22, Igor 06.12): «Говорю сам» (the other side hears me), «Перевожу» (every phrase after a
- * pause goes into the call in Hebrew), «Рация» (only what I say while holding the button). The chosen mode has a ✓,
- * not only a colour (Igor does not tell colours apart).
- */
-@Composable
-private fun MineBar(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().background(p.bg).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // only my last phrase, on one line (0.24.1, Igor 06.12: the screen is overloaded); the partial one while I speak
-        // 0.24.6 (Igor 06.12: «мой текст быстро улетает за границы. Я не вижу что вводится»): all of it, wrapped, large,
-        // scrolled to its end as it grows
-        val partial = state.minePartial
-        val last = state.mineLines.lastOrNull()
-        if (partial != null) {
-            val scroll = rememberScrollState()
-            LaunchedEffect(partial) { scroll.scrollTo(scroll.maxValue) }
-            Box(Modifier.fillMaxWidth().heightIn(max = 132.dp).verticalScroll(scroll)) {
-                T("Я: $partial…", 20.sp, p.text, line = 28.sp)
-            }
-        } else if (last != null) T("Я: ${last.ru} · ${last.status}", 16.sp, p.text, line = 22.sp, maxLines = 3)
-        LangRow(state, actions)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((mode, label) in listOf("off" to "Говорю сам", "auto" to "Перевожу", "hold" to "Рация")) {
-                val on = state.mineMode == mode
-                Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(if (on) p.primaryBox else p.bg)
-                    .border(1.dp, if (on) p.primary else p.outlineSoft, RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Button) { actions.mine(mode) }.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    T(if (on) "✓ $label" else label, 14.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
-                }
-            }
-        }
-        if (state.mineLine.isNotEmpty()) T(state.mineLine, 13.sp, p.muted, line = 18.sp)
-        if (state.mineMode == "hold") HoldButton(actions)
-        // 0.24.6 (Igor 06.12): «кнопки нужно сделать заметно крупнее, в одну линию, внизу (микрофон и пол)»
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MicChip(state, Modifier.weight(1f), big = true) { actions.micToggle() }
-            GenderButton(state, actions, Modifier.weight(1f))
-        }
-    }
-}
-
-/**
- * The other side's language (0.25.0, Igor 06.12: «сделай en->ru ru->en. выбор на экране звонка»): Hebrew or English,
- * switched during the call; the chosen one has a ✓.
- */
-@Composable
-fun LangRow(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    state.tick   // drawn again after a tap
+    var tip by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tip) { if (tip != null) { kotlinx.coroutines.delay(1800); tip = null } }
     val lang = actions.knob("lang").ifEmpty { "he" }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        T("Собеседник говорит:", 14.sp, p.muted)
-        for ((code, label) in listOf("he" to "Иврит", "en" to "English")) {
-            val on = lang == code
-            Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(if (on) p.primaryBox else p.bg)
-                .border(1.dp, if (on) p.primary else p.outlineSoft, RoundedCornerShape(10.dp))
-                .clickable(role = Role.RadioButton) { actions.setKnob("lang", code) }
-                .semantics { contentDescription = "Собеседник говорит: $label" + if (on) ", выбрано" else "" }
-                .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(if (on) "✓ $label" else label, 15.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
+    val man = actions.knob("other") == "m"
+    Column(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        tip?.let { t ->
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                T(t, 14.sp, p.bg, FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(p.text)
+                    .padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Group(Modifier.weight(2f)) {
+                Cell("🇮🇱", lang == "he", "Собеседник говорит на иврите", { tip = it }) { actions.setKnob("lang", "he") }
+                Cell("🇬🇧", lang == "en", "Собеседник говорит по-английски", { tip = it }) { actions.setKnob("lang", "en") }
+            }
+            Group(Modifier.weight(2f)) {
+                Cell("👩", !man, "Собеседник — женщина", { tip = it }) { actions.setKnob("other", "f") }
+                Cell("👨", man, "Собеседник — мужчина", { tip = it }) { actions.setKnob("other", "m") }
+            }
+            val off = state.micOff
+            Box(Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(20.dp)).border(1.5.dp, p.outline, RoundedCornerShape(20.dp))) {
+                Cell(if (off) "🔇" else "🎙️", !off, if (off) "Включить микрофон" else "Выключить микрофон", { tip = it }, role = Role.Switch,
+                    said = if (off) "Микрофон выключен" else "Микрофон включён") { actions.micToggle() }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SayButton(state, actions, Modifier.weight(3f))
+            Row(Modifier.weight(2f).height(68.dp).clip(RoundedCornerShape(22.dp)).background(p.secondaryBox)
+                .clickable(role = Role.Button, onClickLabel = "Открыть звонилку") { actions.toDialer() },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                T("🔢", 22.sp)
+                T("Звонилка", 17.sp, p.onSecondaryBox, FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
 }
 
+/** Two cells side by side in one frame: one choice of two. */
+@Composable
+private fun Group(modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val p = LocalPalette.current
+    Row(modifier.height(60.dp).clip(RoundedCornerShape(20.dp)).background(p.surfaceHigh).border(1.5.dp, p.outline, RoundedCornerShape(20.dp))
+        .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), content = content)
+}
+
+/** One emoji button: chosen (frame, ✓) or dimmed; a long press shows `hint`. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.Cell(emoji: String, on: Boolean, hint: String, showTip: (String) -> Unit,
+                                                            role: Role = Role.RadioButton, said: String? = null, onClick: () -> Unit) =
+    CellBox(Modifier.weight(1f), emoji, on, hint, showTip, role, said, onClick)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.Cell(emoji: String, on: Boolean, hint: String, showTip: (String) -> Unit,
+                                                            role: Role = Role.RadioButton, said: String? = null, onClick: () -> Unit) =
+    CellBox(Modifier.fillMaxSize(), emoji, on, hint, showTip, role, said, onClick)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun CellBox(modifier: Modifier, emoji: String, on: Boolean, hint: String, showTip: (String) -> Unit, role: Role, said: String?,
+                    onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(modifier.fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(if (on) p.primaryBox else Color.Transparent)
+        .then(if (on) Modifier.border(2.5.dp, p.primary, RoundedCornerShape(16.dp)) else Modifier)
+        .combinedClickable(role = role, onClickLabel = hint, onLongClick = { showTip(hint) }, onClick = onClick)
+        .semantics { contentDescription = (said ?: hint) + if (on && said == null) ", выбрано" else "" },
+        contentAlignment = Alignment.Center) {
+        T(emoji, 26.sp, modifier = Modifier.alpha(if (on) 1f else .45f))
+        if (on) T("✓", 12.sp, p.onPrimaryBox, FontWeight.ExtraBold, modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 6.dp))
+    }
+}
+
 /**
- * «Рация» (0.24.6, Igor 06.12: «если я держу долго и отпускаю, то само отправляется. Если нажал один раз, то держать
- * не надо. Но чтобы отправить надо отпустить»): held longer than [HOLD_TAP_MS] and released, the phrase goes; a short
- * tap keeps the microphone open without holding, and the next tap sends.
+ * «Сказать» (10.12, Igor): a tap turns it on until the next tap, a hold until the release ([HOLD_TAP_MS]). Blue
+ * «🗣️ Сказать», orange «🔴 Говорю» while on, green «⏳ Отправляю» while the last word and its speech go out; a press
+ * then does nothing.
  */
 @Composable
-fun HoldButton(actions: AppActions) {
+fun SayButton(state: AppState, actions: AppActions, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
-    var down by remember { mutableStateOf(false) }
-    var latched by remember { mutableStateOf(false) }
     val current by androidx.compose.runtime.rememberUpdatedState(actions)
-    // leaving «Рация» or the screen while it is open sends what was said, as a release would
-    DisposableEffect(Unit) { onDispose { if (down || latched) current.mineHold(false) } }
-    val on = down || latched
-    val label = when {
-        latched -> "● Говорю… нажми, чтобы отправить"
-        down -> "● Говорю… отпусти, чтобы отправить"
-        else -> "Держи и говори · или нажми один раз"
+    val say by androidx.compose.runtime.rememberUpdatedState(state.say)
+    var latched by remember { mutableStateOf(false) }
+    if (say == "idle" || say == "sending" || say == "ending") latched = false
+    // leaving the screen while it is on ends the phrase, as a release would
+    DisposableEffect(Unit) { onDispose { if (say == "speaking" || say == "starting") current.say(false) } }
+    val (bg, fg, icon, label) = when (state.say) {
+        "starting" -> listOf(SPEAKING, ON_SPEAKING, "⏳", "Включаю")
+        "speaking" -> listOf(SPEAKING, ON_SPEAKING, "🔴", "Говорю")
+        "sending", "ending" -> listOf(SENDING, ON_SENDING, "⏳", "Отправляю")
+        else -> listOf(p.primaryBox, p.onPrimaryBox, "🗣️", "Сказать")
     }
-    Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(RoundedCornerShape(36.dp)).background(if (on) p.warn else p.primaryBox)
-        .semantics { contentDescription = label }
+    val on = state.say != "idle"
+    Row(modifier.height(68.dp).clip(RoundedCornerShape(22.dp)).background(bg as Color)
+        .border(if (on) 3.dp else 2.dp, if (on) Color.White else p.primary, RoundedCornerShape(22.dp))
+        .semantics { contentDescription = when (state.say) {
+            "idle" -> "Сказать: нажми или держи и говори"
+            "speaking", "starting" -> "Говорю: нажми ещё раз или отпусти, когда договоришь"
+            else -> "Отправляю фразу"
+        } }
         .pointerInput(Unit) {
             detectTapGestures(onPress = {
                 if (latched) {
-                    // the second tap: send on its release
+                    // the second tap: the phrase ends on its release
                     tryAwaitRelease()
                     latched = false
-                    current.mineHold(false)
+                    current.say(false)
                     return@detectTapGestures
                 }
+                if (say != "idle") return@detectTapGestures
                 val start = android.os.SystemClock.uptimeMillis()
-                down = true
-                current.mineHold(true)
+                current.say(true)
                 var released = false
                 try { released = tryAwaitRelease() } finally {
-                    down = false
-                    if (released && android.os.SystemClock.uptimeMillis() - start < HOLD_TAP_MS) latched = true
-                    else current.mineHold(false)
+                    if (released && android.os.SystemClock.uptimeMillis() - start < HOLD_TAP_MS && (say == "starting" || say == "speaking")) latched = true
+                    else current.say(false)
                 }
             })
-        }, contentAlignment = Alignment.Center) {
-        T(label, 17.sp, if (on) p.onWarn else p.onPrimaryBox, FontWeight.SemiBold)
+        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+        T(icon as String, 24.sp)
+        T(label as String, 18.sp, fg as Color, FontWeight.SemiBold, maxLines = 1)
     }
 }
 
-/** Shorter than this, a press of «Рация» is a tap: the microphone stays open until the next tap. */
+/** Shorter than this, a press of «Сказать» is a tap: it stays on until the next tap. */
 const val HOLD_TAP_MS = 400L
+
+/** After the call (10.12): «💾 Сохранить» keeps its recording past «Хранить записи», «📤 Отправить» the share sheet, «✅ Готово». */
+@Composable
+private fun AfterCall(state: AppState, actions: AppActions, back: () -> Unit) {
+    val p = LocalPalette.current
+    val id = state.lastCall ?: return
+    val kept = state.history.firstOrNull { it.id == id }?.kept == true
+    Column(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.note?.let { T(it, 13.sp, p.muted, line = 18.sp) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Wide(if (kept) "✓" else "💾", if (kept) "Сохранено" else "Сохранить", Modifier.weight(1f), p.secondaryBox, p.onSecondaryBox) { actions.keepCall(id) }
+            Wide("📤", "Отправить", Modifier.weight(1f), p.secondaryBox, p.onSecondaryBox) { actions.shareCall(id) }
+            Wide("✅", "Готово", Modifier.weight(1f), p.primaryBox, p.onPrimaryBox, framed = true) { state.lastCall = null; back() }
+        }
+    }
+}
+
+@Composable
+private fun Wide(icon: String, label: String, modifier: Modifier, bg: Color, fg: Color, framed: Boolean = false, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(modifier.height(60.dp).clip(RoundedCornerShape(30.dp)).background(bg)
+        .then(if (framed) Modifier.border(2.dp, p.primary, RoundedCornerShape(30.dp)) else Modifier)
+        .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
+        T(icon, 18.sp)
+        T(label, 14.5.sp, fg, FontWeight.SemiBold, maxLines = 1)
+    }
+}
 
 private fun points(n: Int) = when {
     n % 10 == 1 && n % 100 != 11 -> "$n пункт"
@@ -512,88 +571,28 @@ fun MenuScreen(state: AppState, actions: AppActions, back: () -> Unit) {
     }
 }
 
-// ---------------------------------------------------------------- the panel over the dialer
+// ---------------------------------------------------------------- back from the dialer
 
+/**
+ * The round button over the dialer during a call (10.12, Igor: no floating panel, «из звонилки назад — маленький
+ * кружок поверх»): one tap opens the call's translation again; it can be dragged up and down. «🔴» while «Сказать» is on.
+ */
 @Composable
-fun OverlayPanel(state: AppState, collapsed: Boolean, onCollapse: () -> Unit, onExpand: () -> Unit, onOpenApp: () -> Unit, onDrag: (Int) -> Unit,
-                 actions: AppActions? = null) {
+fun ReturnBubble(state: AppState, onOpenApp: () -> Unit, onDrag: (Int) -> Unit) {
     HebrewLiveTheme(state.textSize) {
         val p = LocalPalette.current
-        val scale = LocalTextScale.current
-        if (collapsed) {
-            Box(Modifier.padding(8.dp).size(60.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(p.primary)
-                .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> onDrag(dy.toInt()) } }
-                .clickable(role = Role.Button, onClickLabel = "Развернуть панель", onClick = onExpand)
-                .semantics { contentDescription = "Hebrew Live: развернуть панель" }, contentAlignment = Alignment.Center) {
-                Ico(Icons.Ears, p.onPrimary, 26.dp)
-            }
-            return@HebrewLiveTheme
-        }
-        Column(Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 12.dp).fillMaxWidth()
-            .shadow(8.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(p.bg.copy(alpha = .97f))
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val s = state.session
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (s?.recording == true) Row(Modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(13.dp)).background(p.warn).padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(p.onWarn))
-                    T("Запись", 12.sp, p.onWarn, FontWeight.Medium)
-                }
-                T("Hebrew Live · перевод", 13.sp, p.muted, modifier = Modifier.weight(1f), maxLines = 1)
-                IconBtn(Icons.Expand, "Развернуть", p.muted, onOpenApp)
-                IconBtn(Icons.Minimize, "Свернуть в кружок", p.muted, onCollapse)
-            }
-            val done = state.cards.filter { it.russian.isNotBlank() }
-            val last = done.lastOrNull()
-            val before = done.dropLast(1).lastOrNull()
-            when {
-                s?.input == null -> T(if (state.callAccess == CallAccessUi.READY) "Жду звук звонка…" else "Звук звонка не запущен. Открой Hebrew Live.",
-                    16.sp, p.muted, line = 22.sp)
-                last == null -> T("Перевод появится, как только собеседник заговорит.", 16.sp, p.muted, line = 22.sp)
-                else -> {
-                    if (before != null && !bigFont()) T(before.russian, (15 * scale).sp, p.muted, line = (21 * scale).sp, maxLines = 2)
-                    T(last.russian, (19 * scale).sp, if (last.open) p.muted else p.text, FontWeight.Medium, (26 * scale).sp, maxLines = 4)
-                }
-            }
-            if (state.menu.isNotEmpty()) {
-                Caps("Меню · нажми цифру на звонилке")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (m in state.menu) {
-                        Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(if (m.now) p.primary else p.secondaryBox)
-                            .clickable(role = Role.Button, onClickLabel = "Нажать ${m.digit}") { state.note = null; pressFromOverlay?.invoke(m.digit) }
-                            .padding(start = 6.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DigitBadge(m.digit, 24.dp, 13f, if (m.now) p.onPrimary else p.primary, if (m.now) p.primary else p.onPrimary)
-                            T(shortLabel(m.label, m.digit) + if (m.now) " · сейчас" else "", 13.sp, if (m.now) p.onPrimary else p.onSecondaryBox,
-                                if (m.now) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
-                        }
-                    }
-                }
-            }
-            state.note?.let { T(it, 13.sp, p.muted, line = 18.sp) }
-            // 0.24.5 (Igor 06.12, «в звонилке»): my microphone, and the balance while a translation mode is on
-            if (actions != null && s?.kind == "call") {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MicChip(state) { actions.micToggle() }
-                }
-                if (state.mineMode != "off") BalanceRow(state) { actions.balance(it) }
-            }
+        Box(Modifier.padding(8.dp).size(60.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(p.primary)
+            .border(2.dp, p.onPrimary, CircleShape)
+            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> onDrag(dy.toInt()) } }
+            .clickable(role = Role.Button, onClickLabel = "Вернуться к переводу", onClick = onOpenApp)
+            .semantics { contentDescription = "Hebrew Live: вернуться к переводу звонка" }, contentAlignment = Alignment.Center) {
+            Ico(Icons.Ears, p.onPrimary, 26.dp)
         }
     }
 }
 
 /** Set by the service: a chip on the panel presses its digit (the dialer is in front, so the key goes there). */
 var pressFromOverlay: ((Char) -> Unit)? = null
-
-private fun shortLabel(label: String, digit: Char): String {
-    if (label.isEmpty()) return "Пункт $digit"
-    if (label.length <= 22) return label
-    var out = ""
-    for (w in label.split(' ')) {
-        if ((out + " " + w).trim().length > 22) break
-        out = (out + " " + w).trim()
-    }
-    return out.ifEmpty { label.take(21) } + "…"
-}
 
 // ---------------------------------------------------------------- one call from the history
 

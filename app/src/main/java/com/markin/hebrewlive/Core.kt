@@ -80,13 +80,18 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 val waiting = startingForMe.toList()
                 startingForMe.clear()
                 if (mode != MyVoice.Mode.OFF) waiting.forEach { (snap, heard) -> sayToMe(snap, heard) }
+                sayModeChanged(mode, line)
                 changed()
             }
         }
+        override fun onDone(ok: Boolean, why: String) {
+            main.post { sayDone(ok, why) }
+        }
         override fun onLine(line: MyVoice.Line) {
             main.post {
-                val ui = com.markin.hebrewlive.ui.MineUi(line.id, line.ru, line.he, line.status)
                 val at = state.mineLines.indexOfFirst { it.id == line.id }
+                val sec = if (at >= 0) state.mineLines[at].at else (SystemClock.elapsedRealtime() - startedAt) / 1000.0
+                val ui = com.markin.hebrewlive.ui.MineUi(line.id, line.ru, line.he, line.status, sec)
                 if (at >= 0) state.mineLines[at] = ui else state.mineLines.add(ui)
                 while (state.mineLines.size > 20) state.mineLines.removeAt(0)
                 // my phrase in the call's history (0.24.4): what I said in Russian and the Hebrew that went into the call
@@ -135,12 +140,24 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     init {
         Trace.init(app)
         restoreKnobs()
+        // our word list on the live translation (10.12): the desktop's vocabulary.json when the build has it
+        runCatching { app.assets.open("vocabulary.json").bufferedReader().use { it.readText() } }.getOrNull()?.let {
+            com.markin.hebrewlive.live.Terms.vocabulary = com.markin.hebrewlive.live.Vocabulary.parse(it).withBuiltIn()
+        }
+        Trace.event("vocabulary", "entries" to com.markin.hebrewlive.live.Terms.vocabulary.entries.size)
         state.version = BuildConfig.VERSION_NAME
         readPrefs()
         state.history.addAll(history.all())
         engine.keepWav = prefs.getBoolean("debug_wav", true)
-        // 0.24.5: the balance as kept, and the call's mute as the dialer sets it
-        applyBalance(prefs.getInt("balance", 50))
+        // the slider is gone (10.12): the other side at full loudness, except while «Сказать» is on
+        callVoice.relayGain = 1f
+        // 10.12 (Igor: drafts by the small model at once, the final pass on the whole phrase; «Откажись от big»): once
+        // on this phone, the old saved choices give way to the new defaults
+        if (!knobs.getBoolean("defaults_1210", false)) {
+            knobs.edit().remove("knob_drafts").remove("knob_he_model").putBoolean("defaults_1210", true).apply()
+            LiveSettings.set("drafts", "true")
+            LiveSettings.set("he_model", "tiny")
+        }
         CallWatch.onMuted = { m -> main.post { if (state.micOff != m) { state.micOff = m; myVoice.muted = m; changed() } } }
         // 0.26.0 (T-497): the microphone's mute as Android sees it, from any source (a headset's button too)
         runCatching {
@@ -243,6 +260,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         session?.let {
             state.elapsed = (System.currentTimeMillis() - it.startMs) / 1000
             state.levelDb = engine.levelDb
+            // the other side's name or number as soon as Telecom has the call (it may come a moment after the start)
+            if (it.kind == "call" && !it.sim) CallWatch.who?.let { who -> if (state.session?.title != who) state.session = state.session?.copy(title = who) }
         }
         metrics()
         state.tick++
@@ -313,6 +332,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "show_hebrew" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.showHebrew = value.toBoolean() }
             "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
             "debug_wav" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); engine.keepWav = value.toBoolean() }
+            "say_to_me", "me_chosen" -> prefs.edit().putBoolean(name, value.toBoolean()).apply()
             "voice_he" -> { prefs.edit().putString(name, value).apply(); state.heVoice = value; myVoice.voiceName = value; refreshAbout() }
             "voice_ru_f" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value; refreshAbout() }
             "voice_ru_m" -> { prefs.edit().putString(name, value).apply(); state.ruVoiceMale = value; refreshAbout() }
@@ -323,14 +343,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     fun pref(name: String): String = when (name) {
         "debug_wav" -> prefs.getBoolean(name, true).toString()
+        "say_to_me" -> prefs.getBoolean(name, false).toString()
+        "me_chosen" -> prefs.getBoolean(name, false).toString()
         else -> ""
     }
 
-    override fun knob(name: String): String = if (name == "debug_wav") pref(name) else LiveSettings.snapshot()[name].toString()
+    override fun knob(name: String): String = if (name in PREF_KNOBS) pref(name) else LiveSettings.snapshot()[name].toString()
 
     /** Writes one switch: LiveSettings, the saved value, the journal. False if LiveSettings refused it. */
     override fun setKnob(name: String, value: String): Boolean {
-        if (name == "debug_wav") { setPref(name, value); return true }
+        if (name in PREF_KNOBS) { setPref(name, value); return true }
         if (name == "lang" && value == "en" && !enPack.isReady()) {
             // English needs its recognizer (0.25.0): the choice stays Hebrew until it is downloaded
             state.note = "Для английского скачай модель: Настройки → «Распознавание собеседника по-английски»"
@@ -894,35 +916,116 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     // ---------- my voice in the call (0.22) ----------
 
-    override fun mine(mode: String) {
-        val want = when (mode) {
-            "auto" -> MyVoice.Mode.AUTO
-            "hold" -> MyVoice.Mode.HOLD
-            else -> MyVoice.Mode.OFF
-        }
-        if (want != MyVoice.Mode.OFF) state.mineLine = "Включаю…"
-        mineStarting = want != MyVoice.Mode.OFF && state.mineMode == "off"
-        myVoice.voiceName = state.heVoice
-        myVoice.quiet = { meVoice.speakingLocal || Sim.playing }
-        if (want != MyVoice.Mode.OFF) meVoice.start {}
-        thread(name = "my-voice-mode") {
-            runCatching { myVoice.set(want) }.onFailure {
-                Trace.error("my_voice_mode", it)
-                main.post {
-                    state.mineLine = "Не получилось: ${it.message}"
-                    mineStarting = false
-                    startingForMe.clear()
+    /**
+     * «Сказать» (10.12, Igor): pressed (`down`, a tap or the start of a hold), my own voice stops going into the call,
+     * I stop hearing the other side (its transcript and translation go on), and what I say goes out as Hebrew or English
+     * speech; released (the release or a second tap), the button waits for the recognizer's last word and for the
+     * speech to go out, then the call is as usual again.
+     */
+    override fun say(down: Boolean) {
+        if (session?.kind != "call") return
+        if (down) {
+            // one phrase at a time: a press while the last one goes out does nothing
+            if (state.say != "idle") return
+            if (state.micOff) {
+                state.mineLine = "Микрофон выключен: включи 🎙️, чтобы сказать"
+                changed()
+                return
+            }
+            sayDown = true
+            state.say = "starting"
+            state.mineLine = ""
+            // the Russian said to me (debug) stops at once, its tail is not heard as mine
+            myVoice.pressed(meVoice.stopLocal())
+            myVoice.held = true
+            // the other side quiet for me from the moment the call goes through the app
+            callVoice.relayGain = 0f
+            myVoice.voiceName = state.heVoice
+            myVoice.quiet = { meVoice.speakingLocal || Sim.playing }
+            if (sayToMeOn) meVoice.start {}
+            mineStarting = true
+            Trace.event("say", "down" to true)
+            thread(name = "my-voice-mode") {
+                runCatching { myVoice.set(MyVoice.Mode.HOLD) }.onFailure {
+                    Trace.error("my_voice_mode", it)
+                    main.post { mineStarting = false; startingForMe.clear(); sayFailed("Не получилось: ${it.message}") }
                 }
             }
+        } else {
+            if (!sayDown) return
+            sayDown = false
+            myVoice.held = false
+            if (state.say == "speaking") state.say = "sending"
+            Trace.event("say", "down" to false, "state" to state.say)
+            // a release before the microphone gave a block leaves no phrase to finish: the call is not left without
+            // the other side's sound for good
+            val gen = ++sayGen
+            main.postDelayed({ if (sayGen == gen && state.say == "sending" && myVoice.lastHeardAt < sayReleasedAt) sayDone(false, "ничего не услышал") }, SAY_EMPTY_MS)
+            main.postDelayed({ if (sayGen == gen && state.say == "sending") sayDone(false, "фраза не ушла за ${SAY_STUCK_MS / 1000} с") }, SAY_STUCK_MS)
+            sayReleasedAt = SystemClock.elapsedRealtime()
+            // cards that finished while I spoke (debug: the Russian said to me), after my phrase
+            if (heldForMe.isNotEmpty()) {
+                val waiting = heldForMe.toList()
+                heldForMe.clear()
+                main.postDelayed({ waiting.forEach { speakToMe(it) } }, MyVoice.TAIL_MS + 300)
+            }
+        }
+        changed()
+    }
+
+    /** «Сказать» is held or latched on now. Main thread only. */
+    private var sayDown = false
+    /** Each release of «Сказать», for its watchdogs; and when it was. Main thread only. */
+    private var sayGen = 0
+    private var sayReleasedAt = 0L
+
+    /** The call through the app is on or off: «⏳» becomes «🔴 Говорю», or «Сказать» failed to start. Main thread. */
+    private fun sayModeChanged(mode: MyVoice.Mode, line: String) {
+        if (mode == MyVoice.Mode.HOLD && state.say == "starting") {
+            if (sayDown) state.say = "speaking"
+            else {
+                // released before it started: nothing was said
+                state.say = "sending"
+                sayDone(false, "отпустил раньше, чем включилось")
+            }
+        } else if (mode == MyVoice.Mode.OFF && state.say != "idle" && state.say != "ending") sayFailed(line.ifEmpty { "Сказать не включилось" })
+        else if (mode == MyVoice.Mode.OFF && state.say == "ending") {
+            state.say = "idle"
+            callVoice.relayGain = 1f
         }
     }
+
+    /** The phrase went out (or there was none): the call as usual again, my voice and the other side's sound back. */
+    private fun sayDone(ok: Boolean, why: String) {
+        if (state.say == "idle") return
+        Trace.event("say_done", "ok" to ok, "why" to why)
+        if (!ok && why != "сказано") state.mineLine = "Не отправлено: $why"
+        state.say = "ending"
+        thread(name = "my-voice-off") { runCatching { myVoice.set(MyVoice.Mode.OFF) }.onFailure { Trace.error("my_voice_off", it) } }
+    }
+
+    private fun sayFailed(why: String) {
+        state.say = "idle"
+        sayDown = false
+        myVoice.held = false
+        callVoice.relayGain = 1f
+        state.mineLine = why
+        Trace.event("say_failed", "why" to why)
+        changed()
+    }
+
+    /**
+     * The Russian said to me (0.23.3) is off by default and has no button on the call's screen (Igor 10.12: «озвучку
+     * на русском пока отключи, но не удаляй, в UI не выводи, только в отладке»): «Для отладки» → «Русская озвучка».
+     */
+    private val sayToMeOn: Boolean get() = prefs.getBoolean("say_to_me", false)
 
     /**
      * The other side's finished card in Russian, said to me (Igor 06.12: «озвучка чистовика»), while the call goes
      * through the app: then my microphone is not in the call, so the other side does not hear it.
      */
     private fun sayToMe(snap: CardUi, heard: String) {
-        if (snap.side != "other" || snap.open || !snap.final) return
+        if (!sayToMeOn || snap.side != "other" || snap.open || !snap.final) return
         if (myVoice.mode == MyVoice.Mode.OFF) {
             // «Рация» or «Перевожу» is starting (seconds): the phrase is said once it has started (0.24.2: the call of
             // 06.12 16:27 lost its first card, which ended 0.6 s after the press)
@@ -1008,46 +1111,13 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         changed()
     }
 
-    override fun balance(value: Int) {
-        prefs.edit().putInt("balance", value).apply()
-        applyBalance(value)
-        thread(name = "balance") { Trace.event("balance", "value" to value, "other" to callVoice.relayGain, "translator" to meVoice.localVolume,
-            "result" to callVoice.relayVolume(callVoice.relayGain)) }
-    }
-
-    /** 50: both full; towards 0 the translator quieter, towards 100 the other side quieter (down to [BALANCE_FLOOR]). */
-    private fun applyBalance(value: Int) {
-        val v = value.coerceIn(0, 100)
-        state.balance = v
-        val (other, translator) = balanceGains(v)
-        callVoice.relayGain = other
-        meVoice.localVolume = translator
-    }
-
-    /** «Рация» or «Перевожу» was pressed and has not started yet. Main thread only. */
+    /** «Сказать» was pressed and the call through the app has not started yet. Main thread only. */
     private var mineStarting = false
     /** The other side's cards that finished meanwhile: said once it has started, or dropped if it has not. */
     private val startingForMe = mutableListOf<Pair<CardUi, String>>()
 
-    /** Cards that finished while I held «Рация»: said after the release. Main thread only. */
+    /** Cards that finished while «Сказать» was on: said to me after it (debug). Main thread only. */
     private val heldForMe = mutableListOf<ToMe>()
-
-    override fun mineHold(down: Boolean) {
-        if (down) {
-            // the Russian stops at once; if it was sounding, its tail is not heard as mine (0.25.0, 06.12 18:47)
-            val was = meVoice.stopLocal()
-            myVoice.pressed(was)
-        }
-        myVoice.held = down
-        if (!down && heldForMe.isNotEmpty()) {
-            val waiting = heldForMe.toList()
-            heldForMe.clear()
-            // after my phrase has gone out: its Hebrew is louder than the Russian under it
-            // (and after the microphone's tail, MyVoice.TAIL_MS, so the Russian is not heard as mine)
-            main.postDelayed({ waiting.forEach { speakToMe(it) } }, MyVoice.TAIL_MS + 300)
-        }
-        Trace.event("my_voice_hold", "down" to down)
-    }
 
     private fun refreshRuPack() {
         state.ruPack = when {
@@ -1273,8 +1343,32 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.micOff = false
         myVoice.muted = false
         mineStarting = false
+        state.say = "idle"
+        state.mineLine = ""
+        sayDown = false
+        callVoice.relayGain = 1f
+        // the Russian recognizer in memory before the first «Сказать» (10.12)
+        thread(name = "my-voice-warm") { myVoice.warm() }
         myVoice.newCall()
         begin("call")
+        openLive()
+    }
+
+    /**
+     * The call's translation screen in front at once (10.12, Igor: «при звонке плавающее окно не нужно, сразу
+     * открывается полный экран перевода»): an incoming call once answered (the audio mode turns to a call then), an
+     * outgoing one as it dials, over the lock screen too. Android lets the app start it from the background because
+     * it may draw over other apps.
+     */
+    private fun openLive() {
+        if (activityVisible || session?.sim == true) return
+        val ok = runCatching {
+            app.startActivity(android.content.Intent(app, MainActivity::class.java).apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(MainActivity.EXTRA_SCREEN, "live")
+            })
+        }.onFailure { Trace.error("open_live", it) }.isSuccess
+        Trace.event("open_live", "ok" to ok, "overlay_allowed" to Settings.canDrawOverlays(app))
     }
 
     /** The phone call ended. */
@@ -1500,6 +1594,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         meTracks = null
         myVoice.onMic = null
         val sec = second
+        state.lastCall = if (s.kind == "call" && !s.sim) s.id else null
+        state.lastTitle = state.session?.title ?: "Звонок"
+        lastSession = s
+        state.say = "idle"
+        sayDown = false
         state.session = null
         state.partial = null
         changed()
@@ -2142,6 +2241,19 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
+    /** The session just stopped: its history line may still be on its way (the recording closes first). */
+    @Volatile private var lastSession: History.Session? = null
+
+    override fun keepCall(id: String) {
+        val s = history.get(id) ?: lastSession?.takeIf { it.id == id } ?: return
+        s.kept = true
+        history.save(s)
+        state.historyVersion++
+        state.note = if (s.recording != null || s === lastSession) "Сохранил: запись и текст этого звонка останутся, пока ты их не удалишь"
+            else "Сохранил текст звонка. Записи у него нет"
+        Trace.event("call_kept", "id" to id)
+    }
+
     override fun deleteCall(id: String) {
         val s = history.get(id) ?: return
         if (playerId == id) stopPlayer()
@@ -2228,6 +2340,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     companion object {
         const val BALANCE_FLOOR = 0.15f
+        /** After a release with nothing heard since, «Сказать» gives the call back. */
+        const val SAY_EMPTY_MS = 3_000L
+        /** The longest a phrase may take to go out before «Сказать» gives the call back anyway. */
+        const val SAY_STUCK_MS = 45_000L
+        /** Switches kept in the app's preferences, not in LiveSettings. */
+        val PREF_KNOBS = setOf("debug_wav", "say_to_me", "me_chosen")
         /** A menu item heard again sooner than this is the same round (the ASR's second pass, an echo), not said again. */
         const val MENU_REPEAT_MS = 30_000L
 

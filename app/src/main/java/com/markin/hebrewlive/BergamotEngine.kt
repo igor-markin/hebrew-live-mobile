@@ -136,8 +136,8 @@ class BergamotEngine(dirs: Map<String, File>, engine: Map<String, Map<String, St
         val cut = MyText.cutLabel(labelled)
         lastAddressed = Addressed(en, labelled, cut != null, (System.nanoTime() - t0) / 1_000_000)
         val he = cut ?: translateText(en, "en", "he") ?: return null
-        // I am a man whoever I speak to (П23)
-        return MyText.masculineMe(if (gender == "f") MyText.feminine(he) else he)
+        // my own forms by my gender whoever I speak to (П23; Olya speaks as a woman, 10.12)
+        return MyText.me(if (gender == "f") MyText.feminine(he) else he, LiveSettings.me)
     }
 
     /** The last [addressed] call, for the journal. */

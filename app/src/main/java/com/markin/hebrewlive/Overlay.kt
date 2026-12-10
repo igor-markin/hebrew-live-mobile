@@ -5,9 +5,6 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -17,11 +14,12 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.markin.hebrewlive.ui.OverlayPanel
+import com.markin.hebrewlive.ui.ReturnBubble
 
 /**
- * The panel over the dialer during a call: the last translated lines and the answering machine's menu. It never
- * takes the keyboard focus, so the dialer keeps working; it folds into a round button at the side.
+ * A small round button over the dialer during a call (10.12, Igor: no floating panel; «из звонилки назад — маленький
+ * кружок поверх»): one tap opens the call's translation screen again. It never takes the keyboard focus, so the dialer
+ * keeps working; it can be dragged up and down.
  */
 class Overlay(private val context: Context, private val core: Core) : LifecycleOwner, SavedStateRegistryOwner {
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -30,7 +28,6 @@ class Overlay(private val context: Context, private val core: Core) : LifecycleO
     private val saved = SavedStateRegistryController.create(this)
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-    private var collapsed by mutableStateOf(false)
     private var bubbleY = 300
 
     init {
@@ -40,14 +37,14 @@ class Overlay(private val context: Context, private val core: Core) : LifecycleO
     }
 
     private fun params() = WindowManager.LayoutParams(
-        if (collapsed) WindowManager.LayoutParams.WRAP_CONTENT else WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT,
     ).apply {
-        gravity = if (collapsed) Gravity.TOP or Gravity.END else Gravity.TOP
-        y = if (collapsed) bubbleY else 0
+        gravity = Gravity.TOP or Gravity.END
+        y = bubbleY
     }
 
     fun show() {
@@ -56,12 +53,8 @@ class Overlay(private val context: Context, private val core: Core) : LifecycleO
             setViewTreeLifecycleOwner(this@Overlay)
             setViewTreeSavedStateRegistryOwner(this@Overlay)
             setContent {
-                OverlayPanel(core.state, collapsed,
-                    onCollapse = { collapsed = true; relayout() },
-                    onExpand = { collapsed = false; relayout() },
-                    onOpenApp = { openApp() },
-                    onDrag = { dy -> bubbleY = (bubbleY + dy).coerceIn(0, 2400); relayout() },
-                    actions = core)
+                ReturnBubble(core.state, onOpenApp = { openApp() },
+                    onDrag = { dy -> bubbleY = (bubbleY + dy).coerceIn(0, 2400); relayout() })
             }
         }
         try {
@@ -90,7 +83,7 @@ class Overlay(private val context: Context, private val core: Core) : LifecycleO
     private fun openApp() {
         context.startActivity(Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(MainActivity.EXTRA_SCREEN, "home")  // 0.24.1 (Igor 06.12): the panel leads to the app's menu, the call is one tap away
+            putExtra(MainActivity.EXTRA_SCREEN, "live")
         })
     }
 }
