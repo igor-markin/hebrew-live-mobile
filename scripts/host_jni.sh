@@ -20,6 +20,17 @@ if [ -z "$CMAKE" ]; then
 fi
 [ -x "$CMAKE" ] || { echo "cmake not found: install it or the Android SDK's CMake (ANDROID_HOME)" >&2; exit 1; }
 
+# A JDK for the JNI headers: JAVA_HOME, else macOS's java_home, else Android Studio's bundled one.
+if [ -z "${JAVA_HOME:-}" ]; then
+    for JDK in "$(/usr/libexec/java_home 2>/dev/null || true)" \
+               "/Applications/Android Studio.app/Contents/jbr/Contents/Home" "$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
+        if [ -n "$JDK" ] && [ -f "$JDK/include/jni.h" ]; then export JAVA_HOME="$JDK"; break; fi
+    done
+fi
+if [ -z "${JAVA_HOME:-}" ] && { [ "$(uname)" = Darwin ] || ! command -v javac >/dev/null; }; then  # macOS has a javac stub
+    echo "no JDK found: set JAVA_HOME to a JDK (one with include/jni.h)" >&2; exit 1
+fi
+
 # A cache made by another cmake, or one that points at files gone since (temporary wrappers, a deleted stub),
 # cannot build again: start the folder over.
 if [ -f "$BUILD/CMakeCache.txt" ]; then

@@ -28,16 +28,20 @@ if(APPLE)
   # The macOS SDK (27.2) breaks the engine's sources in three places:
   # - zlib's zutil.h defines fdopen as NULL for macOS unless fdopen is already a macro, clashing with <stdio.h>;
   # - some sources call fenv.h functions without including it;
-  # - newer Apple clang errors on variable-length arrays in C++.
+  # - newer Apple clang errors on variable-length arrays in C++ (handled after add_subdirectory below).
   add_compile_definitions(fdopen=fdopen)
   add_compile_options(-include fenv.h)
+endif()
+add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
+if(APPLE)
+  # Marian adds its own -Wall -Werror per target (marian-fork/src/CMakeLists.txt), after any global option, and
+  # -Wall turns vla-cxx-extension back on: switch it off on the marian target itself, after Marian's flags.
   include(CheckCXXCompilerFlag)
   check_cxx_compiler_flag(-Wno-vla-cxx-extension HAS_NO_VLA_CXX_EXTENSION)
   if(HAS_NO_VLA_CXX_EXTENSION)
-    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-vla-cxx-extension>)
+    target_compile_options(marian PRIVATE -Wno-vla-cxx-extension)
   endif()
 endif()
-add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
 add_library(bergamot_jni SHARED ${CMAKE_CURRENT_LIST_DIR}/../../app/src/main/cpp/bergamot_jni.cpp)
 target_include_directories(bergamot_jni PRIVATE ${JNI_INCLUDE_DIRS} ${STUB})
 target_link_libraries(bergamot_jni PRIVATE bergamot-translator-source)
