@@ -24,9 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -187,12 +185,9 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     // a call that just ended keeps its screen: its name, its cards and «💾 📤 ✅» (10.12)
     val ended = s == null && state.lastCall != null
     val call = s?.kind == "call" || ended
-    val mine = if (call) state.mineLines.toList() else emptyList()
-    val speaking = call && (state.say == "speaking" || state.say == "starting")
     val other = (s?.title ?: state.lastTitle).takeIf { call && it != "Звонок" && it != "Пробный звонок" }
-    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, state.partial, mine.size, state.minePartial) {
-        val n = cards.size + mine.size + (if (speaking) 1 else 0)
-        if (n > 0) list.animateScrollToItem(n - 1)
+    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, state.partial) {
+        if (cards.isNotEmpty()) list.animateScrollToItem(cards.size - 1)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         val title = s?.title ?: if (ended) state.lastTitle else "Перевод"
@@ -232,23 +227,18 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
         }
-        // the other side's cards and my phrases, in time order (10.12: my phrases in the feed, not in a panel)
-        val feed: List<Any> = (cards.map { it.at to it as Any } + mine.map { it.at to it as Any }).sortedBy { it.first }.map { it.second }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
-            if (feed.isEmpty() && !speaking) item {
+            if (cards.isEmpty()) item {
                 T(if (s == null && !ended) "В этот раз ничего не прозвучало." else if (call) "Перевод появится, как только собеседник заговорит."
                 else "Перевод появится, как только кто-то заговорит.", 16.sp, p.muted, line = 24.sp,
                     modifier = Modifier.padding(vertical = 24.dp))
             }
-            items(feed, key = { if (it is CardUi) "c${it.id}" else "m${(it as MineUi).id}" }) { e ->
-                if (e is CardUi) LiveCard(e, if (e === cards.lastOrNull()) state.partial else null, state.showHebrew, now = e.open,
+            items(cards, key = { "c${it.id}" }) { e ->
+                LiveCard(e, if (e === cards.lastOrNull()) state.partial else null, state.showHebrew, now = e.open,
                     onLanguage = if (s != null) { lang -> actions.setLanguage(e.id, lang) } else null, other = other)
-                else MineCard(e as MineUi, english = actions.knob("lang") == "en")
             }
-            if (speaking) item(key = "speaking") { SpeakingCard(state.minePartial) }
         }
-        if (call) SayStrip(state)
         // the «Перевёл на русский» line under a call is gone (10.12); a microphone session keeps its notes
         if (!call) state.note?.let { note ->
             Row(Modifier.fillMaxWidth().background(p.warn).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -277,74 +267,11 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     }
 }
 
-/** «Сказать» on: orange as the button (10.12); «Отправляю»: green. Each with its own word and icon too. */
-private val SPEAKING = Color(0xFFFFB870)
-private val ON_SPEAKING = Color(0xFF2B1700)
-private val SENDING = Color(0xFF8FD9A0)
-private val ON_SENDING = Color(0xFF00210B)
-
-/** One phrase of mine that went or goes into the call: the Russian I said and the Hebrew (or English) the other side hears. */
-@Composable
-private fun MineCard(m: MineUi, english: Boolean) {
-    val p = LocalPalette.current
-    val scale = LocalTextScale.current
-    val mark = when (m.status) {
-        "сказано" -> if (english) "✓ ушло по-английски" else "✓ ушло на иврите"
-        "говорю…" -> "⏳ озвучиваю"
-        "перевожу…" -> "⏳ перевожу"
-        else -> "⚠ не ушло: ${m.status.removePrefix("не сказано: ")}"
-    }
-    Column(Modifier.fillMaxWidth().padding(start = 36.dp).clip(RoundedCornerShape(16.dp)).background(p.secondaryBox)
-        .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Caps("Я · ${clock(m.at)}", p.onSecondaryBox, Modifier.weight(1f))
-            T(mark, 12.sp, p.onSecondaryBox, FontWeight.Medium, maxLines = 1)
-        }
-        T(m.ru, (19 * scale).sp, p.onSecondaryBox, line = (26 * scale).sp)
-        m.he?.let { he ->
-            if (english) T(he, (15 * scale).sp, p.onSecondaryBox, line = (21 * scale).sp)
-            else Text(he, Modifier.fillMaxWidth(), color = p.onSecondaryBox, fontSize = (15 * scale).sp, lineHeight = (21 * scale).sp, style = HebrewStyle)
-        }
-    }
-}
-
-/** What I say while «Сказать» is on, as the recognizer hears it. */
-@Composable
-private fun SpeakingCard(partial: String?) {
-    val p = LocalPalette.current
-    val scale = LocalTextScale.current
-    Column(Modifier.fillMaxWidth().padding(start = 36.dp).clip(RoundedCornerShape(16.dp)).dashed(SPEAKING)
-        .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Caps("Я · говорю", p.muted, Modifier.weight(1f))
-            T("● слушаю тебя", 12.sp, p.text, FontWeight.Medium)
-        }
-        T(partial?.let { "$it…" } ?: "…", (19 * scale).sp, p.text, line = (26 * scale).sp)
-    }
-}
-
-/** The yellow line over the buttons while «Сказать» is on or its phrase goes out, and why a phrase did not go. */
-@Composable
-private fun SayStrip(state: AppState) {
-    val p = LocalPalette.current
-    val text = when (state.say) {
-        "starting" -> "⏳ Включаю: звонок переходит в приложение, подожди секунду"
-        "speaking" -> "🔉 Собеседник тихо · нажми «Сказать» ещё раз, когда договоришь"
-        "sending" -> "🔉 ⏳ " + (if (state.minePartial == null && state.mineLines.lastOrNull()?.status == "говорю…") "Фраза звучит в звонке" else "Дослушиваю и перевожу") +
-            " · громкость собеседника вернётся сама"
-        "ending" -> "⏳ Возвращаю звук собеседника"
-        else -> state.mineLine.ifEmpty { null }
-    } ?: return
-    Row(Modifier.fillMaxWidth().background(p.warn).padding(horizontal = 14.dp, vertical = 9.dp)) {
-        T(text, 14.sp, p.onWarn, FontWeight.Medium, line = 20.sp)
-    }
-}
-
 /**
  * The call's buttons (10.12, Igor's mockup «дизайн ок»): a grid of five columns. The first row is emoji only, a long
  * press shows what each does: the other side's language 🇮🇱|🇬🇧 and gender 👩|👨, each pair one group, and my microphone
  * 🎙️ (on, framed with ✓; off: 🔇). The chosen one has a frame and a ✓, the other is dimmed: not a colour alone. The second
- * row: «🗣️ Сказать» over three columns, «🔢 Звонилка» over two.
+ * row: «🔢 Звонилка» over the whole width.
  */
 @Composable
 fun CallControls(state: AppState, actions: AppActions) {
@@ -378,11 +305,10 @@ fun CallControls(state: AppState, actions: AppActions) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SayButton(state, actions, Modifier.weight(3f))
             // a sim call has no dialer and no other side to hang up: it ends here (10.12, Igor: «невозможно остановить
             // пробный звонок» — the new screen had lost the sim's «Закончить»)
             val sim = state.session?.sim == true
-            Row(Modifier.weight(2f).height(68.dp).clip(RoundedCornerShape(22.dp)).background(p.secondaryBox)
+            Row(Modifier.weight(1f).height(68.dp).clip(RoundedCornerShape(22.dp)).background(p.secondaryBox)
                 .clickable(role = Role.Button, onClickLabel = if (sim) "Закончить пробный звонок" else "Открыть звонилку") {
                     if (sim) actions.stopSession() else actions.toDialer()
                 },
@@ -429,63 +355,6 @@ private fun CellBox(modifier: Modifier, emoji: String, on: Boolean, hint: String
         if (on) T("✓", 12.sp, p.onPrimaryBox, FontWeight.ExtraBold, modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 6.dp))
     }
 }
-
-/**
- * «Сказать» (10.12, Igor): a tap turns it on until the next tap, a hold until the release ([HOLD_TAP_MS]). Blue
- * «🗣️ Сказать», orange «🔴 Говорю» while on, green «⏳ Отправляю» while the last word and its speech go out; a press
- * then does nothing.
- */
-@Composable
-fun SayButton(state: AppState, actions: AppActions, modifier: Modifier = Modifier) {
-    val p = LocalPalette.current
-    val current by androidx.compose.runtime.rememberUpdatedState(actions)
-    // The gesture reads state.say itself, not a copy made at the last drawing: on 10.12 12:12 a 65 ms tap released
-    // before the copy saw «starting», so the press was taken for a hold and ended at once.
-    val now by androidx.compose.runtime.rememberUpdatedState(state)
-    var latched by remember { mutableStateOf(false) }
-    if (state.say == "idle" || state.say == "sending" || state.say == "ending") latched = false
-    // leaving the screen while it is on ends the phrase, as a release would
-    DisposableEffect(Unit) { onDispose { if (now.say == "speaking" || now.say == "starting") current.say(false) } }
-    val (bg, fg, icon, label) = when (state.say) {
-        "starting" -> listOf(SPEAKING, ON_SPEAKING, "⏳", "Включаю")
-        "speaking" -> listOf(SPEAKING, ON_SPEAKING, "🔴", "Говорю")
-        "sending", "ending" -> listOf(SENDING, ON_SENDING, "⏳", "Отправляю")
-        else -> listOf(p.primaryBox, p.onPrimaryBox, "🗣️", "Сказать")
-    }
-    val on = state.say != "idle"
-    Row(modifier.height(68.dp).clip(RoundedCornerShape(22.dp)).background(bg as Color)
-        .border(if (on) 3.dp else 2.dp, if (on) Color.White else p.primary, RoundedCornerShape(22.dp))
-        .semantics { contentDescription = when (state.say) {
-            "idle" -> "Сказать: нажми или держи и говори"
-            "speaking", "starting" -> "Говорю: нажми ещё раз или отпусти, когда договоришь"
-            else -> "Отправляю фразу"
-        } }
-        .pointerInput(Unit) {
-            detectTapGestures(onPress = {
-                if (latched) {
-                    // the second tap: the phrase ends on its release
-                    tryAwaitRelease()
-                    latched = false
-                    current.say(false)
-                    return@detectTapGestures
-                }
-                if (now.say != "idle") return@detectTapGestures
-                val start = android.os.SystemClock.uptimeMillis()
-                current.say(true)
-                var released = false
-                try { released = tryAwaitRelease() } finally {
-                    if (released && android.os.SystemClock.uptimeMillis() - start < HOLD_TAP_MS && (now.say == "starting" || now.say == "speaking")) latched = true
-                    else current.say(false)
-                }
-            })
-        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-        T(icon as String, 24.sp)
-        T(label as String, 18.sp, fg as Color, FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-/** Shorter than this, a press of «Сказать» is a tap: it stays on until the next tap. */
-const val HOLD_TAP_MS = 400L
 
 /** After the call (10.12): «💾 Сохранить» keeps its recording past «Хранить записи», «📤 Отправить» the share sheet, «✅ Готово». */
 @Composable
@@ -582,7 +451,7 @@ fun MenuScreen(state: AppState, actions: AppActions, back: () -> Unit) {
 
 /**
  * The round button over the dialer during a call (10.12, Igor: no floating panel, «из звонилки назад — маленький
- * кружок поверх»): one tap opens the call's translation again; it can be dragged up and down. «🔴» while «Сказать» is on.
+ * кружок поверх»): one tap opens the call's translation again; it can be dragged up and down.
  */
 @Composable
 fun ReturnBubble(state: AppState, onOpenApp: () -> Unit, onDrag: (Int) -> Unit) {
@@ -741,11 +610,7 @@ private fun HistoryCard(l: History.Line, translation: String, draft: String?, sh
         val main = if (me) p.onSecondaryBox else p.text
         val second = if (me) p.onSecondaryBox else p.muted
         val original = l.original
-        if (me && l.lang == "ru" && translation.isNotBlank()) {
-            // my phrase through the app (0.24.4): what I said, and the Hebrew that went into the call
-            T(original, (18 * scale).sp, main, line = (26 * scale).sp)
-            Text(translation, Modifier.fillMaxWidth(), color = second, fontSize = (15 * scale).sp, lineHeight = (22 * scale).sp, style = HebrewStyle)
-        } else if (translation.isNotBlank()) {
+        if (translation.isNotBlank()) {
             T(translation, (18 * scale).sp, main, line = (26 * scale).sp)
             draft?.let { T("1B: $it", (14 * scale).sp, second, line = (20 * scale).sp) }
             if (original.isNotBlank() && (l.lang != "he" || showHebrew)) {

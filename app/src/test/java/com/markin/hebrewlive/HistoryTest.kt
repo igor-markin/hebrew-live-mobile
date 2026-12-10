@@ -39,25 +39,16 @@ class HistoryTest {
         assertEquals(listOf("b"), History(dir).all().map { it.id })
     }
 
-    /** 0.24.4: the second recording, what was said to me, and my phrase through the app with its Hebrew. */
-    @Test fun recordingMeVoicedAndMine() {
+    /** The second recording and the "my side" line survive a save and are told in the text export. */
+    @Test fun recordingMeAndMine() {
         val s = History.Session("20261206-170000", "call", 1_000L, 60_000L)
         s.lines += History.Line(1_000_001, "me", 20.0, "1, 2, 3", "Раз-два-три", true, "ru", "Раз-два-три")
         s.recordingMe = "content://media/external/audio/media/8"
-        s.voiced += History.Voiced(12.5, 3, "девять — для перевода звонка к оператору")
         val back = History.Session.fromJson(JSONObject(s.toJson().toString()))
         assertEquals(s.lines, back.lines)
         assertEquals(s.recordingMe, back.recordingMe)
-        assertEquals(s.voiced, back.voiced)
         assertEquals("1, 2, 3", CallText.translation(back, back.lines[0]))
         val txt = CallText.txt("Звонок", "06.12", back)
-        org.junit.Assert.assertTrue(txt, txt.contains("Мне вслух · 0:12\nдевять — для перевода звонка к оператору"))
         org.junit.Assert.assertTrue(txt, txt.contains("Раз-два-три\nПеревод: 1, 2, 3"))
-    }
-
-    @Test fun resample() {
-        val src = ShortArray(24_000) { (it % 100).toShort() }
-        assertEquals(16_000, CallVoice.resample(src, 24_000, 16_000).size)
-        assertEquals(src.size, CallVoice.resample(src, 16_000, 16_000).size)
     }
 }

@@ -20,7 +20,7 @@ class Card(val id: Int, val start: Double, val source: String) {
     var base = 0
     var baseOut = 0
     /**
-     * The final pass: the whole card translated once more by the same model when the translator is free; it
+     * The final pass: the whole card translated once more, by the bigger model, when the translator is free; it
      * replaces the draft on screen once (Igor 28.11, instead of «(Уточнение: …)»). null while there is none.
      */
     var refined: String? = null
@@ -29,7 +29,8 @@ class Card(val id: Int, val start: Double, val source: String) {
     /**
      * Its last call translated the whole sentence to its end ([LiveSettings.draftWhole], a sentence end): the final
      * pass would make the same call on the same Hebrew, so the draft is final at once (0.29.2, call of 08.12 16:05: the
-     * final pass came 2.04 s after speech, median, against 1.7 s on 0.28.0, and was «same» 13 times of 13).
+     * final pass came 2.04 s after speech, median, against 1.7 s on 0.28.0, and was «same» 13 times of 13). Only when
+     * the final pass uses the same model as the draft ([ClauseMt.finalDiffers]); with the bigger one it always runs.
      */
     var wholeClose = false
     /** Times a final pass of this card gave way to a draft. */
@@ -94,15 +95,15 @@ class Card(val id: Int, val start: Double, val source: String) {
  * Append-only live screen: shown Hebrew and shown translation are never changed. Port of the desktop's
  * append_live.py (AppendProcessor) for the phone.
  *
- * Hebrew comes word by word from the streaming zipformer. The open sentence is translated by MiLMMT
- * continuing the translation already shown ([ClauseMt]), so a shown translation is never redone. A call is
+ * Hebrew comes word by word from the streaming zipformer. The open sentence is translated by the small model (the
+ * draft) continuing the translation already shown ([ClauseMt]), so a shown translation is never redone. A call is
  * made when a clause ends (comma, ;, :) and a word after it is heard, up to that clause; or, without a clause
  * end, when the first untranslated word would otherwise miss [deadline] seconds, up to all but the last word.
  * A sentence end or a pause closes the card with a call that translates the rest. A live call also stops
  * before a number or a day the Hebrew has not said. A closed card is translated once more as a whole when the
- * translator has nothing else to do (the final pass); that translation replaces the draft once, unless it
- * has a number or a day the Hebrew does not, is cut short or still has Hebrew letters. A draft call always
- * goes first: a final pass that is running gives way to it and is tried again later.
+ * translator has nothing else to do (the final pass, by the big model when it is loaded); that translation
+ * replaces the draft once, unless it has a number or a day the Hebrew does not, is cut short or still has
+ * Hebrew letters. A draft call always goes first: a final pass that is running gives way to it and is tried again later.
  *
  * The recognizer's endpoint stands in for the desktop's pause detector. Thread safety: every public call
  * takes the engine's lock; the model runs on its own thread.
@@ -773,7 +774,7 @@ class AppendLive(
                 // this one call too; its final pass was «same» 3 of 3 in the call of 08.12 16:39 and cost 0.2–0.4 s.
                 val ended = result?.stop in setOf("end", "sentence") && stop in setOf("end", "sentence") &&
                     !LiveText.endedEarly(result!!.words, words.size)
-                c.wholeClose = whole && c.base == 0 && c.src == "he" && c.out.isNotEmpty() && words.size == c.words.size &&
+                c.wholeClose = !mt.finalDiffers && whole && c.base == 0 && c.src == "he" && c.out.isNotEmpty() && words.size == c.words.size &&
                     (c.reason == "sentence" && result?.stop == "end" && stop == "end" ||
                         !LiveSettings.drafts && c.reason != "sentence" && ended)
                 if (stop == "cap" && c.out.isNotEmpty() && !c.out.last().endsWith("…")) {
@@ -852,9 +853,9 @@ class AppendLive(
             pause = c.reason != "sentence" && !LiveText.SENTENCE.containsMatchIn(text)
         }
         fun run(context: List<Pair<String, String>>): ClauseResult {
-            if (!pause) return mt.generate(text, "", context, close = true, from = c.src, why = "final")
+            if (!pause) return mt.generate(text, "", context, close = true, from = c.src, why = "final", final = true)
             val n = text.split(Regex("\\s+")).count { it.isNotEmpty() }
-            val r = mt.generate(text, "", context, close = false, maxNew = LiveText.newWordsCap(n), from = c.src, why = "final-pause")
+            val r = mt.generate(text, "", context, close = false, maxNew = LiveText.newWordsCap(n), from = c.src, why = "final-pause", final = true)
             // a pause card: the model's own sentence end is fine unless it came long before the Hebrew's end
             return if (r.stop == "sentence" && !LiveText.endedEarly(r.words, n)) ClauseResult(r.words, "end", r.endMark, r.tokens) else r
         }
@@ -967,7 +968,6 @@ class AppendLive(
     }
 
     companion object {
-        const val DEADLINE = 4.5   // desktop HEBREW_LIVE_APPEND_DEADLINE
         const val PAUSE_JOIN = .5  // a word within this many seconds of the card's last word goes on in the same card
         const val HOLD_LAG = 2.5   // how long after that a held card waits for such a word
         const val CONTEXT = 2      // most previous sentences the panel gives the translator (desktop: 4)

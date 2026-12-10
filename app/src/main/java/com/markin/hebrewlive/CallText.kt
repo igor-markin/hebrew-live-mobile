@@ -64,9 +64,8 @@ object CallText {
     fun txt(title: String, date: String, s: History.Session): String {
         val (lang, transcript, translation) = labels(s)
         val out = mutableListOf("$title, $date", "$lang\n$transcript\n$translation")
-        val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any } + s.voiced.map { it.at to it as Any }).sortedBy { it.first }
+        val events = (s.lines.map { it.at to it as Any } + s.presses.map { it.at to it as Any }).sortedBy { it.first }
         for ((_, e) in events) when (e) {
-            is History.Voiced -> out += "Мне вслух · ${clock(e.at)}\n${e.text}"
             is History.Line -> {
                 val head = "${side(e)} · ${clock(e.at)} · ${langName(e.lang)}"
                 val tr = translation(s, e)

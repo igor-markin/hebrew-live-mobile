@@ -49,9 +49,4 @@ class EnglishCallTest {
         assertEquals(71_053_214L, s.size)
         assertTrue(listOf(s.encoder, s.decoder, s.joiner, "tokens.txt").all { n -> s.parts.any { it.name == n } })
     }
-
-    @Test fun englishVoiceAndIntro() {
-        assertEquals("I'm speaking through a translator.", MyVoice.INTRO_EN)
-        assertTrue(CallVoice.EN_MALE.all { it.startsWith("en-us-x-") && it.endsWith("-local") })
-    }
 }

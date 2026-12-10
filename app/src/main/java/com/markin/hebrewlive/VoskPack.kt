@@ -4,13 +4,12 @@ import android.content.Context
 import java.io.File
 
 /**
- * Recognizer of my own Russian speech in a call (0.22, Igor 06.12 12:11: «Vosk small, 29 МБ»): Vosk small streaming
- * Russian (alphacep/vosk-model-small-streaming-ru, Apache 2.0) as sherpa-onnx streaming zipformer
- * (csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16). Downloaded on the owner's press in the
- * settings, into the app's external models folder. Sizes and SHA-256 checked 06.12 against the release archive.
+ * A streaming zipformer recognizer downloaded on the owner's press in the settings, into the app's external models
+ * folder (0.32.0: only the other side's English, [EN]; the Russian one for my own speech went with the voice).
+ * Sizes and SHA-256 are checked against the Hub's files.
  */
-class VoskPack(context: Context, val spec: Spec = RU) {
-    /** A streaming recognizer's files on Hugging Face at one revision (0.25.0: Russian for me, English for the other side). */
+class VoskPack(context: Context, val spec: Spec) {
+    /** A streaming recognizer's files on Hugging Face at one revision. */
     class Spec(val folder: String, val revision: String, val base: String, val parts: List<SpeechPack.Part>,
                val encoder: String, val decoder: String, val joiner: String) {
         val size: Long = parts.sumOf { it.size }
@@ -61,18 +60,6 @@ class VoskPack(context: Context, val spec: Spec = RU) {
     }
 
     companion object {
-        /** My Russian (0.22): Vosk small streaming, Apache 2.0. */
-        val RU = Spec(
-            "vosk-small-ru-2025-08-16", "31fa603e4f31279c6e1f7600fed13dc4312663ab",
-            "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/resolve/31fa603e4f31279c6e1f7600fed13dc4312663ab",
-            listOf(
-                SpeechPack.Part("tokens.txt", 6_388, "93bbbc0bae6b78c0bbb743d4aa9fded3bb5ff3aac5f0200e3a769a5a05e0fdf6"),
-                SpeechPack.Part("joiner.int8.onnx", 259_417, "b55784b071ab7512eab4c7c44e4f5478284ef33c83562cc6a249b972515a31e5"),
-                SpeechPack.Part("decoder.onnx", 2_093_080, "89b3088a9e20e1ef7f2e85ce1a3478afe6a9c4ac57369cabcc4beb8e95328ea0"),
-                SpeechPack.Part("encoder.int8.onnx", 26_214_060, "e0db705e94ec35d803b1df4f40cda23d064e1142977c80ab288430b109777a9d"),
-            ), "encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx",
-        )
-
         /**
          * The other side's English (0.25.0): Kroko streaming zipformer en 2025-08-06 (Banafo, community model, CC-BY-SA)
          * as sherpa-onnx packs it. It writes case and punctuation, so cards close at a sentence's end. Checked 06.12 on
@@ -88,7 +75,5 @@ class VoskPack(context: Context, val spec: Spec = RU) {
                 SpeechPack.Part("encoder.onnx", 70_092_599, "d4881c57449d581e0770fd53fa66c2fdc6cd167d92ece7c715e603defc96d9d4"),
             ), "encoder.onnx", "decoder.onnx", "joiner.onnx",
         )
-        /** The Russian pack's size (kept for the callers of 0.22). */
-        val SIZE: Long = RU.size
     }
 }

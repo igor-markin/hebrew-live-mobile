@@ -5,6 +5,7 @@ package com.markin.hebrewlive.live
  * effect during a call, without stopping the recording; each change goes to the journal ("settings").
  * 0.20.0 (Igor 06.12, «удали все лишние настройки, связанные с ИИ»): the switches of the language models (models per
  * task, context, second translation, shortlist, guessing, AlignAtt, unloading, the word list) are gone with them.
+ * 0.32.0 (Igor 10.12): no choice of the Hebrew model either; the drafts are the small model's, the final text the big one's.
  */
 object LiveSettings {
     /**
@@ -21,8 +22,9 @@ object LiveSettings {
         get() = MenuWords.enabled
         set(value) { MenuWords.enabled = value }
     /**
-     * Genders through English (0.20.0, Igor 06.12, [Gender]): `gender` the switch; `me` my gender ("m", "f"); `other`
-     * the other side's as the owner set it during a call ("" = not set, found from the Hebrew: [otherHeard]). A call
+     * Genders through English (0.20.0, Igor 06.12, [Gender]): `gender` the switch; `me` the gender the translation is
+     * read in ("m", "f"; no choice on the screen since 0.32.0, always "m"); `other` the other side's as the owner set
+     * it during a call ("" = not set, found from the Hebrew: [otherHeard]). A call
      * speaks to one person: «вы» becomes «ты» unless the Hebrew speaks to many («в иврите нет обращения на вы»).
      */
     @Volatile var gender = true
@@ -37,12 +39,6 @@ object LiveSettings {
     val english: Boolean get() = otherLang == "en"
     /** The other side's gender now: as set, else as heard, else null. */
     fun otherGender(): String? = other.ifEmpty { otherHeard }.ifEmpty { null }
-
-    /**
-     * Hebrew to English model (Igor 08.12): "tiny" Mozilla's, "big" OPUS-MT big once its set is downloaded
-     * ([com.markin.hebrewlive.LangPacks.HE_BIG]); without it the next call still takes tiny. Takes effect at the next call.
-     */
-    @Volatile var heModel = "tiny"
 
     /**
      * Cores of the translator's matrix multiplies (Igor 08.12): 1, 2 or 4. Tirgum on the Pixel, big model: 4 cores
@@ -86,7 +82,7 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang,
-        "he_model" to heModel, "mt_threads" to mtThreads, "draft_whole" to draftWhole, "drafts" to drafts)
+        "mt_threads" to mtThreads, "draft_whole" to draftWhole, "drafts" to drafts)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -100,7 +96,6 @@ object LiveSettings {
             "me" -> me = value.takeIf { it == "m" || it == "f" } ?: return false
             "other" -> other = value.takeIf { it == "" || it == "m" || it == "f" } ?: return false
             "lang" -> otherLang = value.takeIf { it == "he" || it == "en" } ?: return false
-            "he_model" -> heModel = value.takeIf { it == "tiny" || it == "big" } ?: return false
             "mt_threads" -> mtThreads = value.toIntOrNull()?.takeIf { it in listOf(1, 2, 4) } ?: return false
             "draft_whole" -> draftWhole = value.toBooleanStrictOrNull() ?: return false
             "drafts" -> drafts = value.toBooleanStrictOrNull() ?: return false

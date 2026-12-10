@@ -89,9 +89,6 @@ class CallWatch : InCallService() {
             else -> stateOf(c).toString()
         }
 
-        /** Telecom has bound us and a call is there (in any state). */
-        val anyCall: Boolean get() = bound && followed.any { stateOf(it) != Call.STATE_DISCONNECTED }
-
         /** The call that is talking now, if Telecom has given us one. */
         val active: Call? get() = followed.firstOrNull { stateOf(it) == Call.STATE_ACTIVE }
 

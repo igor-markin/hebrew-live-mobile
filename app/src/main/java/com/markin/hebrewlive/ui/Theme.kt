@@ -115,7 +115,6 @@ object Icons {
     val Gear = icon("gear", "M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0z",
         "M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1")
     val Close = icon("close", "M6 6l12 12M18 6L6 18")
-    val Expand = icon("expand", "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7")
     val Minimize = icon("minimize", "M5 12h14")
     val Warning = icon("warning", "M12 9v4M12 17h.01", "M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z")
     val Download = icon("download", "M12 4v12M7 11l5 5 5-5M5 20h14", width = 2.5f)
@@ -125,10 +124,6 @@ object Icons {
     val Share = icon("share", "M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7", "M16 6l-4-4-4 4", "M12 2v13")
     val More = icon("more", "M12 4a1.75 1.75 0 1 1 0 3.5a1.75 1.75 0 1 1 0-3.5z" +
         "M12 10.25a1.75 1.75 0 1 1 0 3.5a1.75 1.75 0 1 1 0-3.5zM12 16.5a1.75 1.75 0 1 1 0 3.5a1.75 1.75 0 1 1 0-3.5z", filled = true)
-    val Dialpad = icon("dialpad", "M6 3.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM12 3.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z" +
-        "M18 3.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM6 9.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM12 9.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z" +
-        "M18 9.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM6 15.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM12 15.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z" +
-        "M18 15.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM12 20.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z", filled = true)
     val Layers = icon("layers", "M12 3l9 5-9 5-9-5z", "M3 13l9 5 9-5")
     val Search = icon("search", "M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14z", "M20 20l-4-4")
     val Ears = icon("ears", "M3 14v-2a9 9 0 0 1 18 0v2", "M3 14h3v6H3z", "M18 14h3v6h-3z")
@@ -136,7 +131,6 @@ object Icons {
     val Transcribe = icon("transcribe", "M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4")
     /** Two languages: a translation. */
     val Translate = icon("translate", "M5 8l6 6", "M4 14l6-6 2-3", "M2 5h12", "M7 2h1", "M22 22l-5-10-5 10", "M14 18h6")
-    val Redo = icon("redo", "M20 11a8 8 0 1 0-2.3 5.7", "M20 4v7h-7")
     val Chevron = icon("chevron", "M9 6l6 6-6 6")
     val Trash = icon("trash", "M4 7h16M10 11v6M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3")
     val Wave = icon("wave", "M4 12h2M9 12h2M14 12h2M19 12h1")
@@ -144,7 +138,6 @@ object Icons {
     val Speaker = icon("speaker", "M11 5L6 9H3v6h3l5 4z", "M15.5 8.5a5 5 0 0 1 0 7")
     val CaretDown = icon("caret", "M6 9l6 6 6-6")
     val Phone = icon("phone", "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2")
-    val Gauge = icon("gauge", "M3.5 18a10 10 0 1 1 17 0", "M12 14l4-5")
     val Doc = icon("doc", "M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z", "M14 3v5h5", "M9 13h6M9 17h6")
     val Pencil = icon("pencil", "M4 20h4L19 9l-4-4L4 16z", "M13.5 6.5l4 4")
 }

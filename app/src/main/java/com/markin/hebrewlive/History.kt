@@ -19,9 +19,6 @@ class History(private val dir: File) {
         /** What was said, in its own language: the transcript's line. */
         val original: String get() = if (lang == "he") he.ifBlank { orig } else orig.ifBlank { if (lang == "ru") ru else "" }
     }
-    /** What the phone said to Igor in Russian (0.24.4): the other side's card, or a menu item as said («девять — …»). */
-    data class Voiced(val at: Double, val card: Int, val text: String)
-
     /** A button pressed in a call («Ты нажал 5: …»), at seconds from the start. */
     data class Press(val digit: Char, val label: String, val at: Double)
 
@@ -35,12 +32,10 @@ class History(private val dir: File) {
         /** content:// or file:// of the recording; null when there is none (any more). */
         var recording: String? = null,
         /**
-         * The second recording (0.24.4, Igor 06.12 «всё по дорожкам»): my microphone on the left, the Russian said to
-         * me on the right. Null when there is none.
+         * The second recording of calls of 0.24.4 to 0.31 (my microphone on the left, the Russian said to me on the
+         * right): kept so that it is deleted with its call. Null when there is none.
          */
         var recordingMe: String? = null,
-        /** What the phone said to me in Russian, in order (0.24.4). */
-        val voiced: MutableList<Voiced> = mutableListOf(),
         /** "both": left the other side, right me; "other": only the other side. */
         var sides: String = "other",
         /** Loudness of every quarter second, 0..100, per side, for the lanes on the call's screen. */
@@ -84,9 +79,6 @@ class History(private val dir: File) {
             put("end_ms", endMs)
             put("recording", recording ?: JSONObject.NULL)
             recordingMe?.let { put("recording_me", it) }
-            if (voiced.isNotEmpty()) put("voiced", JSONArray().apply {
-                for (v in voiced) put(JSONObject().apply { put("at", v.at); put("card", v.card); put("text", v.text) })
-            })
             put("sides", sides)
             put("me_done", meDone)
             put("loudest_db", loudestDb)
@@ -119,9 +111,6 @@ class History(private val dir: File) {
                 val s = Session(o.getString("id"), o.optString("kind", "call"), o.getLong("start_ms"), o.optLong("end_ms"))
                 s.recording = if (o.isNull("recording")) null else o.optString("recording")
                 s.recordingMe = o.optString("recording_me").ifEmpty { null }
-                o.optJSONArray("voiced")?.let { a ->
-                    for (i in 0 until a.length()) a.getJSONObject(i).let { s.voiced += Voiced(it.getDouble("at"), it.optInt("card"), it.getString("text")) }
-                }
                 s.sides = o.optString("sides", "other")
                 s.meDone = o.optBoolean("me_done")
                 s.loudestDb = o.optDouble("loudest_db", -90.0)
