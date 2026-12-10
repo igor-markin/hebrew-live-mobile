@@ -329,9 +329,9 @@ private fun SayStrip(state: AppState) {
     val p = LocalPalette.current
     val text = when (state.say) {
         "starting" -> "⏳ Включаю: звонок переходит в приложение, подожди секунду"
-        "speaking" -> "🔇 Собеседника не слышишь · нажми «Сказать» ещё раз, когда договоришь"
-        "sending" -> "🔇 ⏳ " + (if (state.minePartial == null && state.mineLines.lastOrNull()?.status == "говорю…") "Фраза звучит в звонке" else "Дослушиваю и перевожу") +
-            " · звук собеседника вернётся сам"
+        "speaking" -> "🔉 Собеседник тихо · нажми «Сказать» ещё раз, когда договоришь"
+        "sending" -> "🔉 ⏳ " + (if (state.minePartial == null && state.mineLines.lastOrNull()?.status == "говорю…") "Фраза звучит в звонке" else "Дослушиваю и перевожу") +
+            " · громкость собеседника вернётся сама"
         "ending" -> "⏳ Возвращаю звук собеседника"
         else -> state.mineLine.ifEmpty { null }
     } ?: return
