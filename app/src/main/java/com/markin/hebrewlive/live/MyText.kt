@@ -176,11 +176,23 @@ object MyText {
             while (j < words.size && j <= i + 3) {
                 val (l, c, t) = parts(words[j])
                 if (c in SKIP) { j++; continue }
-                forms[c]?.let { words[j] = l + it + t }
+                (forms[c] ?: if (forms === MASCULINE) masculine(c) else null)?.let { words[j] = l + it + t }
                 break
             }
         }
         return words.joinToString(" ")
+    }
+
+    /**
+     * A feminine present not in [PRESENT], made masculine by its shape (10.12 12:48: «как мне соединиться с оператором»
+     * went out as «איך אני מתחברת»): «מתחברת», «מצטערת» → without «ת»; «מסבירה», «מבינה» → without «ה»; «כותבת»,
+     * «יושבת» → without «ת». Null when the word has none of these shapes.
+     */
+    private fun masculine(w: String): String? = when {
+        w.length >= 5 && w.startsWith("מ") && w.endsWith("ת") -> w.dropLast(1)
+        w.length >= 5 && w.startsWith("מ") && w.endsWith("ה") && w[w.length - 3] == 'י' -> w.dropLast(1)
+        w.length == 5 && w[1] == 'ו' && w.endsWith("ת") -> w.dropLast(1)
+        else -> null
     }
 
     private val ME = setOf("אני", "ואני", "שאני", "הייתי", "והייתי", "שהייתי")
