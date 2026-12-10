@@ -370,8 +370,10 @@ class MyVoice(
                         pressAt = 0
                     }
                 }
-                // the phone speaks Russian to me from the loudspeaker: not my voice, never into the call
-                if (!hold && quiet()) {
+                // the phone speaks Russian to me from the loudspeaker: not my voice, never into the call. In a sim
+                // call what goes «into the call» (the intro) plays from the loudspeaker too, so it is not heard even
+                // while «Сказать» is on (10.12 12:30:53: the intro came back as «аним добергем»)
+                if ((!hold || Sim.playing) && quiet()) {
                     lastSound.set(now)
                     if (!wasQuiet) {
                         wasQuiet = true
