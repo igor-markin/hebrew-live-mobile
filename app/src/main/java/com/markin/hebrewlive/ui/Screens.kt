@@ -382,6 +382,7 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
 private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Unit) {
     val p = LocalPalette.current
     SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
+    AddresseeChoice(state, actions)
     SwitchRow("Кружок поверх звонилки", if (state.overlayAllowed) "Из звонилки назад к переводу одним нажатием"
     else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
         if (it && !state.overlayAllowed) actions.requestOverlay()
@@ -395,6 +396,41 @@ private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Uni
     }, onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
     SettingRow("Пробный звонок", "Проверить перевод без настоящего звонка: собеседник — запись или фразы", onClick = { go("sim") }) {
         Ico(Icons.Chevron, p.muted, 20.dp)
+    }
+}
+
+/**
+ * «Ко мне обращаются как 👨/👩» (10.12, back in 0.32.1): my gender, which the translation of the other side's words
+ * uses when they speak to me («ты пришёл» / «ты пришла»); Olya's phone needs the woman's.
+ */
+@Composable
+private fun AddresseeChoice(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        T("Ко мне обращаются как", 16.sp, p.text)
+        T("Перевод слов собеседника к тебе: «ты пришёл» (мужчина) или «ты пришла» (женщина)", 13.sp, p.muted, line = 18.sp)
+        AddresseeButtons(state, actions)
+    }
+}
+
+@Composable
+private fun AddresseeButtons(state: AppState, actions: AppActions) {
+    val p = LocalPalette.current
+    watch(state)   // without it a tap changed nothing on screen until the page was opened again
+    val chosen = actions.knob("me_chosen") == "true"
+    val me = actions.knob("me")
+    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((key, label) in listOf("m" to "👨 Мужчина", "f" to "👩 Женщина")) {
+            val on = chosen && me == key
+            Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.primaryBox else p.bg)
+                .border(if (on) 2.dp else 1.dp, if (on) p.primary else p.outline, RoundedCornerShape(12.dp))
+                .clickable(role = Role.RadioButton) { actions.setKnob("me", key); actions.setKnob("me_chosen", "true") }
+                .semantics { contentDescription = "Ко мне обращаются как к " + (if (key == "m") "мужчине" else "женщине") + if (on) ", выбрано" else "" }
+                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (on) T("✓", 15.sp, p.onPrimaryBox, FontWeight.Bold)
+                T(label, 16.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
+            }
+        }
     }
 }
 
@@ -577,6 +613,15 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             else "Всё работает на телефоне, звук никуда не уходит. ${steps(left)}.", 15.sp, p.muted, line = 22.sp)
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
+            // 10.12 (Igor gives the app to Olya): the translation speaks to me as a man or as a woman
+            watch(state)
+            val chosen = actions.knob("me_chosen") == "true"
+            val woman = actions.knob("me") == "f"
+            Step(if (chosen) StepState.DONE else StepState.TODO, "Ко мне обращаются как",
+                if (chosen) (if (woman) "👩 Женщина" else "👨 Мужчина") + ": так перевод обращается к тебе"
+                else "Перевод обращается к тебе в мужском или женском роде: «ты пришёл» или «ты пришла»") {
+                AddresseeButtons(state, actions)
+            }
             Step(if (state.micAllowed) StepState.DONE else StepState.TODO, "Микрофон", if (state.micAllowed) "Разрешено" else "Нужно для перевода разговора рядом") {
                 if (!state.micAllowed) LinkBtn("Разрешить") { actions.requestMic() }
             }

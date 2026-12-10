@@ -253,12 +253,14 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "show_hebrew" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.showHebrew = value.toBoolean() }
             "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
             "debug_wav" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); engine.keepWav = value.toBoolean() }
+            "me_chosen" -> prefs.edit().putBoolean(name, value.toBoolean()).apply()
         }
         state.tick++
     }
 
     fun pref(name: String): String = when (name) {
         "debug_wav" -> prefs.getBoolean(name, true).toString()
+        "me_chosen" -> prefs.getBoolean(name, false).toString()
         else -> ""
     }
 
@@ -1649,9 +1651,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     companion object {
         /** Switches kept in the app's preferences, not in LiveSettings. */
-        val PREF_KNOBS = setOf("debug_wav")
-        /** Saved choices of what 0.32.0 took out: the voices and their speed, the Russian voice for me, «Я говорю как» asked once. */
-        private val OLD_PREFS = listOf("voice_he", "voice_ru_f", "voice_ru_m", "voice_en", "voice_speed", "say_to_me", "me_chosen")
+        val PREF_KNOBS = setOf("debug_wav", "me_chosen")
+        /** Saved choices of what 0.32.0 took out: the voices and their speed, the Russian voice for me. */
+        private val OLD_PREFS = listOf("voice_he", "voice_ru_f", "voice_ru_m", "voice_en", "voice_speed", "say_to_me")
 
         /** An English call's phrases, translated once at load (0.25.0): the journal's «mt_en_check». */
         val EN_CHECKS = listOf(
