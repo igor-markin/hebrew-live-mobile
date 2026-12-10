@@ -22,6 +22,11 @@ class SpeakerGenderTest {
         assertEquals("אני מצטער", MyText.masculineMe("אני מצטערת"))
         assertEquals("אני לא מסביר טוב", MyText.masculineMe("אני לא מסבירה טוב"))
         assertEquals("אני כותב לך", MyText.masculineMe("אני כותבת לך"))
+        // the last letter in its final form
+        assertEquals("אני משלם", MyText.masculineMe("אני משלמת"))
+        assertEquals("אני מזמין תור", MyText.masculineMe("אני מזמינה תור"))
+        // «from» + a noun is not a verb
+        assertEquals("אני ממשפחת כהן", MyText.masculineMe("אני ממשפחת כהן"))
         // already masculine, and words of other shapes, stay
         assertEquals("אני מקווה", MyText.masculineMe("אני מקווה"))
         assertEquals("אני מתחבר", MyText.masculineMe("אני מתחבר"))

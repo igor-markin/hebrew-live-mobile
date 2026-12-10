@@ -189,11 +189,16 @@ object MyText {
      * «יושבת» → without «ת». Null when the word has none of these shapes.
      */
     private fun masculine(w: String): String? = when {
-        w.length >= 5 && w.startsWith("מ") && w.endsWith("ת") -> w.dropLast(1)
-        w.length >= 5 && w.startsWith("מ") && w.endsWith("ה") && w[w.length - 3] == 'י' -> w.dropLast(1)
-        w.length == 5 && w[1] == 'ו' && w.endsWith("ת") -> w.dropLast(1)
+        // «ממשפחת כהן» («from the Cohen family») is «מ» + a noun, not a verb
+        w.length >= 5 && w.startsWith("מ") && !w.startsWith("ממ") && w.endsWith("ת") -> final(w.dropLast(1))
+        w.length >= 5 && w.startsWith("מ") && w.endsWith("ה") && w[w.length - 3] == 'י' -> final(w.dropLast(1))
+        w.length == 5 && w[1] == 'ו' && w.endsWith("ת") -> final(w.dropLast(1))
         else -> null
     }
+
+    /** The last letter in its final form: «משלמ» → «משלם», «מזמינ» → «מזמין». */
+    private fun final(w: String): String = w.dropLast(1) + (FINALS[w.last()] ?: w.last())
+    private val FINALS = mapOf('מ' to 'ם', 'נ' to 'ן', 'צ' to 'ץ', 'פ' to 'ף', 'כ' to 'ך')
 
     private val ME = setOf("אני", "ואני", "שאני", "הייתי", "והייתי", "שהייתי")
     private val MASCULINE: Map<String, String> by lazy { PRESENT.entries.filter { it.key != it.value }.associate { it.value to it.key } }
