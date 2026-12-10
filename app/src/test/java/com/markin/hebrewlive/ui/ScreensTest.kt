@@ -420,6 +420,23 @@ class ScreensTest {
         rule.onNodeWithText("Я говорю как").assertExists()
         rule.onNodeWithText("👩 Женщина").assertExists()
     }
+    /** 10.12 (Igor: «Добавь ползунок в настройки»): the speed of my voice, and its sample at once at the new speed. */
+    @Test fun voiceSpeed() {
+        val got = mutableListOf<String>()
+        val st = ready().apply { heVoices = listOf("he-il-x-heb-local"); heVoice = "he-il-x-heb-local"; ruVoices = listOf("ru-ru-x-dfc-local") }
+        val acts = object : AppActions by actions {
+            override fun setPref(name: String, value: String) { got += "$name=$value"; if (name == "voice_speed") st.voiceSpeed = value.toFloat() }
+            override fun voice(action: String, arg: String) { got += action }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/voices") } }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Скорость твоего голоса: 1,0 — обычная").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("1,2 — быстрее").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("voice_speed=1.2", "sample_he"), got.filter { it != "start" })
+        rule.onNodeWithContentDescription("Скорость твоего голоса: 1,2 — быстрее").assertExists()
+    }
     /** 10.12 (Igor: «меняется что-то только если уйти куда-то и вернуться обратно»): the choice shows at once. */
     @Test fun speakerChoiceRedraws() {
         val st = ready()

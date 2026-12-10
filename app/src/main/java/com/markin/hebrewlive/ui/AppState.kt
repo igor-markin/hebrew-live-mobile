@@ -152,6 +152,8 @@ class AppState {
     var heVoices by mutableStateOf(emptyList<String>())
     var ruVoices by mutableStateOf(emptyList<String>())
     var heVoice by mutableStateOf("")
+    /** How fast the other side hears my voice, 0.9–1.4 (Igor 10.12: a choice in «Голоса»). */
+    var voiceSpeed by mutableStateOf(1f)
     /** My voice in the call: "off" (as usual) or "hold" (while «Сказать» is on); what it does now. */
     var mineMode by mutableStateOf("off")
     var mineLine by mutableStateOf("")

@@ -494,6 +494,12 @@ private fun VoicesBlock(state: AppState, actions: AppActions) {
         "Нажми ▶, чтобы послушать, и на строку, чтобы выбрать.", 13.sp, p.muted, line = 18.sp,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     VoiceList("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice, actions)
+    // 10.12 (Igor: «Добавь ползунок в настройки»): a pick plays the sample at once at the new speed
+    ChoiceRow("Скорость твоего голоса", "Как быстро собеседник слышит твой перевод. После выбора сразу звучит пример",
+        state.voiceSpeed, com.markin.hebrewlive.Core.VOICE_SPEEDS.map { it to speedLabel(it) }) {
+        actions.setPref("voice_speed", it.toString())
+        actions.voice("sample_he", "")
+    }
     // 0.23.3 (Igor 06.12): a woman's and a man's Russian voice, by the other side's gender as set or heard
     VoiceList("ru", "Ты слышишь собеседницу по-русски", "Женский голос: перевод собеседницы, и пока пол не ясен",
         state.ruVoices, state.ruVoice, actions, prefix = "Женский: ")
@@ -541,6 +547,13 @@ private fun MyVoiceBlock(state: AppState, actions: AppActions) {
         }
         if (state.blueResult.isNotEmpty()) T(state.blueResult, 14.sp, p.text, line = 20.sp)
     }
+}
+
+/** «1,0 — как в записи», «1,2 — быстрее». */
+internal fun speedLabel(v: Float): String = "%.1f".format(java.util.Locale("ru"), v) + when {
+    v < 1f -> " — медленнее"
+    v == 1f -> " — обычная"
+    else -> " — быстрее"
 }
 
 /** BlueTTS's «Мой голос» / «BlueTTS · adam», or the phone's «Голос N · code» numbered among the phone's own. */
