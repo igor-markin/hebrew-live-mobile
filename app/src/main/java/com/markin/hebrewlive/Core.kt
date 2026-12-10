@@ -938,8 +938,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             // the Russian said to me (debug) stops at once, its tail is not heard as mine
             myVoice.pressed(meVoice.stopLocal())
             myVoice.held = true
-            // the other side quiet for me from the moment the call goes through the app
-            callVoice.relayGain = 0f
+            // the other side quiet, not silent, for me from the moment the call goes through the app (Igor 10.12: «можно
+            // не глушить, а делать тихо»)
+            callVoice.relayGain = SAY_OTHER_GAIN
             myVoice.voiceName = state.heVoice
             myVoice.quiet = { meVoice.speakingLocal || Sim.playing }
             if (sayToMeOn) meVoice.start {}
@@ -2340,6 +2341,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     companion object {
         const val BALANCE_FLOOR = 0.15f
+        /** The other side's loudness for me while «Сказать» is on (Igor 10.12: quiet, not off). */
+        const val SAY_OTHER_GAIN = 0.2f
         /** After a release with nothing heard since, «Сказать» gives the call back. */
         const val SAY_EMPTY_MS = 3_000L
         /** The longest a phrase may take to go out before «Сказать» gives the call back anyway. */

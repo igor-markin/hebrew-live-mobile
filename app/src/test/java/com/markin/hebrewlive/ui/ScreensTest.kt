@@ -174,13 +174,13 @@ class ScreensTest {
     @Test fun saySpeaking() {
         shot("live-speaking", inCall().apply { say = "speaking"; minePartial = "Мне подходит воскресенье после обеда" }, "live")
         rule.onNodeWithText("Говорю").assertExists()
-        rule.onNodeWithText("🔇 Собеседника не слышишь", substring = true).assertExists()
+        rule.onNodeWithText("🔉 Собеседник тихо", substring = true).assertExists()
         rule.onNodeWithText("Мне подходит воскресенье после обеда…").assertExists()
     }
     @Test fun saySending() {
         shot("live-sending", inCall().apply { say = "sending"; mineLines += MineUi(3, "Мне подходит воскресенье", "יום ראשון מתאים לי", "говорю…", at = 60.0) }, "live")
         rule.onNodeWithText("Отправляю").assertExists()
-        rule.onNodeWithText("звук собеседника вернётся сам", substring = true).assertExists()
+        rule.onNodeWithText("громкость собеседника вернётся сама", substring = true).assertExists()
     }
     /** The other side's gender and language: one tap on the emoji. */
     @Test fun genderAndLanguage() {
