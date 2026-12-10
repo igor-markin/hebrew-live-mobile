@@ -66,9 +66,10 @@ object LiveSettings {
      * while the phrase goes on, and a phrase without a sentence end is cut at a comma or a pause after [SPLIT_AT] s of
      * speech, and at [SPLIT_MAX] s without one (Igor 08.12: «делить по паузам ~5 с»). true, as up to 0.29: the
      * draft grows on screen and the final pass replaces it. A switch in «Для отладки» (Igor 08.12: «оставь
-     * выключатель»).
+     * выключатель»). On by default since 0.31.4 (Igor 10.12: drafts by the small model at once; 0.31.0 turned them on
+     * only until the app restarted, as the default stayed off).
      */
-    @Volatile var drafts = false
+    @Volatile var drafts = true
     const val SPLIT_AT = 5.0
     const val SPLIT_MAX = 8.0
 
