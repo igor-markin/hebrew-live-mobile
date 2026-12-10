@@ -3,7 +3,7 @@ package com.markin.hebrewlive.live
 /**
  * Does the Russian name the weekday the Hebrew names? Port of the desktop's weekday_guard.py.
  *
- * MiLMMT confuses Hebrew weekdays («ביום שלישי», Tuesday, came out «четверг»). Hebrew weekdays are
+ * A translation model can confuse Hebrew weekdays («ביום שלישי», Tuesday, came out «четверг»). Hebrew weekdays are
  * ordinals, so a word counts as a day only next to «יום/ימים» or in a range from such a day; «שבת»
  * counts on its own. A replacement is made only when the Hebrew days and the Russian days pair up one
  * to one in order; it keeps the case of the word it replaces. Everything else is only reported.

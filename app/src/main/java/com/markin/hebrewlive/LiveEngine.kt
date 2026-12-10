@@ -8,14 +8,12 @@ import android.media.AudioRecordingConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
-import android.util.Log
 import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import org.json.JSONObject
 import java.io.File
@@ -133,15 +131,25 @@ class LiveEngine(
     private val model = object : RawModel {
         @Volatile private var info: Map<String, Any?> = mapOf("stop" to "error")
 
-        override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? {
+        override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
+            call(text, forced, close, upto, from, to, final = false)
+
+        /** The final text: the bigger Hebrew model when it is loaded (Igor 10.12: the draft is small, the final one bigger). */
+        override fun finalChunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
+            call(text, forced, close, upto, from, to, final = true)
+
+        override val finalDiffers: Boolean get() = translator?.hasBig == true
+
+        private fun call(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String, final: Boolean): String? {
             awaitTranslator()
             return synchronized(callLock) {
                 val t = translator ?: return@synchronized null
-                val out = t.chunk(text, forced, close, upto, from, to)
+                val out = t.chunk(text, forced, close, upto, from, to, final)
                 val s = t.lastStats
                 lastStats = s
-                speed.add(t.modelName, s)
-                info = mapOf("stop" to s.stop, "tokens" to s.tokens, "gen_ms" to s.genMs, "model" to t.modelName) + t.info()
+                // the big model's calls are counted apart: the screen shows the drafts' speed (the most calls)
+                speed.add(if (final && t.hasBig) "${t.modelName}-big" else t.modelName, s)
+                info = mapOf("stop" to s.stop, "tokens" to s.tokens, "gen_ms" to s.genMs, "model" to t.modelName) + t.info(final)
                 out
             }
         }
@@ -159,38 +167,6 @@ class LiveEngine(
         val until = SystemClock.elapsedRealtime() + LOAD_WAIT_MS
         while (translator == null && translatorLoading && SystemClock.elapsedRealtime() < until) Thread.sleep(50)
     }
-
-    /**
-     * My own Russian phrase in Hebrew, said to the other side of `gender` (0.22, [MyVoice]), between the live screen's
-     * calls. Null without a translator or its sets.
-     */
-    fun translateMine(ru: String, gender: String?): String? {
-        awaitTranslator()
-        return synchronized(callLock) {
-            val t = translator ?: return@synchronized null
-            // number words as digits (0.24.3): «раз-два» went out as «פעם או פעמיים»
-            val src = com.markin.hebrewlive.live.RuNumbers.digits(ru)
-            val out = t.addressed(src, "ru", gender)
-            Trace.event("my_voice_mt", "ru" to ru, "ru_digits" to src.takeIf { it != ru }, "gender" to gender, "he" to out,
-                "en" to t.lastAddressed?.english, "labelled" to t.lastAddressed?.labelled, "label_cut" to t.lastAddressed?.cut)
-            out
-        }
-    }
-
-    /** My Russian phrase in English for an English call (0.25.0): number words as digits, then ru→en. */
-    fun translateMineEnglish(ru: String): String? {
-        awaitTranslator()
-        return synchronized(callLock) {
-            val t = translator ?: return@synchronized null
-            val src = com.markin.hebrewlive.live.RuNumbers.digits(ru)
-            val out = t.translateText(src, "ru", "en")
-            Trace.event("my_voice_mt", "ru" to ru, "ru_digits" to src.takeIf { it != ru }, "to" to "en", "en" to out)
-            out
-        }
-    }
-
-    /** The translator attached now, if any. */
-    val attached: BergamotEngine? get() = translator
 
     /** Speed of the model calls since the session began (0.19.0): the live screen's counter and the call's history. */
     val speed = SpeedMeter()
@@ -250,19 +226,6 @@ class LiveEngine(
 
     /** The Hebrew recognizer is in memory now. */
     val recognizerLoaded: Boolean get() = synchronized(this) { builtRecognizer != null }
-
-    /**
-     * «Выгрузить все модели» (0.19.3): closes the Hebrew recognizer; the next session or pass builds it again (about a
-     * second). False while a session runs or its audio thread has not ended: it still uses the recognizer.
-     */
-    fun releaseRecognizer(): Boolean = synchronized(this) {
-        if (recording || audioThread != null) return false
-        val r = builtRecognizer ?: return true
-        builtRecognizer = null
-        r.release()
-        Trace.event("recognizer_released")
-        true
-    }
 
     fun warmUpRecognizer(): Long {
         val t0 = SystemClock.elapsedRealtime()

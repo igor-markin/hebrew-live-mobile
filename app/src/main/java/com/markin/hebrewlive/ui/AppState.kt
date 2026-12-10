@@ -32,9 +32,6 @@ data class CardUi(
 /** One English or Russian phrase of a card: as heard, and in Russian (null while it is being translated). */
 data class SpeechUi(val lang: String, val text: String, val ru: String?)
 
-/** One phrase of mine sent into the call in Hebrew (0.22): as heard, in Hebrew, and what became of it. */
-data class MineUi(val id: Int, val ru: String, val he: String?, val status: String, val at: Double = 0.0)
-
 /** One button of the answering machine's menu. */
 data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
 
@@ -138,75 +135,27 @@ class AppState {
     /** The call whose WAV is being saved now. */
     var savingWav by mutableStateOf<String?>(null)
     var lagLine by mutableStateOf("")
-    /** The translator's speed in this session: «MiLMMT-1B 8 бит: 28 ток/с · 36 мс/токен · …» (0.19.0). */
+    /** The translator's speed in this session: «12 мс на перевод (до 40 мс), переводов: 85». */
     var speedLine by mutableStateOf("")
-    var oldLine by mutableStateOf("")
-    var oldBytes by mutableStateOf(0L)
     var sharing by mutableStateOf(false)
     /** The last journal save: where it went, or why not. */
     var logLine by mutableStateOf("")
     var version by mutableStateOf("")
-    /** «Голос в звонок» probe (0.21.0): the voices found, the chosen ones and the last result. */
-    var voiceLine by mutableStateOf("")
-    var voiceResult by mutableStateOf("")
-    var heVoices by mutableStateOf(emptyList<String>())
-    var ruVoices by mutableStateOf(emptyList<String>())
-    var heVoice by mutableStateOf("")
-    /** How fast the other side hears my voice, 0.9–1.4 (Igor 10.12: a choice in «Голоса»). */
-    var voiceSpeed by mutableStateOf(1f)
-    /** My voice in the call: "off" (as usual) or "hold" (while «Сказать» is on); what it does now. */
-    var mineMode by mutableStateOf("off")
-    var mineLine by mutableStateOf("")
-    /** My microphone is off in the call (0.24.5): the call's mute, and nothing of mine is recognized or sent. */
+    /** My microphone is off in the call (0.24.5): the call's mute. */
     var micOff by mutableStateOf(false)
-    /**
-     * «Сказать» (10.12): "idle" (my own voice in the call), "starting" (the call switches to go through the app, about
-     * 1.8 s: «⏳ Включаю»), "speaking" («🔴 Говорю»), "sending" (the last word and its speech going out: «⏳
-     * Отправляю»), "ending" (the call back to usual).
-     */
-    var say by mutableStateOf("idle")
     /** The call that just ended, for «💾 Сохранить» and «📤 Отправить» on the live screen. */
     var lastCall by mutableStateOf<String?>(null)
     /** Its title: the other side's name or number, or «Звонок». */
     var lastTitle by mutableStateOf("Звонок")
-    var minePartial by mutableStateOf<String?>(null)
-    val mineLines = mutableStateListOf<MineUi>()
-    /** The Russian recognizer for my own speech (Vosk small). */
-    var ruPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
-    /**
-     * The Russian voice I hear the other side in (0.23.3, Igor 06.12: «русский язык - нужно разделение на мужской и
-     * женский. по умолчанию женский star02, мужской star05»): a woman's, also while the gender is not known, and a man's.
-     */
-    var ruVoice by mutableStateOf("")
-    var ruVoiceMale by mutableStateOf("")
-    /** The English voice the other side hears me in (0.25.0), and the phone's English voices. */
-    var enVoice by mutableStateOf("")
-    var enVoices by mutableStateOf(emptyList<String>())
-    /** The other side's English recognizer (0.25.0): downloaded on a press, like [ruPack]. */
+    /** The other side's English recognizer (0.25.0): downloaded on a press. */
     var enPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
-    /** BlueTTS (0.23): its models here; my voice recorded; why not ready; recording now (seconds, level dB); busy; result. */
-    var blueReady by mutableStateOf(false)
-    var blueMine by mutableStateOf(false)
-    var blueLine by mutableStateOf("")
-    var blueRec by mutableStateOf<Float?>(null)
-    var blueLevel by mutableStateOf(-90f)
-    var blueBusy by mutableStateOf(false)
-    var blueResult by mutableStateOf("")
-
     val ready: Boolean
         get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed && asrReady && translatorReady
 }
 
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
 interface AppActions {
-    /**
-     * The voices: start, he/ru (choose a voice, arg its name), sample_he/sample_ru (▶, arg the voice), record_me and
-     * stop_me («Мой голос»), and the old probe's hear_he, hear_ru, call0, call1, mute_on, mute_off, level.
-     */
-    fun voice(action: String, arg: String = "") {}
     fun startMic() {}
-    /** «Мой голос» from a ready file (0.23): the system file picker, then the voice is taken from the file. */
-    fun pickVoiceFile() {}
     fun stopSession() {}
     /** «Пробный звонок» (0.26.0): the sources to choose from, read again. */
     fun refreshSim() {}
@@ -232,11 +181,7 @@ interface AppActions {
     fun deleteModel(id: String) {}
     /** Download, stop or delete the language pack. */
     fun speechAction(delete: Boolean = false) {}
-    /** The Russian recognizer for my own speech: download, stop, or delete. */
-    fun ruPackAction(delete: Boolean = false) {}
     fun enPackAction(delete: Boolean = false) {}
-    /** «Сказать» pressed (`down`: a tap or a hold) or let go (a release or a second tap). */
-    fun say(down: Boolean) {}
     /** «💾 Сохранить» after a call: its recording is kept past «Хранить записи». */
     fun keepCall(id: String) {}
     /** «Микрофон» on or off in the call (0.24.5). */
@@ -249,7 +194,6 @@ interface AppActions {
     fun share() {}
     /** Saves the journal to Downloads, no share sheet. */
     fun saveLog() {}
-    fun cleanup() {}
     /** «Очистить журнал»: the journals and debug WAVs go, a new journal begins (asked first on the screen). */
     fun clearLog() {}
     fun nameOf(s: History.Session): String? = null

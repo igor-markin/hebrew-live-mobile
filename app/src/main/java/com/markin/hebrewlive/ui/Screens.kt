@@ -3,7 +3,6 @@ package com.markin.hebrewlive.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,8 +30,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import com.markin.hebrewlive.CallVoice
-import com.markin.hebrewlive.blue.BlueVoice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -324,9 +319,8 @@ fun HistoryScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 private val SECTIONS = listOf(
     Triple("calls", Icons.Phone, "Звонки"),
     Triple("translation", Icons.Translate, "Перевод"),
-    Triple("voices", Icons.Ears, "Голоса"),
     Triple("records", Icons.Mic, "Записи"),
-    Triple("languages", Icons.Layers, "Языки"),
+    Triple("models", Icons.Layers, "Модели перевода"),
     Triple("about", Icons.Doc, "О моделях"),
     Triple("log", Icons.Doc, "Журнал"),
 )
@@ -356,13 +350,10 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
         CallAccessUi.OFF -> "выключен"
     }
     "translation" -> "Иврит и размер текста"
-    "voices" -> if (state.heVoice.isEmpty()) "Каким голосом тебя слышат на иврите и ты собеседника по-русски"
-        else "Тебя слышат: " + voiceLabel(state.heVoice, state.heVoices) + " · ты слышишь: Ж " + voiceLabel(state.ruVoice, state.ruVoices) +
-            " / М " + voiceLabel(state.ruVoiceMale, state.ruVoices)
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
-    "languages" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
-        .let { if (it.isEmpty()) "Наборы языков переводчика: скачать и удалить" else "Скачаны: " + it.joinToString(", ") }
+    "models" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
+        .let { if (it.isEmpty()) "Скачать и удалить модели перевода" else "Скачаны: " + it.joinToString(", ") }
     "about" -> "Название, версия, размер и лицензия каждой модели"
     else -> "Сохранить, отправить или очистить журнал"
 }
@@ -377,9 +368,8 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
             when (route) {
                 "calls" -> CallsBlock(state, actions, go)
                 "translation" -> TranslationBlock(state, actions)
-                "voices" -> VoicesBlock(state, actions)
                 "records" -> RecordsBlock(state, actions)
-                "languages" -> LanguagesBlock(state, actions)
+                "models" -> ModelsBlock(state, actions)
                 "about" -> AboutBlock(state, actions)
                 "log" -> LogBlock(state, actions)
             }
@@ -392,7 +382,6 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
 private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Unit) {
     val p = LocalPalette.current
     SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
-    SpeakerChoice(state, actions)
     SwitchRow("Кружок поверх звонилки", if (state.overlayAllowed) "Из звонилки назад к переводу одним нажатием"
     else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
         if (it && !state.overlayAllowed) actions.requestOverlay()
@@ -409,41 +398,9 @@ private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Uni
     }
 }
 
-/** «Я говорю как 👨/👩» (10.12): the speaker's gender for my own Hebrew forms. */
-@Composable
-private fun SpeakerChoice(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        T("Я говорю как", 16.sp, p.text)
-        T("На иврите о себе: «אני יכול» (мужчина) или «אני יכולה» (женщина)", 13.sp, p.muted, line = 18.sp)
-        SpeakerButtons(state, actions)
-    }
-}
-
-@Composable
-private fun SpeakerButtons(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    watch(state)   // 10.12: without it a tap changed nothing on screen until the page was opened again
-    val chosen = actions.knob("me_chosen") == "true"
-    val me = actions.knob("me")
-    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((key, label) in listOf("m" to "👨 Мужчина", "f" to "👩 Женщина")) {
-            val on = chosen && me == key
-            Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) p.primaryBox else p.bg)
-                .border(if (on) 2.dp else 1.dp, if (on) p.primary else p.outline, RoundedCornerShape(12.dp))
-                .clickable(role = Role.RadioButton) { actions.setKnob("me", key); actions.setKnob("me_chosen", "true") }
-                .semantics { contentDescription = "Я говорю как " + label.substringAfter(' ').lowercase() + if (on) ", выбрано" else "" }
-                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (on) T("✓", 15.sp, p.onPrimaryBox, FontWeight.Bold)
-                T(label, 16.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
-            }
-        }
-    }
-}
-
 /**
  * «Пробный звонок» (0.26.0, Igor 07.12: «функция имитации звонка, чтобы я мог тестировать без реальных звонков»): the
- * other side is a file, everything else works as in a call; what would go into the call plays to me.
+ * other side is a file, everything else works as in a call.
  */
 @Composable
 fun SimScreen(state: AppState, actions: AppActions, back: () -> Unit) {
@@ -452,8 +409,7 @@ fun SimScreen(state: AppState, actions: AppActions, back: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Header("Пробный звонок", back = back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            T("Собеседник — запись или фразы, всё остальное как в звонке: «Перевожу», «Рация», меню. То, что ушло бы " +
-                "собеседнику, звучит у тебя. Лучше в наушниках: динамик слышит микрофон.", 13.sp, p.muted, line = 18.sp,
+            T("Собеседник — запись или файл, всё остальное как в звонке: распознавание, перевод, меню.", 13.sp, p.muted, line = 18.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             if (state.simNote.isNotEmpty()) T(state.simNote, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             if (state.session != null) T("Сейчас идёт перевод: пробный звонок начнётся после него", 14.sp, p.text, line = 20.sp,
@@ -475,119 +431,6 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
         listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
 }
 
-/**
- * The voices in a call (0.22.5, Igor 06.12: «для собеседника я тоже хочу выбирать голос», «надо выбирать голос TTS
- * мною в настройках»): the Hebrew one the other side hears instead of me, the Russian one I hear the other side in.
- * Only the phone's own voices; which is a man's is heard, not written in their names. Each voice has its own ▶, so it is
- * heard before it is chosen (Igor 06.12 14:32: «прослушивание по кнопке play нужно, без переключения в списке»).
- */
-@Composable
-private fun VoicesBlock(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    LaunchedEffect(Unit) { actions.voice("start") }
-    MyVoiceBlock(state, actions)
-    if (state.heVoices.isEmpty() && state.ruVoices.isEmpty()) {
-        T(state.voiceLine.ifEmpty { "Загружаю голоса телефона…" }, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(16.dp))
-        return
-    }
-    T("Все голоса работают без интернета. «Мой голос» и BlueTTS мужские; у голосов телефона пол по названию не виден. " +
-        "Нажми ▶, чтобы послушать, и на строку, чтобы выбрать.", 13.sp, p.muted, line = 18.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    VoiceList("he", "Тебя слышат на иврите", "Этим голосом собеседник слышит твой перевод", state.heVoices, state.heVoice, actions)
-    // 10.12 (Igor: «Добавь ползунок в настройки»): a pick plays the sample at once at the new speed
-    ChoiceRow("Скорость твоего голоса", "Как быстро собеседник слышит твой перевод. После выбора сразу звучит пример",
-        state.voiceSpeed, com.markin.hebrewlive.Core.VOICE_SPEEDS.map { it to speedLabel(it) }) {
-        actions.setPref("voice_speed", it.toString())
-        actions.voice("sample_he", "")
-    }
-    // 0.23.3 (Igor 06.12): a woman's and a man's Russian voice, by the other side's gender as set or heard
-    VoiceList("ru", "Ты слышишь собеседницу по-русски", "Женский голос: перевод собеседницы, и пока пол не ясен",
-        state.ruVoices, state.ruVoice, actions, prefix = "Женский: ")
-    VoiceList("ru", "Ты слышишь собеседника по-русски", "Мужской голос: перевод собеседника-мужчины",
-        state.ruVoices, state.ruVoiceMale, actions, prefix = "Мужской: ", choose = "ru_m")
-    // 0.25.0: an English call (the choice on the call screen)
-    VoiceList("en", "Тебя слышат по-английски", "Этим голосом собеседник слышит тебя, когда в звонке выбран English",
-        state.enVoices, state.enVoice, actions)
-}
-
-/**
- * «Мой голос» (0.23, Igor 06.12: «я записываю чистый звук в настройках … 15 секунд, заготовленный текст», «нужна
- * возможность выбрать файл с предзаписанным голосом»): the text to read, «Записать» with the seconds and the level while
- * it records, «Выбрать файл», and what came of it. The new voice is chosen for the call by itself.
- */
-@Composable
-private fun MyVoiceBlock(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    SectionTitle("Мой голос")
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!state.blueReady) {
-            T(state.blueLine.ifEmpty { "Проверяю модели BlueTTS…" }, 13.sp, p.muted, line = 18.sp)
-            return@Column
-        }
-        T("Собеседник услышит перевод твоим голосом. Запиши себя: в тишине, телефон в руке, читай спокойно " +
-            "${BlueVoice.RECORD_S} секунд. Или выбери готовую запись своего голоса (WAV, MP3, M4A, голосовое).",
-            13.sp, p.muted, line = 18.sp)
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.secondaryBox).padding(12.dp)) {
-            T(BlueVoice.SAMPLE_TEXT, 16.sp, p.onSecondaryBox, line = 22.sp)
-        }
-        val rec = state.blueRec
-        if (rec != null) {
-            T("Запись: ${rec.toInt()} из ${BlueVoice.RECORD_S} с · громкость ${state.blueLevel.toInt()} дБ" +
-                if (state.blueLevel < -45) " · тихо, говори громче" else "", 14.sp, p.text, line = 20.sp)
-            LinearProgressIndicator({ (rec / BlueVoice.RECORD_S).coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = p.primary,
-                trackColor = p.secondaryBox)
-            Btn("Остановить", Modifier.fillMaxWidth(), icon = Icons.Close, minHeight = 48.dp) { actions.voice("stop_me") }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn(if (state.blueMine) "Перезаписать" else "Записать", Modifier.weight(1f), icon = Icons.Mic, minHeight = 48.dp,
-                    size = 15.sp, sidePadding = 6.dp, enabled = !state.blueBusy) { actions.voice("record_me") }
-                Btn("Выбрать файл", Modifier.weight(1f), icon = Icons.Doc, minHeight = 48.dp, size = 15.sp, sidePadding = 6.dp,
-                    container = p.secondaryBox, content = p.onSecondaryBox, enabled = !state.blueBusy) { actions.pickVoiceFile() }
-            }
-        }
-        if (state.blueResult.isNotEmpty()) T(state.blueResult, 14.sp, p.text, line = 20.sp)
-    }
-}
-
-/** «1,0 — как в записи», «1,2 — быстрее». */
-internal fun speedLabel(v: Float): String = "%.1f".format(java.util.Locale("ru"), v) + when {
-    v < 1f -> " — медленнее"
-    v == 1f -> " — обычная"
-    else -> " — быстрее"
-}
-
-/** BlueTTS's «Мой голос» / «BlueTTS · adam», or the phone's «Голос N · code» numbered among the phone's own. */
-private fun voiceLabel(name: String, list: List<String>): String =
-    if (name.startsWith("blue:")) BlueVoice.label(name) else CallVoice.label(name, list.filterNot { it.startsWith("blue:") })
-
-/** One voice per row: a tap on the row chooses it (✓ and «выбран»), ▶ plays a sample in it without choosing. */
-@Composable
-private fun VoiceList(lang: String, title: String, hint: String, list: List<String>, value: String, actions: AppActions,
-                      prefix: String = "", choose: String = lang) {
-    if (list.isEmpty()) return
-    val p = LocalPalette.current
-    SectionTitle(title)
-    T(hint, 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-    for (name in list) {
-        val label = voiceLabel(name, list)
-        val chosen = name == value
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.RadioButton) { actions.voice(choose, name) }
-            .semantics { contentDescription = prefix + label + if (chosen) ", выбран" else "" }
-            .padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { if (chosen) Ico(Icons.Check, p.primary, 22.dp) }
-            T(label + if (chosen) " · выбран" else "", 16.sp, p.text, if (chosen) FontWeight.Medium else FontWeight.Normal,
-                modifier = Modifier.weight(1f))
-            Box(Modifier.size(48.dp).clip(CircleShape).background(p.secondaryBox)
-                .clickable(role = Role.Button) { actions.voice("sample_$lang", name) }
-                .semantics { contentDescription = "Послушать $prefix$label" }, contentAlignment = Alignment.Center) {
-                Ico(Icons.Play, p.onSecondaryBox, 22.dp)
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-}
-
 @Composable
 private fun RecordsBlock(state: AppState, actions: AppActions) {
     SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
@@ -605,18 +448,18 @@ private fun RecordsBlock(state: AppState, actions: AppActions) {
 private inline fun watch(state: AppState) { state.tick }
 
 /**
- * The language sets of the translator (0.20.0, Igor 06.12): Bergamot translates through English, so each language is
- * one set (to and from English), downloaded and deleted here. Memory, space and the English/Russian speech are in
- * «Для отладки» since 0.20.2 (Igor 06.12).
+ * The translation models (0.20.0, Igor 06.12; 0.32.0, Igor 10.12): Bergamot translates through English, so Hebrew to
+ * Russian takes the Hebrew to English draft model, its big final one and English to Russian, downloaded and deleted
+ * here. Memory, space and the English/Russian speech are in «Для отладки» since 0.20.2.
  */
 @Composable
-private fun LanguagesBlock(state: AppState, actions: AppActions) {
+private fun ModelsBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     var deleting by remember { mutableStateOf<LangPack?>(null) }
     watch(state)
-    SectionTitle("Наборы языков переводчика")
-    T("Переводчик Firefox (Bergamot) переводит через английский: с иврита на русский нужны оба набора. " +
-        "Наборы скачиваются с сервера Mozilla", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    T("Иврит переводится через английский, в два шага: с иврита на английский и с английского на русский. " +
+        "Черновик на экране пишет малая модель, чистовик — большая. Модели Mozilla скачиваются с сервера Mozilla, " +
+        "большая — с зеркала приложения.", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     for (lp in LangPacks.ALL) {
         val ui = state.models[lp.lang] ?: ModelUi("", null, null, false)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -629,11 +472,15 @@ private fun LanguagesBlock(state: AppState, actions: AppActions) {
             }
         }
     }
-    HeModelBlock(state, actions)
+    watch(state)
+    // Igor 08.12: the translator on several cores; which is best in a call shows the journal (mt_threads)
+    ChoiceRow("Ядер для перевода", "Больше ядер: перевод быстрее, но может мешать распознаванию. Меняется со следующей фразы.",
+        actions.knob("mt_threads"), listOf("1" to "1", "2" to "2", "4" to "4")) { actions.setKnob("mt_threads", it) }
     deleting?.let { lp ->
         AlertDialog(onDismissRequest = { deleting = null },
-            title = { Text("Удалить набор «${lp.label}»?") },
-            text = { Text("Файлы удалятся с телефона (${Core.mb(lp.size)}). Без набора перевод с этим языком не работает. Скачать его можно снова.") },
+            title = { Text("Удалить модель «${lp.label}»?") },
+            text = { Text("Файлы удалятся с телефона (${Core.mb(lp.size)}). " +
+                "Без неё перевод звонка не работает. Скачать её можно снова.") },
             confirmButton = { TextButton({ deleting = null; actions.deleteModel(lp.lang) }) { Text("Удалить") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Оставить") } })
     }
@@ -644,8 +491,6 @@ private fun LanguagesBlock(state: AppState, actions: AppActions) {
 private fun AboutBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     watch(state)
-    // the phone's voices load here too, so the chosen Google voices show (0.26.4)
-    LaunchedEffect(Unit) { actions.voice("start") }
     for (m in state.about) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         T(m.purpose, 16.sp, p.text, FontWeight.Medium)
         T(m.name, 14.sp, p.text, line = 20.sp)
@@ -655,28 +500,6 @@ private fun AboutBlock(state: AppState, actions: AppActions) {
         T("Лицензия: ${m.license}", 13.sp, p.muted, line = 18.sp)
         T("Состояние: ${m.status}", 13.sp, p.muted, line = 18.sp)
     }
-}
-
-/**
- * Igor 08.12: Hebrew to English by Mozilla's tiny model or by OPUS-MT big, switched here; the choice holds from the
- * next translation call, also during a call, and goes to the journal (`he_model`). The big set downloads in the list
- * above; until it is here only the fast model is offered.
- */
-@Composable
-private fun HeModelBlock(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    watch(state)
-    SectionTitle("Модель для иврита")
-    val big = LangPacks.HE_BIG
-    if (big == null || state.models[big.lang]?.ready != true) {
-        T(if (big == null) "Сейчас переводит быстрая модель Mozilla. Точная (OPUS-MT big) готовится и появится здесь."
-            else "Сейчас переводит быстрая модель Mozilla. Чтобы выбрать точную, скачай набор «${big.label}» выше.",
-            13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        return
-    }
-    // Igor 08.12: the translator on several cores; which is best in a call shows the journal (mt_threads)
-    ChoiceRow("Ядер для перевода", "Больше ядер: перевод быстрее, но может мешать распознаванию. Меняется со следующей фразы.",
-        actions.knob("mt_threads"), listOf("1" to "1", "2" to "2", "4" to "4")) { actions.setKnob("mt_threads", it) }
 }
 
 /** «Сохранить журнал»: straight to Downloads/Hebrew Live; «Отправить» adds the share sheet. */
@@ -754,15 +577,6 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             else "Всё работает на телефоне, звук никуда не уходит. ${steps(left)}.", 15.sp, p.muted, line = 22.sp)
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
-            // 10.12 (Igor gives the app to Olya): my own Hebrew forms («אני יכול» / «אני יכולה») follow who speaks
-            watch(state)
-            val chosen = actions.knob("me_chosen") == "true"
-            val woman = actions.knob("me") == "f"
-            Step(if (chosen) StepState.DONE else StepState.TODO, "Ты говоришь как",
-                if (chosen) (if (woman) "👩 Женщина" else "👨 Мужчина") + ": так перевод на иврит говорит о тебе"
-                else "Перевод на иврит говорит о тебе в мужском или женском роде") {
-                SpeakerButtons(state, actions)
-            }
             Step(if (state.micAllowed) StepState.DONE else StepState.TODO, "Микрофон", if (state.micAllowed) "Разрешено" else "Нужно для перевода разговора рядом") {
                 if (!state.micAllowed) LinkBtn("Разрешить") { actions.requestMic() }
             }
@@ -842,21 +656,6 @@ private fun PackBlock(state: AppState, actions: AppActions) {
     }
 }
 
-/** The Russian recognizer for my own speech in a call (0.22): its state, progress and button. */
-@Composable
-private fun RuPackBlock(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        T("Распознавание твоей речи (русский)", 16.sp, p.text, FontWeight.Medium)
-        T(state.ruPack.line, 14.sp, p.muted, line = 20.sp)
-        state.ruPack.progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth(), color = p.primary, trackColor = p.secondaryBox) }
-        state.ruPack.action?.let { label ->
-            if (label == "Удалить") Btn(label, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.ruPackAction(delete = true) }
-            else Btn(label, minHeight = 48.dp) { actions.ruPackAction() }
-        }
-    }
-}
-
 /** The other side's English recognizer (0.25.0): its state, progress and button. */
 @Composable
 private fun EnPackBlock(state: AppState, actions: AppActions) {
@@ -873,49 +672,6 @@ private fun EnPackBlock(state: AppState, actions: AppActions) {
 }
 
 // ---------------------------------------------------------------- Для отладки
-
-/**
- * «Голос в звонок» (0.21.0 probe, Igor 06.12): the phone's Hebrew and Russian voices, each heard by Igor alone, and
- * the Hebrew test phrase played into a running call two ways, with the microphone muted or not.
- */
-@Composable
-private fun VoiceProbe(state: AppState, actions: AppActions) {
-    val p = LocalPalette.current
-    LaunchedEffect(Unit) { actions.voice("start") }
-    SectionTitle("Голос в звонок (проба)")
-    T(state.voiceLine.ifEmpty { "Загружаю голоса…" } + "\nВо время звонка: «В звонок» говорит собеседнику фразу на иврите. " +
-        "Спроси, слышит ли он её и слышит ли тебя, когда микрофон выключен. «Через приложение»: собеседник " +
-        "слышит только «В звонок», тебя не слышит, а приложение слышит тебя.", 13.sp, p.muted, line = 18.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    if (state.heVoices.isNotEmpty()) ChoiceRow("Голос иврита", null, state.heVoice, state.heVoices.map { it to it }) { actions.voice("he", it) }
-    if (state.ruVoices.isNotEmpty()) ChoiceRow("Голос русского", null, state.ruVoice, state.ruVoices.map { it to it }) { actions.voice("ru", it) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val b = Modifier.weight(1f)
-            Btn("Послушать иврит", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("hear_he") }
-            Btn("Послушать русский", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("hear_ru") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val b = Modifier.weight(1f)
-            Btn("В звонок 1", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("call0") }
-            Btn("В звонок 2", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("call1") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val b = Modifier.weight(1f)
-            Btn("Выкл. мой микрофон", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("mute_on") }
-            Btn("Вкл. микрофон", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("mute_off") }
-        }
-        // 0.21.1: muting silences the app too (Pixel 06.12, -120 dBFS), so the call goes through the app instead
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val b = Modifier.weight(1f)
-            Btn("Через приложение: трубка", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("redirect_on") }
-            Btn("Через приложение: динамик", b, minHeight = 48.dp, size = 14.sp, sidePadding = 6.dp) { actions.voice("redirect_speaker") }
-        }
-        Btn("Звонок как обычно", Modifier.fillMaxWidth(), minHeight = 48.dp, size = 14.sp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("redirect_off") }
-        Btn("Уровень моего микрофона", Modifier.fillMaxWidth(), minHeight = 48.dp, size = 14.sp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.voice("level") }
-        if (state.voiceResult.isNotEmpty()) T(state.voiceResult, 13.sp, p.text, line = 18.sp)
-    }
-}
 
 @Composable
 fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
@@ -937,14 +693,8 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
             }
             SectionTitle("Место")
             if (state.modelsLine.isNotEmpty()) T(state.modelsLine, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
-            if (state.oldBytes > 0) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T(state.oldLine, 14.sp, p.muted)
-                Btn("Удалить старые модели", icon = Icons.Trash, minHeight = 48.dp, container = p.secondaryBox, content = p.onSecondaryBox) { actions.cleanup() }
-            }
             PackBlock(state, actions)
-            RuPackBlock(state, actions)
             EnPackBlock(state, actions)
-            VoiceProbe(state, actions)
             SectionTitle("Проверки")
             for ((name, title, hint) in listOf(
                 Triple("weekdays", "Дни недели", "День, которого нет в иврите, исправляется"),
@@ -952,8 +702,6 @@ fun DebugScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 Triple("menu", "Меню «нажмите»", "Исправляет «нажмите 2» в голосовых меню"),
                 // Igor 08.12: only final translations on screen, drafts behind this switch
                 Triple("drafts", "Черновой перевод", "Перевод по ходу фразы, до чистовика"),
-                // Igor 10.12: «озвучку на русском пока отключи, но не удаляй, в UI не выводи, только в отладке»
-                Triple("say_to_me", "Русская озвучка собеседника", "Чистовик собеседника голосом по-русски, пока включена «Сказать»"),
             )) {
                 val on = actions.knob(name) == "true"
                 SwitchRow(title, hint, on) { actions.setKnob(name, it.toString()) }

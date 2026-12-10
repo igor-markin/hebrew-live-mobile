@@ -8,6 +8,14 @@ interface RawModel {
      * "he", "ru" or "en". Null: no translator, or no language set for that way.
      */
     fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String?
+    /**
+     * The same call for the final text of a sentence (Igor 10.12: «Черновик мини модель. Чистовик модель побольше»): the
+     * bigger Hebrew model when it is loaded, else the draft's. The default is the draft's.
+     */
+    fun finalChunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
+        chunk(text, forced, close, upto, from, to)
+    /** The final text comes from another model than the draft: a draft that covered the whole sentence is not the final one. */
+    val finalDiffers: Boolean get() = false
     /** One line about the last call for the journal: stop reason, words, time. */
     fun lastCallInfo(): Map<String, Any?>
 }
@@ -28,15 +36,18 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
     /** The genders of this speech now ([Gender]); `onSpeaker` gets the speaker's gender when a sentence shows it. */
     @Volatile var genders: () -> Genders = { Genders() }
     @Volatile var onSpeaker: (String) -> Unit = {}
+    /** The final pass uses a bigger model than the drafts ([RawModel.finalDiffers]). */
+    val finalDiffers: Boolean get() = model.finalDiffers
 
     /**
      * `text`: the open sentence's Hebrew; `forced`: its translation shown so far; `pairs`: not used (the translator
      * takes no context, kept for the callers); `close`: the sentence is over, translate to the end; `maxNew`: at most
-     * this many new words; `upto`: the call may cover the first `upto` words of `text`; `frontier`: not used.
+     * this many new words; `upto`: the call may cover the first `upto` words of `text`; `frontier`: not used;
+     * `final`: the final text, by the bigger model (the drafts of the live screen come from the small one).
      */
     @Suppress("UNUSED_PARAMETER")
     fun generate(text: String, forced: String, pairs: List<Pair<String, String>>, close: Boolean = false, maxNew: Int? = null,
-                 why: String = "", frontier: Int? = null, upto: Int? = null, from: String = "he"): ClauseResult {
+                 why: String = "", frontier: Int? = null, upto: Int? = null, from: String = "he", final: Boolean = false): ClauseResult {
         // English (0.25.0): straight to Russian; the Hebrew rules (dictated digits, greetings, genders) are Hebrew's
         if (from != "he") return run(text, forced, close, maxNew, why, upto, from, "ru")
         // A dictated number (a phone, a card, a code): digits as heard, not the translator's guess (Pixel 28.11: a model
@@ -49,7 +60,7 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
                 return ClauseResult(all.drop(shown.size), "end", null, 0)
             }
         }
-        var result = run(text, forced, close, maxNew, why, upto, "he", "ru")
+        var result = run(text, forced, close, maxNew, why, upto, "he", "ru", final)
         val greeted = LiveText.greetingWords(text, result.words)
         if (greeted !== result.words) result = ClauseResult(greeted, result.stop, result.endMark, result.tokens)
         return gendered(text, forced, result, why)
@@ -77,11 +88,14 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
     fun translateEnglish(text: String, why: String = "english"): ClauseResult =
         run(text, "", close = true, maxNew = null, why = why, upto = null, from = "en", to = "ru")
 
-    /** One whole sentence of a call's transcript from `from` to `to` ("he", "ru", "en"); `pairs` not used. */
+    /**
+     * One whole sentence of a call's transcript from `from` to `to` ("he", "ru", "en"); `pairs` not used. The text of
+     * a finished call is a final text: the bigger Hebrew model.
+     */
     @Suppress("UNUSED_PARAMETER")
     fun translateSentence(text: String, from: String, to: String, pairs: List<Pair<String, String>>, why: String = "transcript"): ClauseResult {
-        if (from == "he" && to == "ru") return generate(text, "", emptyList(), close = true, why = why)
-        return run(text, "", close = true, maxNew = null, why = why, upto = null, from = from, to = to)
+        if (from == "he" && to == "ru") return generate(text, "", emptyList(), close = true, why = why, final = true)
+        return run(text, "", close = true, maxNew = null, why = why, upto = null, from = from, to = to, final = true)
     }
 
     private fun words(text: String) = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -89,10 +103,10 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
     private fun bare(word: String) = word.trim { !it.isLetterOrDigit() }
 
     private fun run(text: String, forced: String, close: Boolean, maxNew: Int?, why: String, upto: Int?,
-                    from: String, to: String): ClauseResult {
+                    from: String, to: String, final: Boolean = false): ClauseResult {
         val began = System.nanoTime()
         if (cancelled()) return ClauseResult(emptyList(), "cancel")
-        val out = model.chunk(text, forced, close, upto, from, to)
+        val out = if (final) model.finalChunk(text, forced, close, upto, from, to) else model.chunk(text, forced, close, upto, from, to)
         var result = when {
             out == null -> ClauseResult(emptyList(), "error")
             close || upto == null -> ClauseResult(words(out), "end")
@@ -101,7 +115,7 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
         if (maxNew != null && result.words.size > maxNew) result = ClauseResult(result.words.take(maxNew), "cap")
         trace(mapOf("ev" to "mt", "why" to why, "close" to close, "he" to text, "forced" to forced, "out" to out,
             "words" to result.words.joinToString(" "), "stop" to result.stop, "from" to from, "to" to to, "upto" to upto,
-            "max_new" to maxNew, "ms" to (System.nanoTime() - began) / 1e6) + model.lastCallInfo())
+            "max_new" to maxNew, "final" to final, "ms" to (System.nanoTime() - began) / 1e6) + model.lastCallInfo())
         return result
     }
 }

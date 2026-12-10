@@ -30,8 +30,6 @@ class MainActivity : ComponentActivity() {
         afterMic = null
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { core.refreshAll() }
-    /** «Выбрать файл» of «Мой голос» (0.23): any file; BlueVoice tells sound from a BlueTTS voice file. */
-    private val voiceFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { core.importVoice(it) } }
 
     private val actions = object : AppActions by App.core {
         override fun requestMic() {
@@ -45,19 +43,6 @@ class MainActivity : ComponentActivity() {
                 afterMic = { core.startMic() }
                 micPermission.launch(Manifest.permission.RECORD_AUDIO)
             }
-        }
-
-        override fun voice(action: String, arg: String) {
-            // the recording of «Мой голос» needs the microphone
-            if (action == "record_me" && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                afterMic = { core.voice(action, arg) }
-                micPermission.launch(Manifest.permission.RECORD_AUDIO)
-            } else core.voice(action, arg)
-        }
-
-        override fun pickVoiceFile() {
-            runCatching { voiceFile.launch(arrayOf("audio/*", "video/*", "application/json", "application/octet-stream", "text/plain")) }
-                .onFailure { core.state.blueResult = "Не открылся выбор файла: ${it.message}" }
         }
 
         override fun requestCallLog() = permission.launch(Manifest.permission.READ_CALL_LOG)
@@ -129,14 +114,6 @@ class MainActivity : ComponentActivity() {
         }
         setContent { HebrewLiveApp(core.state, actions, start) }
         CallService.update(this)
-    }
-
-    /** 0.26.0 (T-497): keys the app gets while in front during a call or a sim (a headset's buttons); not consumed. */
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (core.state.session?.kind == "call" && event.repeatCount == 0)
-            Trace.event("key_app", "code" to event.keyCode, "name" to android.view.KeyEvent.keyCodeToString(event.keyCode),
-                "action" to event.action, "device" to event.device?.name, "source" to event.source)
-        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {

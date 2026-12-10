@@ -7,18 +7,14 @@ import com.markin.hebrewlive.shell.ShellLink
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/** True while the phone is in a call: MODE_IN_CALL, or MODE_CALL_REDIRECT (5) on builds that still report it. */
+fun inCall(mode: Int): Boolean = mode == android.media.AudioManager.MODE_IN_CALL || mode == 5
+
 /**
  * App side of call audio: the app's own shell process ([ShellLink], started over Wireless debugging) and its
  * [ICallAudio] binder. No Shizuku.
  */
 class CallAudio(private val context: Context) {
-    companion object {
-        /** Sources of my own voice, in the order tried ([openMine]). */
-        val MINE_SOURCES = listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-        )
-    }
-
     enum class State { NOT_PAIRED, OFF, STARTING, READY }
 
     @Volatile var lastError: String = ""
@@ -101,31 +97,6 @@ class CallAudio(private val context: Context) {
         }
     }
 
-    /**
-     * My own voice from the microphone during a call through the app (0.22, [MyVoice]), from the first source of
-     * [MINE_SOURCES] after `after` that opens. Pixel 06.12 13:26: VOICE_COMMUNICATION gave only zeros in
-     * MODE_CALL_REDIRECT, VOICE_RECOGNITION −29 dBFS (12:53). Null with [lastError] when none opens.
-     */
-    fun openMine(after: Int? = null): CallStream? {
-        val s = service ?: run {
-            lastError = "нет служебного процесса"
-            return null
-        }
-        val from = after?.let { MINE_SOURCES.indexOf(it) + 1 } ?: 0
-        return try {
-            for (source in MINE_SOURCES.drop(from)) {
-                val fd = s.startMine(source)
-                if (fd != null) return CallStream(s, fd, source, slot = 2)
-                lastError = s.info()
-            }
-            if (from >= MINE_SOURCES.size) lastError = "других источников нет"
-            null
-        } catch (e: Throwable) {
-            lastError = "$e (старый служебный процесс?)"
-            null
-        }
-    }
-
     /** Presses one digit in the call through the dialer in front: true when the key went out (not that it was heard). */
     fun key(digit: Char): Boolean {
         val code = when (digit) {
@@ -143,12 +114,18 @@ class CallAudio(private val context: Context) {
         }
     }
 
+    /** Mutes or unmutes the phone's microphone in the shell process (without Telecom): the state after, or why not. */
+    fun micMute(on: Boolean): String {
+        val s = service ?: return "нет служебного процесса"
+        val out = runCatching { s.micMute(on) }.getOrElse { "binder: ${it.message}" }
+        Trace.event("call_mic_mute", "on" to on, "result" to out)
+        return out
+    }
+
     val isConnected: Boolean get() = service != null
 
     /** `getevent` of `ms` in the shell process (0.26.0), or null without one (an older one has no such call). */
     fun captureProbe(ms: Int): String? = runCatching { service?.captureProbe(ms) }.getOrElse { "error: $it" }
-
-    fun inputEvents(ms: Int): String? = runCatching { service?.inputEvents(ms) }.getOrNull()
 
     /** Asks the shell to let [CallWatch] follow calls: Telecom binds it from the next call on. */
     private fun allowCallControl(s: ICallAudio) {
@@ -169,9 +146,6 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
         get() = when (source) {
             MediaRecorder.AudioSource.VOICE_DOWNLINK -> "звонок, голос собеседника"
             MediaRecorder.AudioSource.VOICE_UPLINK -> "звонок, мой голос"
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "мой микрофон (связь)"
-            MediaRecorder.AudioSource.VOICE_RECOGNITION -> "мой микрофон (распознавание)"
-            MediaRecorder.AudioSource.MIC -> "мой микрофон"
             else -> "звонок, обе стороны"
         }
 
@@ -213,11 +187,7 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
             closed = true
         }
         try {
-            when (slot) {
-                1 -> service.stopSecond()
-                2 -> service.stopMine()
-                else -> service.stop()
-            }
+            if (slot == 1) service.stopSecond() else service.stop()
         } catch (_: Throwable) {
         }
         try {

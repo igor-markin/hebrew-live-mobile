@@ -73,7 +73,7 @@ object TranslatorText {
     }
 
     /** The Hebrew a translator call gets. */
-    fun hebrew(text: String): String {
+    fun hebrew(text: String, big: Boolean = false): String {
         if (text.isBlank()) return text
         val said = SAID_PLAINER.fold(text) { t, (re, to) -> re.replace(t, to) }
         val tokens = TWELVE.replace(said) { it.groupValues[1] + "שתים" }.split(" ")
@@ -106,9 +106,9 @@ object TranslatorText {
         }
         // OPUS-MT big (0.29.2, call of 08.12 16:05): «לקבלת שירות בוואטסאפ לחצו 1» went «For service on WhatsApp press 1» →
         // «За услуга в WhatsApp press 1», with a comma before «לחצו» «Для обслуживания в WhatsApp, нажмите 1» (and
-        // «Для беседы с представителем службы нажмите 4»); checked with bergamot 0.4.5. Only for the big model: the
-        // small one's menus were measured without it.
-        if (LiveSettings.heModel == "big") for (k in 1 until out.size) {
+        // «Для беседы с представителем службы нажмите 4»); checked with bergamot 0.4.5. Only for the big model (the
+        // final text): the small one's menus were measured without it.
+        if (big) for (k in 1 until out.size) {
             val before = split(out[k - 1])
             if (split(out[k]).core == "לחצו" && before.core.isNotEmpty() && before.tail.isEmpty() && before.core !in PRESS_LEAD &&
                 out.getOrNull(k + 1)?.let { split(it).core.all { c -> c.isDigit() || c in "*#" } && split(it).core.isNotEmpty() } == true)

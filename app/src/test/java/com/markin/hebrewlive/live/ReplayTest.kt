@@ -26,6 +26,9 @@ class ReplayTest {
         val model = object : RawModel {
             override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
                 translator.chunk(text, forced, close, upto, from, to)
+            override fun finalChunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
+                translator.chunk(text, forced, close, upto, from, to, final = true)
+            override val finalDiffers: Boolean get() = translator.hasBig
             override fun lastCallInfo(): Map<String, Any?> = translator.lastStats.let {
                 mapOf("stop" to it.stop, "tokens" to it.tokens, "gen_ms" to it.genMs) + translator.info()
             }

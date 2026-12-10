@@ -10,7 +10,6 @@ object LiveText {
     val PUNCTUATION = Regex("[.,?!…:;]+")
     /** Not a dash: «— 80» starts a word group. */
     val PUNCTUATION_WORD = Regex("[.,?!…:;»\"”)\\]]+")
-    val SENTENCE_END = Regex("[.?!…]")
     private val QUOTE_DOT = Regex("(?<!\\.)\\.(»+)(\\.?)$")
     const val EDGE = ".,?!…:;«»\"”()[]—–-"
     private val WORD = Regex("[\\p{L}\\p{N}_]+")
