@@ -543,6 +543,7 @@ class CallAudioService() : ICallAudio.Stub() {
 
     private fun stopRelayLocked() {
         val t = Timer()
+        relayEndSteps = "не закончил"   // a relay that outlives the join leaves no old numbers
         relayOn = false
         // wakes a read() that waits for a downlink that no longer comes
         runCatching { relayRecord?.stop() }

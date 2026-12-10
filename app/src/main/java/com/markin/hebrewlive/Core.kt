@@ -1013,7 +1013,32 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         Trace.event("say_done", "ok" to ok, "why" to why)
         if (!ok && why != "сказано") state.mineLine = "Не отправлено: $why"
         state.say = "ending"
-        thread(name = "my-voice-off") { runCatching { myVoice.set(MyVoice.Mode.OFF) }.onFailure { Trace.error("my_voice_off", it) } }
+        thread(name = "my-voice-off") {
+            waitOtherQuiet()
+            runCatching { myVoice.set(MyVoice.Mode.OFF) }.onFailure { Trace.error("my_voice_off", it) }
+        }
+    }
+
+    /**
+     * Android stops the other side's sound for about 2 s while the call goes back from the redirect (10.12 13:26:
+     * three of three, even when setMode returned in 1 ms). The way back waits for the other side's pause, so the loss
+     * falls on silence more often: [OTHER_QUIET_MS] below [OTHER_QUIET_DB], at most [SAY_RETURN_MAX_MS]. Not in a sim
+     * call, which has no redirect.
+     */
+    private fun waitOtherQuiet() {
+        if (Sim.on) return
+        val start = SystemClock.elapsedRealtime()
+        var quietSince = start
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            if (engine.levelDb > OTHER_QUIET_DB) quietSince = now
+            val quiet = now - quietSince >= OTHER_QUIET_MS
+            if (quiet || now - start >= SAY_RETURN_MAX_MS) {
+                Trace.event("say_return_wait", "ms" to now - start, "quiet" to quiet, "db" to engine.levelDb)
+                return
+            }
+            Thread.sleep(50)
+        }
     }
 
     private fun sayFailed(why: String) {
@@ -2359,6 +2384,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         /** The longest a phrase may take to go out before «Сказать» gives the call back anyway. */
         const val SAY_STUCK_MS = 45_000L
         /** Switches kept in the app's preferences, not in LiveSettings. */
+        /** The way back from «Сказать» waits for the other side this quiet (dBFS of 100 ms) this long, at most 3 s. */
+        const val OTHER_QUIET_DB = -45.0
+        const val OTHER_QUIET_MS = 600L
+        const val SAY_RETURN_MAX_MS = 3000L
         val VOICE_SPEEDS = listOf(0.9f, 1f, 1.1f, 1.2f, 1.3f, 1.4f)
         val PREF_KNOBS = setOf("debug_wav", "say_to_me", "me_chosen")
         /** A menu item heard again sooner than this is the same round (the ASR's second pass, an echo), not said again. */
