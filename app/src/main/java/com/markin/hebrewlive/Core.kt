@@ -300,6 +300,15 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
 
     // ---------- settings ----------
 
+    /** My voice's speed for the call, BlueTTS and the phone's alike, and for ▶; kept within [VOICE_SPEEDS]. */
+    private fun speedTo(v: Float): Float {
+        val s = v.coerceIn(VOICE_SPEEDS.first(), VOICE_SPEEDS.last())
+        state.voiceSpeed = s
+        callVoice.speed = s
+        blue.speed = s
+        return s
+    }
+
     private fun readPrefs() {
         state.autostart = prefs.getBoolean("autostart", true)
         state.overlayOn = prefs.getBoolean("overlay", true)
@@ -308,6 +317,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         state.showHebrew = prefs.getBoolean("show_hebrew", true)
         state.textSize = prefs.getString("text_size", "large") ?: "large"
         state.heVoice = prefs.getString("voice_he", "") ?: ""
+        speedTo(prefs.getFloat("voice_speed", 1f))
         // a new key (0.23.3): the old single choice gives way to the woman's voice Igor chose, star02
         state.ruVoice = prefs.getString("voice_ru_f", "") ?: ""
         state.ruVoiceMale = prefs.getString("voice_ru_m", "") ?: ""
@@ -337,6 +347,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             "voice_ru_f" -> { prefs.edit().putString(name, value).apply(); state.ruVoice = value; refreshAbout() }
             "voice_ru_m" -> { prefs.edit().putString(name, value).apply(); state.ruVoiceMale = value; refreshAbout() }
             "voice_en" -> { prefs.edit().putString(name, value).apply(); state.enVoice = value; myVoice.enVoice = value }
+            "voice_speed" -> value.toFloatOrNull()?.let { prefs.edit().putFloat(name, speedTo(it)).apply() }
         }
         state.tick++
     }
@@ -2348,6 +2359,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         /** The longest a phrase may take to go out before «Сказать» gives the call back anyway. */
         const val SAY_STUCK_MS = 45_000L
         /** Switches kept in the app's preferences, not in LiveSettings. */
+        val VOICE_SPEEDS = listOf(0.9f, 1f, 1.1f, 1.2f, 1.3f, 1.4f)
         val PREF_KNOBS = setOf("debug_wav", "say_to_me", "me_chosen")
         /** A menu item heard again sooner than this is the same round (the ASR's second pass, an echo), not said again. */
         const val MENU_REPEAT_MS = 30_000L

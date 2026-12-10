@@ -28,6 +28,8 @@ fun inCall(mode: Int): Boolean = mode == android.media.AudioManager.MODE_IN_CALL
  */
 class CallVoice(private val context: Context) {
     @Volatile private var tts: TextToSpeech? = null
+    /** How fast my voice goes into the call and plays at ▶ of a Hebrew voice (10.12), 1 the phone's own pace. */
+    @Volatile var speed = 1f
     @Volatile var ready = false
         private set
     @Volatile var line = "Голоса ещё не загружены"
@@ -75,6 +77,7 @@ class CallVoice(private val context: Context) {
     fun hear(text: String, voice: String) {
         val t = tts ?: return
         t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it }
+        t.setSpeechRate(if (text == SAMPLE_HE || text == PROBE_HE || text == SAMPLE_EN) speed else 1f)
         t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hear")
     }
 
@@ -87,6 +90,7 @@ class CallVoice(private val context: Context) {
         val s = ShellLink.service?.takeIf { it.asBinder().pingBinder() }
         if (s == null && !Sim.on) return "нет служебного процесса"
         t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it } ?: return "нет голоса $voice"
+        t.setSpeechRate(speed)
         val file = File(context.cacheDir, "call-voice.wav")
         file.delete()
         val t0 = System.nanoTime()

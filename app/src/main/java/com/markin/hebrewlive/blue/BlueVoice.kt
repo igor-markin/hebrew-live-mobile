@@ -44,6 +44,8 @@ class BlueVoice(private val context: Context) {
     private val meWav = File(dir, "me.wav")
 
     @Volatile private var tts: BlueTts? = null
+    /** How fast my voice speaks, 1 as recorded (Igor 10.12: «Добавь ползунок в настройки»). */
+    @Volatile var speed = 1f
     private val voices = HashMap<String, BlueTts.Voice>()
 
     fun isReady(): Boolean = REQUIRED.all { File(dir, it).isFile }
@@ -82,11 +84,11 @@ class BlueVoice(private val context: Context) {
         val e = engine()
         val v = voice(name)
         val target = when (other) { "f" -> 2; "m" -> 1; else -> 0 }
-        val r = e.synthesize(text, v, speaker = 1, target = target)
+        val r = e.synthesize(text, v, speed = speed, speaker = 1, target = target)
         val pcm = toPcm(resample(r.wav, e.sampleRate, CALL_RATE))
         val info = "g2p ${r.g2pMs} мс, модель ${r.modelMs} мс, звук ${"%.1f".format(r.wav.size / e.sampleRate.toFloat())} с"
         Trace.event("blue_say", "voice" to name, "text" to text, "ipa" to r.ipa.joinToString(" | "), "g2p_ms" to r.g2pMs,
-            "model_ms" to r.modelMs, "audio_s" to r.wav.size / e.sampleRate.toFloat(), "other" to other)
+            "model_ms" to r.modelMs, "speed" to speed, "audio_s" to r.wav.size / e.sampleRate.toFloat(), "other" to other)
         return pcm to info
     }
 
