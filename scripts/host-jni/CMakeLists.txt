@@ -25,12 +25,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
   add_compile_definitions(ARM FMA SSE)
 endif()
 if(APPLE)
-  # The macOS SDK (27.2) breaks the engine's sources in three places:
+  # The macOS SDK (27.2) breaks the engine's sources in two places (each checked on a Mac by building without it):
   # - zlib's zutil.h defines fdopen as NULL for macOS unless fdopen is already a macro, clashing with <stdio.h>;
-  # - some sources call fenv.h functions without including it;
   # - newer Apple clang errors on variable-length arrays in C++ (handled after add_subdirectory below).
   add_compile_definitions(fdopen=fdopen)
-  add_compile_options(-include fenv.h)
 endif()
 add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
 if(APPLE)

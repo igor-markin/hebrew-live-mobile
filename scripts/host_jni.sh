@@ -23,7 +23,7 @@ fi
 # A JDK for the JNI headers: JAVA_HOME, else macOS's java_home, else Android Studio's bundled one.
 if [ -z "${JAVA_HOME:-}" ]; then
     for JDK in "$(/usr/libexec/java_home 2>/dev/null || true)" \
-               "/Applications/Android Studio.app/Contents/jbr/Contents/Home" "$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
+               "/Applications/Android Studio.app/Contents/jbr/Contents/Home" $(ls -d "$HOME"/Library/Java/JavaVirtualMachines/*/Contents/Home 2>/dev/null) "$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
         if [ -n "$JDK" ] && [ -f "$JDK/include/jni.h" ]; then export JAVA_HOME="$JDK"; break; fi
     done
 fi
