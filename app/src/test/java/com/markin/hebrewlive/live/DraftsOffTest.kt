@@ -105,6 +105,18 @@ class DraftsOffTest {
         assertTrue(shown.any { it.ru.isNotEmpty() && !it.closed })
     }
 
+    /** 10.12 13:06: with drafts on, a card grew for 14 s; since 0.31.7 the cut is the same with drafts. */
+    @Test fun withDraftsALongPhraseIsCutToo() {
+        LiveSettings.drafts = true
+        val (cards, _) = run("כלב חתול סוס פרה עז גמל, דג ציפור.", 1.0)
+        assertEquals(cards.map { it.hebrewText() }.toString(), 2, cards.size)
+        assertEquals("clause", cards[0].reason)
+        LiveSettings.drafts = true
+        val (long, _) = run("א1 א2 א3 א4 א5 א6 א7 א8 א9 א10 א11", 1.0)
+        assertTrue(long.size >= 2)
+        assertEquals("length", long[0].reason)
+    }
+
     @Test fun aMenuItemIsNotCutAtItsCommas() {
         val (cards, _) = run("למעבר למכבי אסתטיקה, רשת מרפאות האסתטיקה המובילה מבית מכבי, הקישו שש.", .7)
         assertEquals(cards.map { it.hebrewText() }.toString(), 1, cards.size)

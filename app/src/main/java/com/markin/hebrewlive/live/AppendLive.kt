@@ -320,8 +320,9 @@ class AppendLive(
             if (c.button || LiveText.SENTENCE.containsMatchIn(word.text)) {
                 c.closing = true
                 c.reason = "sentence"
-            } else if (!LiveSettings.drafts && c.lang == "he") {
-                // no drafts: a long phrase is cut at a comma after SPLIT_AT s of speech, and at SPLIT_MAX s anyway
+            } else if (c.lang == "he") {
+                // a long phrase is cut at a comma after SPLIT_AT s of speech, and at SPLIT_MAX s anyway; with drafts too
+                // since 0.31.7 (10.12 13:06: with drafts on, a card grew for 14 s and closed 4 s after the words)
                 val s = c.speechSeconds()
                 if (s >= LiveSettings.SPLIT_MAX || s >= LiveSettings.SPLIT_AT && LiveText.CLAUSE.containsMatchIn(word.text) && !menuItem(c)) {
                     c.closing = true
@@ -350,8 +351,8 @@ class AppendLive(
     private fun chunk(final: Boolean, reason: String?, pause: Boolean) {
         val c = card
         if (final && c != null && !c.closing) {
-            // no drafts: after SPLIT_AT s of speech a pause ends the card at once
-            val long = !LiveSettings.drafts && c.speechSeconds() >= LiveSettings.SPLIT_AT
+            // after SPLIT_AT s of speech a pause ends the card at once (with drafts too since 0.31.7)
+            val long = c.speechSeconds() >= LiveSettings.SPLIT_AT
             if (pause && reason == "silence" && join > 0 && c.words.isNotEmpty() && !long) {
                 c.held = true
             } else {
