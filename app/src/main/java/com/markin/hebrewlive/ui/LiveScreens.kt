@@ -379,11 +379,16 @@ fun CallControls(state: AppState, actions: AppActions) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SayButton(state, actions, Modifier.weight(3f))
+            // a sim call has no dialer and no other side to hang up: it ends here (10.12, Igor: «невозможно остановить
+            // пробный звонок» — the new screen had lost the sim's «Закончить»)
+            val sim = state.session?.sim == true
             Row(Modifier.weight(2f).height(68.dp).clip(RoundedCornerShape(22.dp)).background(p.secondaryBox)
-                .clickable(role = Role.Button, onClickLabel = "Открыть звонилку") { actions.toDialer() },
+                .clickable(role = Role.Button, onClickLabel = if (sim) "Закончить пробный звонок" else "Открыть звонилку") {
+                    if (sim) actions.stopSession() else actions.toDialer()
+                },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                T("🔢", 22.sp)
-                T("Звонилка", 17.sp, p.onSecondaryBox, FontWeight.SemiBold, maxLines = 1)
+                T(if (sim) "⏹️" else "🔢", 22.sp)
+                T(if (sim) "Закончить" else "Звонилка", 17.sp, p.onSecondaryBox, FontWeight.SemiBold, maxLines = 1)
             }
         }
     }

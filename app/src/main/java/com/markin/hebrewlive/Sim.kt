@@ -38,6 +38,8 @@ object Sim {
         private set
     /** The other side's sound to Igor (0..1); it goes to the speaker or the headphones as any app sound. */
     @Volatile var otherVolume = 0.7f
+    /** Below 1 while «Сказать» is on (the call's relayGain): the sim's other side is then silent, from the next 100 ms. */
+    @Volatile var otherGain = 1f
 
     fun start(f: File) {
         file = f
@@ -145,6 +147,7 @@ object Sim {
         private var at = 0
         private val track: AudioTrack
         @Volatile private var closed = false
+        private var volume = otherVolume
 
         init {
             val min = AudioTrack.getMinBufferSize(LiveEngine.RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -171,6 +174,14 @@ object Sim {
             val n = minOf(out.size, pcm.size - at)
             System.arraycopy(pcm, at, out, 0, n)
             at += n
+            // silent, not quieter: the loudspeaker is next to the microphone, and at 20 % the menu still came back
+            // as my words (10.12 12:31:11)
+            val v = if (otherGain < 1f) 0f else otherVolume
+            if (v != volume) {
+                volume = v
+                runCatching { track.setVolume(v) }
+                Trace.event("sim_volume", "volume" to v)
+            }
             track.write(out, 0, n)
             return n
         }
