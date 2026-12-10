@@ -453,8 +453,8 @@ class CallAudioService() : ICallAudio.Stub() {
             // which follows the call, says every 2 s that it goes on.
             Thread({ watchdog() }, "call-redirect-watch").start()
             step("start")
-            Thread.sleep(1500)
-            step("sleep")
+            // no wait here any more (10.12: a 1.5 s sleep only let the status line say «downlink true», while my
+            // microphone, opened after this call returns, missed «раз» of «раз два три»: it began 2.3 s after the press)
             val line = "вкл ($relayTo): mode $before → ${audio.mode}, mic muted ${audio.isMicrophoneMute}, " +
                 "громкость звонка ${audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}; $relayLine"
             step("status")
