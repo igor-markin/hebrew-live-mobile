@@ -242,6 +242,12 @@ class CallVoice(private val context: Context) {
     @Volatile var localVolume = 1f
     /** The other side's loudness in the redirect, 0..1 (0.24.5); sent to the shell now and at every redirect. */
     @Volatile var relayGain = 1f
+        set(v) {
+            field = v
+            // a sim call's other side plays from the speaker: it goes quiet as well (10.12: Igor heard it at full
+            // loudness during «Сказать», and the microphone took it into my phrase)
+            Sim.otherGain = v
+        }
 
     fun relayVolume(gain: Float): String {
         relayGain = gain

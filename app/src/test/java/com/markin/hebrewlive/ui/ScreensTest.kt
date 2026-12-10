@@ -420,6 +420,21 @@ class ScreensTest {
         rule.onNodeWithText("Я говорю как").assertExists()
         rule.onNodeWithText("👩 Женщина").assertExists()
     }
+    /** 10.12 (Igor: «невозможно остановить пробный звонок»): a sim call ends from its own screen. */
+    @Test fun simEnds() {
+        val got = mutableListOf<String>()
+        val st = inCall().apply { session = session!!.copy(sim = true) }
+        val acts = object : AppActions by actions {
+            override fun stopSession() { got += "stop" }
+            override fun toDialer() { got += "dialer" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("Звонилка").assertDoesNotExist()
+        rule.onNodeWithText("Закончить").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("stop"), got)
+    }
     /** 10.12 (Igor: «Добавь ползунок в настройки»): the speed of my voice, and its sample at once at the new speed. */
     @Test fun voiceSpeed() {
         val got = mutableListOf<String>()
