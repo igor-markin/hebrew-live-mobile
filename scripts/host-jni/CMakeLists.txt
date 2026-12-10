@@ -19,6 +19,24 @@ set(USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
 set(USE_FBGEMM OFF CACHE BOOL "" FORCE)
 set(USE_DOXYGEN OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# An arm64 computer (a Mac) gets the ARM definitions the phone build sets (app/src/main/cpp/CMakeLists.txt):
+# without them the translator's own sources miss Marian's sse2neon headers.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+  add_compile_definitions(ARM FMA SSE)
+endif()
+if(APPLE)
+  # The macOS SDK (27.2) breaks the engine's sources in three places:
+  # - zlib's zutil.h defines fdopen as NULL for macOS unless fdopen is already a macro, clashing with <stdio.h>;
+  # - some sources call fenv.h functions without including it;
+  # - newer Apple clang errors on variable-length arrays in C++.
+  add_compile_definitions(fdopen=fdopen)
+  add_compile_options(-include fenv.h)
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag(-Wno-vla-cxx-extension HAS_NO_VLA_CXX_EXTENSION)
+  if(HAS_NO_VLA_CXX_EXTENSION)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-vla-cxx-extension>)
+  endif()
+endif()
 add_subdirectory(${BERGAMOT_SRC} bergamot EXCLUDE_FROM_ALL)
 add_library(bergamot_jni SHARED ${CMAKE_CURRENT_LIST_DIR}/../../app/src/main/cpp/bergamot_jni.cpp)
 target_include_directories(bergamot_jni PRIVATE ${JNI_INCLUDE_DIRS} ${STUB})
