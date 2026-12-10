@@ -378,7 +378,10 @@ class CallAudioService() : ICallAudio.Stub() {
             step("lock")
             if (!on) {
                 stopRelayLocked()
-                return@withShellIdentity "выкл: mode ${audio.mode}; $relayLine"
+                step("stop")
+                // 10.12: ~2 s of the other side's speech are lost while the call goes back from «Сказать»; each step
+                // of the way back is timed to find where
+                return@withShellIdentity "выкл: mode ${audio.mode}; $relayLine; шаги: ${steps}${stopSteps}всего ${(System.nanoTime() - t0) / 1_000_000} мс"
             }
             if (relay != null) {
                 relayAlive = System.nanoTime()
@@ -517,12 +520,19 @@ class CallAudioService() : ICallAudio.Stub() {
         } catch (e: Throwable) {
             why = "relay: ${describe(e)}"
         } finally {
+            val t = Timer()
             relayTrack = null
             runCatching { record.stop() }
+            t.step("record.stop")
             record.release()
+            t.step("record.release")
             runCatching { track.stop() }
+            t.step("track.stop")
             track.release()
+            t.step("track.release")
             runCatching { audio.mode = AudioManager.MODE_NORMAL }
+            t.step("setMode")
+            relayEndSteps = t.text
             relayLine = String.format(java.util.Locale.US, "закончено (%s), %d с, собеседник громче всего %.1f dBFS за секунду", why, frames / rate, loudest)
             Log.i(TAG, "redirect ended: $relayLine")
             relayOn = false
@@ -532,14 +542,35 @@ class CallAudioService() : ICallAudio.Stub() {
     }
 
     private fun stopRelayLocked() {
+        val t = Timer()
         relayOn = false
         // wakes a read() that waits for a downlink that no longer comes
         runCatching { relayRecord?.stop() }
+        t.step("record.stop")
         relay?.join(1500)
+        t.step("join")
         relay = null
         // the mode back to the dialer even if the relay never started or hangs
         runCatching { audio.mode = AudioManager.MODE_NORMAL }
+        t.step("setMode")
+        stopSteps = "relay: ${relayEndSteps}; ${t.text}"
     }
+
+    /** Milliseconds of each step, «name N мс, ». */
+    private class Timer {
+        private var last = System.nanoTime()
+        private val sb = StringBuilder()
+        val text: String get() = sb.toString()
+        fun step(name: String) {
+            val now = System.nanoTime()
+            sb.append(name).append(' ').append((now - last) / 1_000_000).append(" мс, ")
+            last = now
+        }
+    }
+
+    /** The steps of the last way back from the redirect: the relay thread's own, then [stopRelayLocked]'s. */
+    @Volatile private var relayEndSteps = ""
+    @Volatile private var stopSteps = ""
 
     override fun destroy() {
         synchronized(this) {
