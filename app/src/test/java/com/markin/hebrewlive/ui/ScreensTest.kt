@@ -342,8 +342,9 @@ class ScreensTest {
     @Test fun settingsCalls() {
         shot("settings-calls", ready(), "settings/calls")
         rule.onNodeWithText("Автозапуск на звонке").assertExists()
-        // 10.12 (Igor): the app is text only: nothing about my voice in a call
-        for (t in listOf("Я говорю как", "👩 Женщина", "Сказать себе")) rule.onNodeWithText(t).assertDoesNotExist()
+        // 10.12 (Igor): the app is text only: nothing about my voice in a call; how the translation speaks to me stays
+        for (t in listOf("Я говорю как", "Сказать себе")) rule.onNodeWithText(t).assertDoesNotExist()
+        rule.onNodeWithText("Ко мне обращаются как").assertExists()
     }
     /** 10.12 (Igor: «невозможно остановить пробный звонок»): a sim call ends from its own screen. */
     @Test fun simEnds() {
@@ -359,6 +360,24 @@ class ScreensTest {
         rule.onNodeWithText("Закончить").performClick()
         rule.waitForIdle()
         assertEquals(listOf("stop"), got)
+    }
+    /** 0.32.1 (10.12, Olya's phone): the translation speaks to me as a man or a woman; the choice redraws at once. */
+    @Test fun addresseeChoiceRedraws() {
+        val st = ready()
+        val knobs = mutableMapOf("me" to "m", "me_chosen" to "false")
+        val acts = object : AppActions by actions {
+            override fun knob(name: String) = knobs[name] ?: ""
+            override fun setKnob(name: String, value: String): Boolean { knobs[name] = value; st.tick++; return true }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/calls") } }
+        rule.waitForIdle()
+        rule.onNodeWithText("👩 Женщина").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ко мне обращаются как к женщине, выбрано").assertExists()
+        assert(knobs["me"] == "f")
+        rule.onNodeWithText("👨 Мужчина").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ко мне обращаются как к мужчине, выбрано").assertExists()
     }
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
