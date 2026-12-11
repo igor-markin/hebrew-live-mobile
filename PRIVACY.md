@@ -5,7 +5,7 @@
 Speech recognition and translation run on the phone. There is no cloud recognition or
 translation, no account, no analytics and no crash reporting. The only network traffic is
 downloading model files when you press their buttons: the translator's small Hebrew and the Russian models from
-Mozilla's server (about 23 MB and 47 MB), the big Hebrew model from GitHub (igor-markin/tirgum-models, about 242 MB)
+Mozilla's server (about 23 MB and 47 MB)
 and the English/Russian recognizers from Hugging Face (about 670 MB and 71 MB). The app only shows text: it plays
 nothing into a call and sends no voice anywhere.
 

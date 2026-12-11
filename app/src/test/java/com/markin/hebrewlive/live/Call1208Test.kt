@@ -121,11 +121,9 @@ class Call1208Test {
 
     // ---------- the call of 08.12 16:05 (0.29.1) ----------
 
-    @Test fun aCommaBeforePressForTheBigModel() {
-        assertEquals("לקבלת שירות בוואטסאפ, לחצו 1.", TranslatorText.hebrew("לקבלת שירות בוואטסאפ אנא הקישו 1.", big = true))
-        assertEquals("לשיחה עם נציג אסותא, לחצו 5.", TranslatorText.hebrew("למעבר לנציג אסותא, אנא הקישו 5.", big = true))
-        assertEquals("לחצו 4 לשירות", TranslatorText.hebrew("הקישו-4 לשירות", big = true))
-        // the small model as it was measured
+    @Test fun noCommaBeforePressForTheSmallModel() {
+        // the small model as it was measured (the comma was for the big model only, gone in 0.32.2)
+        assertEquals("לחצו 4 לשירות", TranslatorText.hebrew("הקישו-4 לשירות"))
         assertEquals("לקבלת שירות בוואטסאפ לחצו 1.", TranslatorText.hebrew("לקבלת שירות בוואטסאפ אנא הקישו 1."))
     }
 

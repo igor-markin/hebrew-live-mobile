@@ -30,7 +30,7 @@ class Card(val id: Int, val start: Double, val source: String) {
      * Its last call translated the whole sentence to its end ([LiveSettings.draftWhole], a sentence end): the final
      * pass would make the same call on the same Hebrew, so the draft is final at once (0.29.2, call of 08.12 16:05: the
      * final pass came 2.04 s after speech, median, against 1.7 s on 0.28.0, and was «same» 13 times of 13). Only when
-     * the final pass uses the same model as the draft ([ClauseMt.finalDiffers]); with the bigger one it always runs.
+     * the final pass uses the same model as the draft ([ClauseMt.finalDiffers]); no model is bigger since 0.32.2, so the shortcut always applies.
      */
     var wholeClose = false
     /** Times a final pass of this card gave way to a draft. */

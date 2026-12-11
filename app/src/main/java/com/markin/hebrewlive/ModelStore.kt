@@ -25,8 +25,8 @@ data class PairInfo(val pair: String, val version: String, val v2: String, val k
 
 /**
  * A set of translation models, downloaded and deleted as one (0.20.0, Igor 06.12: «скачивать и удалять наборы языков
- * для Бергамот»). Since 0.32.0 the app translates text only and keeps three sets: Hebrew to English tiny (the draft),
- * Hebrew to English OPUS-MT big (the final) and English to Russian 3.0, the second leg of the pivot.
+ * для Бергамот»). Since 0.32.0 the app translates text only; since 0.32.2 (Igor 11.12: «убери big») it keeps two sets:
+ * Hebrew to English tiny (the drafts and the final text) and English to Russian 3.0, the second leg of the pivot.
  */
 data class LangPack(val lang: String, val label: String, val files: List<PackFile>,
                     /** Engine settings that differ from Firefox's for Mozilla's models ([BergamotEngine.config]). */
@@ -37,14 +37,8 @@ data class LangPack(val lang: String, val label: String, val files: List<PackFil
 
 object LangPacks {
     const val CDN = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models/"
-    /** Our model mirror's release with the big Hebrew model (CC-BY 4.0, Helsinki-NLP OPUS-MT, converted 08.12). */
-    const val MIRROR = "https://github.com/igor-markin/tirgum-models/releases/download/models-v3-heen-big/"
-
-    /** The direction of the big Hebrew model, beside «heen». */
-    const val HE_BIG_PAIR = "heen-big"
-
-    /** he→en 1.0 (tiny): the draft of a Hebrew sentence on the screen. */
-    val HE = LangPack("he", "Иврит → английский, черновик", listOf(
+    /** he→en 1.0 (tiny): the translation of a Hebrew sentence on the screen, draft and final (0.32.2: no bigger model). */
+    val HE = LangPack("he", "Иврит → английский", listOf(
         PackFile("heen", "model.bin", "eb972efb-b367-4196-b695-ff7dc92272a6.bin", 17_141_051L, "7291cab3ec483b8cf524da96201fe947dca8c550132be21a06badeb946b5c079"),
         PackFile("heen", "lex.bin", "f565a912-e45d-476c-a94d-c69ec0224b25.bin", 4_636_028L, "427c88732cb93b28d2a947cace79f62aabceb7d6f4438516e85994b14a73b68e"),
         PackFile("heen", "vocab.spm", "b8975592-4c98-4b56-8111-83125b8200d1.spm", 845_177L, "45f5d413b9208c5f24340ab0e20a63604a572784d289baa2d788deea946f79a2"),
@@ -61,19 +55,7 @@ object LangPacks {
         PackFile("enru", "vocab.spm", "fcd0f93e-defa-4990-9592-370fb368e81d.spm", 904_455L, "56ee63e14e8cb926c394242adc3ed7cc602644c3d33058cff2ce2959d52a6258", "enru30"),
     ))
 
-    /**
-     * Hebrew to English with OPUS-MT big (Helsinki-NLP, CC-BY 4.0): the final text of a sentence (Igor 10.12: «Черновик
-     * мини модель. Чистовик модель побольше»). Its files are OPUS-MT's converted for Bergamot: no shortlist, a source
-     * and a target vocab (srcvocab.spm, trgvocab.spm), int8 without alphas (gemm-precision int8shiftAll). From our
-     * mirror's release, not Mozilla's server. 08.12 on x86, one thread: about 20 times slower than tiny.
-     */
-    val HE_BIG = LangPack("he-big", "Иврит → английский, чистовик", listOf(
-        PackFile(HE_BIG_PAIR, "model.bin", "heen-opus-big-model.bin", 238_948_782L, "bda8b3d537f33969de7bbc032d84da95844b0e050eac75c5ca44224a78566a61", base = MIRROR),
-        PackFile(HE_BIG_PAIR, "srcvocab.spm", "heen-opus-big-src.spm", 1_512_632L, "3e3ef6cc5084bc0acef70d9f737ffbff230035c12d9bf41c350d7c5e6044b766", base = MIRROR),
-        PackFile(HE_BIG_PAIR, "trgvocab.spm", "heen-opus-big-trg.spm", 1_512_632L, "e18d42745a1a6ff4c71f9b00ca8897c00dad71b17478514067e0c8c3f7ce5639", base = MIRROR),
-    ), engine = mapOf("gemm-precision" to "int8shiftAll"))
-
-    val ALL = listOf(HE, HE_BIG, RU)
+    val ALL = listOf(HE, RU)
 
     /** The directions as the screen «О моделях» names them (versions from the registries read 07.12.2026). */
     val INFO = listOf(
@@ -83,10 +65,8 @@ object LangPacks {
 
     fun byLang(lang: String): LangPack? = ALL.firstOrNull { it.lang == lang }
 
-    /** The sets a translation from `from` to `to` needs (through English); Hebrew takes the draft model and the final one. */
-    fun needed(from: String, to: String): List<LangPack> = listOf(from, to).filter { it != "en" }.distinct().flatMap {
-        if (it == "he") listOf(HE, HE_BIG) else listOfNotNull(byLang(it))
-    }
+    /** The sets a translation from `from` to `to` needs (through English). */
+    fun needed(from: String, to: String): List<LangPack> = listOf(from, to).filter { it != "en" }.distinct().mapNotNull { byLang(it) }
 
     /** The sets the live translation of a call (Hebrew to Russian) needs. */
     val LIVE: List<LangPack> get() = needed("he", "ru")

@@ -5,7 +5,7 @@ package com.markin.hebrewlive.live
  * effect during a call, without stopping the recording; each change goes to the journal ("settings").
  * 0.20.0 (Igor 06.12, «удали все лишние настройки, связанные с ИИ»): the switches of the language models (models per
  * task, context, second translation, shortlist, guessing, AlignAtt, unloading, the word list) are gone with them.
- * 0.32.0 (Igor 10.12): no choice of the Hebrew model either; the drafts are the small model's, the final text the big one's.
+ * 0.32.0 (Igor 10.12): no choice of the Hebrew model either; 0.32.2 (Igor 11.12: «убери big»): the small model writes the drafts and the final text.
  */
 object LiveSettings {
     /**
@@ -41,7 +41,7 @@ object LiveSettings {
     fun otherGender(): String? = other.ifEmpty { otherHeard }.ifEmpty { null }
 
     /**
-     * Cores of the translator's matrix multiplies (Igor 08.12): 1, 2 or 4. Tirgum on the Pixel, big model: 4 cores
+     * Cores of the translator's matrix multiplies (Igor 08.12): 1, 2 or 4. Tirgum on the Pixel, with the big model of 0.32.0–0.32.1: 4 cores
      * 1.7× faster than 1, 6 slower than 4. 4 by default (Igor 08.12, after a call on 4 cores: final translation of a
      * phrase 0.13–0.46 s, «скорость — топ»). Read before each translation.
      */
