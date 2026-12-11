@@ -42,9 +42,8 @@ class ModelStoreTest {
         assertTrue(store.isReady(LangPacks.HE))
         assertEquals(mapOf("heen" to store.dir("heen")), store.dirs())
         ready(LangPacks.RU)
-        ready(LangPacks.HE_BIG)
-        assertEquals(listOf("he", "he-big", "ru"), store.ready().map { it.lang })
-        assertEquals(mapOf("heen" to store.dir("heen"), "enru" to store.dir("enru30"), LangPacks.HE_BIG_PAIR to store.dir(LangPacks.HE_BIG_PAIR)), store.dirs())
+        assertEquals(listOf("he", "ru"), store.ready().map { it.lang })
+        assertEquals(mapOf("heen" to store.dir("heen"), "enru" to store.dir("enru30")), store.dirs())
         assertEquals(LangPacks.ALL.sumOf { it.size }, store.usedBytes())
         // a file cut short makes its set not ready
         store.file(LangPacks.RU.files.first()).let { RandomAccessFile(it, "rw").use { r -> r.setLength(10) } }
@@ -57,7 +56,7 @@ class ModelStoreTest {
         assertTrue(script.contains("ASR_REV=${Core.HE_ASR_REV}\n"))
     }
 
-    /** 0.32.0: what the removed features left is deleted; the three sets, the recognizers and the user's files stay. */
+    /** 0.32.0 and 0.32.2: what the removed features left (and the big Hebrew model) is deleted; the two sets, the recognizers and the user's files stay. */
     @Test fun cleanUpRemovesOnlyWhatTheAppNoLongerUses() {
         val external = requireNotNull(context.getExternalFilesDir(null))
         val cache = context.cacheDir
@@ -65,23 +64,24 @@ class ModelStoreTest {
         // to go
         for (n in listOf("bergamot/enhe/model.bin", "bergamot/ruen/model.bin", "bergamot/enru/model.bin",
             "models/bluev3/model.onnx", "models/vosk-ru/am/final.mdl", "models/milmmt-old/model.gguf",
+            "bergamot/heen-big/model.bin", "bergamot/he-big.verified",
             "mt_ab.txt", "mt_marks.txt", "sim/phrases-he.wav")) file(external, n)
         for (n in listOf("call-voice.wav", "sim-phrase.wav", "blue-call.wav", "to-me-3.wav")) file(cache, n)
         // to stay
-        for (n in listOf("bergamot/heen/model.bin", "bergamot/enru30/model.bin", "bergamot/heen-big/model.bin", "bergamot/he.verified",
+        for (n in listOf("bergamot/heen/model.bin", "bergamot/enru30/model.bin", "bergamot/he.verified",
             "models/${SpeechPack.FOLDER}/encoder.onnx", "models/${VoskPack.EN.folder}/tokens.txt", "sim/call.wav", "history/a.json")) file(external, n)
         file(cache, "other.tmp")
 
         val done = Cleanup.run(external, cache)
 
-        for (n in listOf("bergamot/enhe", "bergamot/ruen", "bergamot/enru", "models/bluev3", "models/vosk-ru", "models/milmmt-old",
+        for (n in listOf("bergamot/enhe", "bergamot/ruen", "bergamot/enru", "bergamot/heen-big", "bergamot/he-big.verified", "models/bluev3", "models/vosk-ru", "models/milmmt-old",
             "mt_ab.txt", "mt_marks.txt", "sim/phrases-he.wav")) assertFalse(n, File(external, n).exists())
         for (n in listOf("call-voice.wav", "sim-phrase.wav", "blue-call.wav", "to-me-3.wav")) assertFalse(n, File(cache, n).exists())
-        for (n in listOf("bergamot/heen/model.bin", "bergamot/enru30/model.bin", "bergamot/heen-big/model.bin", "bergamot/he.verified",
+        for (n in listOf("bergamot/heen/model.bin", "bergamot/enru30/model.bin", "bergamot/he.verified",
             "models/${SpeechPack.FOLDER}/encoder.onnx", "models/${VoskPack.EN.folder}/tokens.txt", "sim/call.wav", "history/a.json")) assertTrue(n, File(external, n).exists())
         assertTrue(File(cache, "other.tmp").exists())
-        assertEquals(13 * 100L, done.freed)
-        assertEquals(13, done.removed.size)
+        assertEquals(15 * 100L, done.freed)
+        assertEquals(15, done.removed.size)
         // again: nothing is left to remove
         assertEquals(0L, Cleanup.run(external, cache).freed)
     }

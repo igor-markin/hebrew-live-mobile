@@ -14,8 +14,8 @@ microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, C
                                       │ the open sentence's words no earlier call translated: the draft
                                       ▼
                     Bergamot (Firefox's translator): he→en with Mozilla's tiny int8 model, then en→ru (3.0)
-                                      │ a closed card is translated once more as a whole sentence: the final,
-                                      │ he→en with the big model (OPUS-MT transformer-big), then en→ru
+                                      │ a closed card is translated as a whole sentence: the final, by the same
+                                      │ tiny he→en model, then en→ru
                                       ▼
                     screen: Hebrew above (translated words bright), Russian below; it is only ever added to
 ```
@@ -27,14 +27,15 @@ into the call and plays no translated voice.
 | --- | --- | --- |
 | Recognition | zipformer2-66m streaming, sherpa-onnx | same model and hashes, sherpa-onnx 2.0.3 AAR, bundled in the APK (72 MB) |
 | Pauses | Silero VAD | sherpa-onnx endpoint rules |
-| Translation | MiLMMT-46-4B 4-bit MLX | Firefox's translator engine v0.6.0 (mozilla/translations, pinned commit): Mozilla's tiny he→en (draft) and en→ru 3.0, OPUS-MT big he→en (final), through English |
+| Translation | MiLMMT-46-4B 4-bit MLX | Firefox's translator engine v0.6.0 (mozilla/translations, pinned commit): Mozilla's tiny he→en (draft and final) and en→ru 3.0, through English |
 | Live screen | `append_live.py`, `clause_mt.py` | `live/AppendLive.kt`, `live/ClauseMt.kt`, `BergamotEngine.chunk` |
 | Checks | weekday_guard, number_guard, menu_words, vocabulary | `live/WeekdayGuard.kt`, `NumberGuard.kt`, `MenuWords.kt`; `Vocabulary.kt` is kept but not used since 0.20.0 |
 | Audio | microphone, phone call via scrcpy | microphone; during a phone call the other side's voice via the app's own shell process (Wireless debugging) |
 
-The translation models are not in the APK: Настройки → Модели перевода downloads and deletes the three sets
-(`ModelStore.kt`, `LangPacks`), each file with its size and SHA-256 pinned: the two from Mozilla's Remote Settings CDN,
-the big one from this project's model mirror.
+The translation models are not in the APK: Настройки → Модели перевода downloads and deletes the two sets
+(`ModelStore.kt`, `LangPacks`), each file with its size and SHA-256 pinned, both from Mozilla's Remote Settings CDN.
+The big OPUS-MT he→en model of 0.32.0–0.32.1 is gone (Igor 11.12: «убери big»: worse than the draft in 3 of 8 phrases
+of a call); 0.32.2 deletes `files/bergamot/heen-big` from the phone once.
 
 ## Install, privacy, licences
 
@@ -88,15 +89,14 @@ target renamed to `bergamot-translator-source`. Checked 06.12 on the host build 
 and settings: 100 phrases of calls give the same Russian word for word, 1.7–2.7 s for both engines in 3 runs. The
 phone's ruy is not measured by that.
 
-- **Модели перевода** in Настройки: three sets (`LangPacks`). The draft is Mozilla's tiny he→en 1.0 (`heen`), the final
-  is OPUS-MT transformer-big he→en (`heen-big`, Helsinki-NLP, CC BY 4.0, 242 MB from the project's mirror), and the second
-  step to Russian, like the English calls, is en→ru 3.0 (`enru30`). A set downloads into `files/bergamot/<folder>/`, resumes
-  after a break, is checked by SHA-256 and can be deleted (the translator is reloaded without it). A call needs all three.
-- Draft and final (Igor 10.12: «Черновик мини модель. Чистовик модель побольше»): the words of an open sentence go
-  through the tiny model (`BergamotEngine.chunk`), a closed sentence is translated again whole with the big one
-  (`finalChunk`, from `AppendLive.refine`; the offline pass after a call and the translation of a saved call do the
-  same). `RawModel.finalDiffers` tells `AppendLive` that the final is a different model, so the shortcut of a short call
-  that takes the whole sentence's draft as its final is off.
+- **Модели перевода** in Настройки: two sets (`LangPacks`). Mozilla's tiny he→en 1.0 (`heen`) writes the drafts and the
+  final text, and the second step to Russian, like the English calls, is en→ru 3.0 (`enru30`). A set downloads into
+  `files/bergamot/<folder>/`, resumes after a break, is checked by SHA-256 and can be deleted (the translator is
+  reloaded without it). A call needs both.
+- Draft and final: the words of an open sentence go through the tiny model (`BergamotEngine.chunk`), and a closed
+  sentence is translated again whole by the same model (`finalChunk`, from `AppendLive.refine`; the offline pass after a
+  call and the translation of a saved call do the same). Since 0.32.2 `RawModel.finalDiffers` is false in the app, so
+  the shortcut of a short call that takes the whole sentence's draft as its final is on.
 - It is not a language model: no prompt, no forced prefix, no attention, no context. Each live call translates only
   the open sentence's words no earlier call covered (`BergamotEngine.chunk`), so the screen still only adds words; the
   final pass (always on) then translates the closed sentence whole.
@@ -164,7 +164,7 @@ The release APK is signed with the local debug key: it is a trial for one phone,
   «בימי שישי … וימי שבת» no longer turns «пятницу» into «субботу».
 - `ReplayTest` (only with `-Preplay.events`) plays a recorded call through `AppendLive` in real time, with a
   computer build of the same JNI bridge (`scripts/host_jni.sh` builds `libbergamot_jni`) and a folder of the
-  language sets (`-Preplay.model=<folder with heen/, enru/ and, for the final, heen-big/>`): `scripts/asr_events.py` turns the WAV into the
+  language sets (`-Preplay.model=<folder with heen/ and enru/>`): `scripts/asr_events.py` turns the WAV into the
   recognizer's events, `scripts/replay.sh EVENTS OUT [switches]` runs it, `scripts/replay_summary.py` prints the
   lag and the cards.
 

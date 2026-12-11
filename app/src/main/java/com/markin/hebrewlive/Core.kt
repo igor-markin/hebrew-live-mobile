@@ -353,16 +353,12 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         for (info in LangPacks.INFO) {
             val files = LangPacks.ALL.flatMap { it.files }.filter { it.pair == info.pair }
             val (from, to) = info.pair.take(2) to info.pair.drop(2)
-            val role = if (info.pair == "heen") "черновик" else "второй шаг до русского и английские звонки"
+            val role = if (info.pair == "heen") "черновик и чистовик" else "второй шаг до русского и английские звонки"
             out += com.markin.hebrewlive.ui.ModelAbout("Перевод $from→$to, $role", "Firefox Translations (Bergamot) ${info.pair}, ${info.kind}",
                 "${info.version} (в реестре v2: ${info.v2})", files.sumOf { it.size },
                 "Mozilla Remote Settings, translations-models", "MPL 2.0",
                 if (store.dirs().containsKey(info.pair)) (if (translator?.pairs?.contains(info.pair) == true) "Скачана, загружена" else "Скачана") else "Не скачана")
         }
-        val big = LangPacks.HE_BIG
-        out += com.markin.hebrewlive.ui.ModelAbout("Перевод he→en, чистовик", "OPUS-MT transformer-big (Helsinki-NLP), для Bergamot",
-            "2022-03-13", big.size, "github.com/igor-markin/tirgum-models, models-v3-heen-big", "CC BY 4.0",
-            if (!store.isReady(big)) "Не скачана" else if (translator?.hasBig == true) "Скачана, загружена" else "Скачана")
         // 0.26.3: what the screen shows, in the journal when it changes (checked from the computer, without the screen)
         if (out != state.about) Trace.event("models_about", "models" to out.map {
             listOf(it.purpose, it.name, it.version, it.size?.let { b -> mb(b) } ?: "не знаю", it.source, it.license, it.status).joinToString(" | ")
@@ -378,15 +374,16 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     /**
-     * Once on this phone (0.32.0, Igor 10.12: «Остальные модели удаляй. Кеш удаляй»): the models, voices and temporary
-     * files of what the app no longer does, and the saved choices that went with them ([Cleanup]). Safe to run again;
-     * the mark is set only when it went through.
+     * Once on this phone (0.32.0, Igor 10.12: «Остальные модели удаляй. Кеш удаляй»; run again by 0.32.2, Igor 11.12:
+     * «убери big» takes the big Hebrew model off the phone): the models, voices and temporary files of what the app
+     * no longer does, and the saved choices that went with them ([Cleanup]). Safe to run again; the mark is set only
+     * when it went through.
      */
     private fun cleanUp() {
-        if (prefs.getBoolean("cleanup_1210", false)) return
+        if (prefs.getBoolean("cleanup_1211", false)) return
         val done = runCatching { Cleanup.run(app.getExternalFilesDir(null), app.cacheDir) }
             .onFailure { Trace.error("cleanup", it) }.getOrNull() ?: return
-        prefs.edit().apply { for (k in OLD_PREFS) remove(k); putBoolean("cleanup_1210", true) }.apply()
+        prefs.edit().apply { for (k in OLD_PREFS) remove(k); putBoolean("cleanup_1211", true) }.apply()
         Trace.event("cleanup", "freed" to done.freed, "removed" to done.removed)
         main.post { state.modelsLine = modelsLine(); refreshModel() }
     }

@@ -134,11 +134,9 @@ class LiveEngine(
         override fun chunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
             call(text, forced, close, upto, from, to, final = false)
 
-        /** The final text: the bigger Hebrew model when it is loaded (Igor 10.12: the draft is small, the final one bigger). */
+        /** The final pass: the same model as the drafts (0.32.2, Igor 11.12: «убери big»). */
         override fun finalChunk(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String): String? =
             call(text, forced, close, upto, from, to, final = true)
-
-        override val finalDiffers: Boolean get() = translator?.hasBig == true
 
         private fun call(text: String, forced: String, close: Boolean, upto: Int?, from: String, to: String, final: Boolean): String? {
             awaitTranslator()
@@ -147,8 +145,7 @@ class LiveEngine(
                 val out = t.chunk(text, forced, close, upto, from, to, final)
                 val s = t.lastStats
                 lastStats = s
-                // the big model's calls are counted apart: the screen shows the drafts' speed (the most calls)
-                speed.add(if (final && t.hasBig) "${t.modelName}-big" else t.modelName, s)
+                speed.add(t.modelName, s)
                 info = mapOf("stop" to s.stop, "tokens" to s.tokens, "gen_ms" to s.genMs, "model" to t.modelName) + t.info(final)
                 out
             }

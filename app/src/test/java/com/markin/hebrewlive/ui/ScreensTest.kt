@@ -335,7 +335,7 @@ class ScreensTest {
         for (t in listOf("Голоса", "Языки", "Скорость")) rule.onNodeWithText(t).assertDoesNotExist()
         rule.onNodeWithText("Модели перевода").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Иврит → английский, черновик").assertExists()
+        rule.onNodeWithText("Иврит → английский").assertExists()
         save("settings-models-page")
     }
     @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
@@ -410,16 +410,15 @@ class ScreensTest {
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
     @Test fun settingsModelsXl() = shot("settings-models-xl", packs(), SETTINGS_MODELS, font = 2f)
 
-    /** 0.32.0: the draft model downloaded, the final and the Russian one not yet. */
+    /** 0.32.2: the Hebrew model downloaded, the Russian one not yet. */
     private fun packs() = ready().apply {
         downloaded += "he"
         models["he"] = ModelUi("Скачана, 22 МБ", "Удалить", null, true)
-        models["he-big"] = ModelUi("Не скачана, 239 МБ", "Скачать", null, false)
         models["ru"] = ModelUi("Не скачана, 46 МБ", "Скачать", null, false)
         speechPack = ModelUi("Загружены (670 МБ)", null, null, true)
     }
 
-    /** 0.32.0: the draft, the final and the Russian model, each downloaded and deleted on its own; deleting asks first. */
+    /** 0.32.2: the Hebrew and the Russian model, each downloaded and deleted on its own; deleting asks first. */
     @Test fun translationModels() {
         val st = packs()
         val got = mutableListOf<String>()
@@ -428,19 +427,18 @@ class ScreensTest {
             override fun deleteModel(id: String) { got += "delete $id" }
         }
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
-        for (t in listOf("Иврит → английский, черновик", "Иврит → английский, чистовик", "Английский → русский")) rule.onNodeWithText(t).assertExists()
+        for (t in listOf("Иврит → английский", "Английский → русский")) rule.onNodeWithText(t).assertExists()
         rule.onAllNodesWithText("Скачать")[0].performScrollTo().performClick()
-        rule.onAllNodesWithText("Скачать")[1].performScrollTo().performClick()
         rule.waitForIdle()
-        assertEquals(listOf("get he-big", "get ru"), got)
+        assertEquals(listOf("get ru"), got)
         rule.onNodeWithText("Удалить").performScrollTo().performClick()
         rule.waitForIdle()
-        assertEquals(listOf("get he-big", "get ru"), got)
-        rule.onNodeWithText("Удалить модель «Иврит → английский, черновик»?").assertExists()
+        assertEquals(listOf("get ru"), got)
+        rule.onNodeWithText("Удалить модель «Иврит → английский»?").assertExists()
         save("settings-models-delete")
         rule.onAllNodesWithText("Удалить")[1].performClick()
         rule.waitForIdle()
-        assertEquals(listOf("get he-big", "get ru", "delete he"), got)
+        assertEquals(listOf("get ru", "delete he"), got)
     }
 
     @Test fun liveSpeed() {

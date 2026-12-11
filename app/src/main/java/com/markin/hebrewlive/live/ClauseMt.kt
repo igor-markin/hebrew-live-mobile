@@ -36,7 +36,7 @@ class ClauseMt(private val model: RawModel, private val trace: (Map<String, Any?
     /** The genders of this speech now ([Gender]); `onSpeaker` gets the speaker's gender when a sentence shows it. */
     @Volatile var genders: () -> Genders = { Genders() }
     @Volatile var onSpeaker: (String) -> Unit = {}
-    /** The final pass uses a bigger model than the drafts ([RawModel.finalDiffers]). */
+    /** The final pass uses another model than the drafts ([RawModel.finalDiffers]); none does since 0.32.2. */
     val finalDiffers: Boolean get() = model.finalDiffers
 
     /**

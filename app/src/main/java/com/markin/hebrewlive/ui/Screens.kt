@@ -485,7 +485,7 @@ private inline fun watch(state: AppState) { state.tick }
 
 /**
  * The translation models (0.20.0, Igor 06.12; 0.32.0, Igor 10.12): Bergamot translates through English, so Hebrew to
- * Russian takes the Hebrew to English draft model, its big final one and English to Russian, downloaded and deleted
+ * Russian takes the Hebrew to English model (drafts and final text) and English to Russian, downloaded and deleted
  * here. Memory, space and the English/Russian speech are in «Для отладки» since 0.20.2.
  */
 @Composable
@@ -494,8 +494,7 @@ private fun ModelsBlock(state: AppState, actions: AppActions) {
     var deleting by remember { mutableStateOf<LangPack?>(null) }
     watch(state)
     T("Иврит переводится через английский, в два шага: с иврита на английский и с английского на русский. " +
-        "Черновик на экране пишет малая модель, чистовик — большая. Модели Mozilla скачиваются с сервера Mozilla, " +
-        "большая — с зеркала приложения.", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        "Черновик и чистовик на экране пишет одна малая модель. Модели скачиваются с сервера Mozilla.", 13.sp, p.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     for (lp in LangPacks.ALL) {
         val ui = state.models[lp.lang] ?: ModelUi("", null, null, false)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
