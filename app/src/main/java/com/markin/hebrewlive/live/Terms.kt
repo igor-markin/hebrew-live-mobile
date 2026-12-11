@@ -63,17 +63,29 @@ object Terms {
         Term(Regex("(?<![\\p{L}])([${Vocabulary.PREFIXES}]{0,2})" + Regex.escape(he) + "(?![\\p{L}])"), ru)
     }
 
-    /** `text` with its terms as marks, and the Russian of each mark in order; the same text when there is none. */
+    /**
+     * `text` with its terms as marks, and the Russian of each mark in order; the same text when there is none. The
+     * phrases of [ENTRIES] go first, then the dictionary shared with the other apps ([SharedTerms]) is looked for in what
+     * is left, then the rest of `entries`.
+     */
     fun mark(text: String, entries: List<Term> = forText(text)): Pair<String, List<String>> {
-        if (entries.isEmpty() || !enabled) return text to emptyList()
+        if (!enabled) return text to emptyList()
         val ru = mutableListOf<String>()
         var out = text
-        for (t in entries) out = t.he.replace(out) { m ->
-            ru += t.ru
-            // «ב-9301»: Hebrew joins a prefix to a number with a hyphen
-            val prefix = if (m.groups.size > 1) m.groups[1]?.value.orEmpty() else ""
-            (if (prefix.isEmpty()) "" else "$prefix-") + markOf(ru.size - 1)
+        fun apply(list: List<Term>) {
+            for (t in list) out = t.he.replace(out) { m ->
+                ru += t.ru
+                // «ב-9301»: Hebrew joins a prefix to a number with a hyphen
+                val prefix = if (m.groups.size > 1) m.groups[1]?.value.orEmpty() else ""
+                (if (prefix.isEmpty()) "" else "$prefix-") + markOf(ru.size - 1)
+            }
         }
+        // the phrases of [ENTRIES] first (each from a mistake seen in a call, with a test), then the shared dictionary, which
+        // keeps the case of a word («от налоговой»), then our own word list, which the shared dictionary already holds
+        val (phrases, words) = entries.partition { it in ENTRIES }
+        apply(phrases)
+        out = SharedTerms.mark(out, ru, 0)
+        apply(words)
         return out to ru
     }
 
@@ -83,7 +95,13 @@ object Terms {
         for ((i, r) in ru.withIndex()) {
             val m = Regex("(?<![A-Za-z0-9])" + markOf(i) + "(?![A-Za-z0-9])")
             if (m.findAll(s).count() != 1) return null
-            s = m.replace(s, Regex.escapeReplacement(r))
+            // an entry of the shared dictionary becomes the form the word before it asks for; quotes we put round it go
+            if (SharedTerms.quoted(r)) {
+                val q = Regex("[\"«“„”]" + markOf(i) + "[\"»”“„]").find(s)
+                if (q != null) { s = s.replaceRange(q.range, SharedTerms.resolve(r, s.substring(0, q.range.first))); continue }
+            }
+            val at = m.find(s)!!.range
+            s = s.replaceRange(at, SharedTerms.resolve(r, s.substring(0, at.first)))
         }
         return s
     }
