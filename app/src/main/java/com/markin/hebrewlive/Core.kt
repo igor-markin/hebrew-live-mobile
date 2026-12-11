@@ -93,6 +93,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             com.markin.hebrewlive.live.Terms.vocabulary = com.markin.hebrewlive.live.Vocabulary.parse(it).withBuiltIn()
         }
         Trace.event("vocabulary", "entries" to com.markin.hebrewlive.live.Terms.vocabulary.entries.size)
+        // the dictionary shared with Tirgum for Android and Chrome (tirgum-core, T-605): without the file or on a bad one the app works as before
+        runCatching { app.assets.open("tirgum-core/terms.tsv").bufferedReader().use { it.readText() } }.getOrNull()?.let {
+            runCatching { com.markin.hebrewlive.live.SharedTerms.load(it) }
+        }
+        Trace.event("shared_terms", "loaded" to com.markin.hebrewlive.live.SharedTerms.isLoaded())
         state.version = BuildConfig.VERSION_NAME
         readPrefs()
         state.history.addAll(history.all())
