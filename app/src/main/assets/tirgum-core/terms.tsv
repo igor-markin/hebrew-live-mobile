@@ -306,3 +306,197 @@ he	ru	en	scope	register	topic	source	prefix	forms
 ועדת החקירה הממלכתית	государственная комиссия по расследованию		inline-forced	any	news	news names 11.12.2026 (public figures, parties, places; Hy-MT3 comparison)	yes	государственной комиссии по расследованию|государственной комиссии по расследованию|государственную комиссию по расследованию|государственной комиссией по расследованию|государственной комиссии по расследованию
 חמאס	ХАМАС		inline-forced	any	news	news names 11.12.2026 (public figures, parties, places; Hy-MT3 comparison)	yes	
 שב"כ	ШАБАК		inline-forced	any	news	news names 11.12.2026 (public figures, parties, places; Hy-MT3 comparison)	yes	
+בן גביר	Бен-Гвир		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Бен-Гвира|Бен-Гвиру|Бен-Гвира|Бен-Гвиром|Бен-Гвире
+מכתזית	водомёт		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	водомёта|водомёту|водомёт|водомётом|водомёте
+מכת"זית	водомёт		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	водомёта|водомёту|водомёт|водомётом|водомёте
+נתיבי איילון	шоссе Аялон		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+כיכר החטופים	площадь Заложников		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	площади Заложников|площади Заложников|площадь Заложников|площадью Заложников|площади Заложников
+גא"פ	«Исламский джихад»		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	«Исламского джихада»|«Исламскому джихаду»|«Исламский джихад»|«Исламским джихадом»|«Исламском джихаде»
+חדשות 13	«Новости 13»		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+ערוץ 13	13-й канал		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	13-го канала|13-му каналу|13-й канал|13-м каналом|13-м канале
+פזשכיאן	Пезешкиан		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Пезешкиана|Пезешкиану|Пезешкиана|Пезешкианом|Пезешкиане
+רונן בר	Ронен Бар		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Ронена Бара|Ронену Бару|Ронена Бара|Роненом Баром|Ронене Баре
+דפנה ליאל	Дафна Лиэль		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Дафны Лиэль|Дафне Лиэль|Дафну Лиэль|Дафной Лиэль|Дафне Лиэль
+ויז אייר	Wizz Air		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+פרקליטות המדינה	Государственная прокуратура		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Государственной прокуратуры|Государственной прокуратуре|Государственную прокуратуру|Государственной прокуратурой|Государственной прокуратуре
+שערי העיתונים	первые полосы газет		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	первых полос газет|первым полосам газет|первые полосы газет|первыми полосами газет|первых полосах газет
+ספק חיצוני		external supplier	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+עיצומים		labor sanctions	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+ביד קשה		with a firm hand	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+הטמינו מטענים		planted explosive devices	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+מתנה את		conditions	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	no	
+יום השבת הקדוש		the holy Sabbath day	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+שבת קודש		the holy Sabbath	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+מורנינג	Morning		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	
+חשבונית ירוקה	Greeninvoice		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	
+מספר הקצאה	номер распределения		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	номера распределения|номеру распределения|номер распределения|номером распределения|номере распределения
+מספרי הקצאה	номера распределения		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	номеров распределения|номерам распределения|номера распределения|номерами распределения|номерах распределения
+הצעות מחיר	коммерческие предложения		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	коммерческих предложений|коммерческим предложениям|коммерческие предложения|коммерческими предложениями|коммерческих предложениях
+תקבולים	Поступления		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+מועדפים	Избранное		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+ניהול מועדפים	Управление избранным		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+ניהול שוטף	Текущее управление		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+חיובים פתוחים	Открытые начисления		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+הבנתי	Понятно		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+תום התוקף		the expiry date	inline-english	any	gov	tirgum Chrome journal (13.12.2026)	yes	
+שנה צבע		Change color	inline-english	label	gov	tirgum Chrome journal (13.12.2026)	no	
+מאנדיי		monday.com	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+מונדיי		monday.com	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+דאטה		data	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'ינירס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'ינירס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'יניירס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'יניירס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'יניונס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'יניאנס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'יניארס		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'ינירים		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'ינירים		engineers	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'יניר		engineer	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'יניר		engineer	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'ינייר		engineer	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'ינייר		engineer	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'יניאן		engineering	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'ינירינג		engineering	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'ינירינג		engineering	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אנג'יניירינג		engineering	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אינג'יניירינג		engineering	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+סרוויסים		services	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+סרוויס		service	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+מיקרוסרוויסים		microservices	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+מיקרו סרוויסים		microservices	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+מיקרוס סרוויסים		microservices	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+מיקרו-סרוויסים		microservices	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+קפקא		Kafka	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+סטרימינג		streaming	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+ווירהאוס		warehouse	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+וורהאוס		warehouse	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+ויירהאוס		warehouse	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+וור האוס		warehouse	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+ווירהאוז		warehouse	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אייג'נטים		agents	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אייגנטים		agents	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+agentים		agents	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+איג'נטים		agents	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אייג'נט		agent	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אייגנט		agent	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ראג		RAG	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+רעג		RAG	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+דומיין		domain	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+ביי איי		BI	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+בי איי		BI	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+בי-איי		BI	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+איי לבל		high level	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+איי-לבל		high level	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+היי לבל		high level	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+היי-לבל		high level	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+הייל לבל		high level	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אקספיריאנס		experience	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+אקספיריינס		experience	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+הקפיריאנס		experience	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
+דאטהבייס		database	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דאטה בייס		database	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דאטה-בייס		database	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פייפליין		pipeline	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פייפ ליין		pipeline	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פייפליינים		pipelines	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פייפליינס		pipelines	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרודקט		product	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרודקשן		production	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דיפלוי		deploy	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+בקאנד		backend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+בק-אנד		backend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+באקאנד		backend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+בק אנד		backend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרונטאנד		frontend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרונט-אנד		frontend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרונט אנד		frontend	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פולסטאק		full-stack	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פול סטאק		full-stack	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פול-סטאק		full-stack	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דבאופס		DevOps	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דב-אופס		DevOps	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דב אופס		DevOps	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+קלאוד		cloud	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אנליטיקס		analytics	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ספארק		Spark	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+איירפלואו		Airflow	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+איירפלו		Airflow	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סנופלייק		Snowflake	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דאטהבריקס		Databricks	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דאטה בריקס		Databricks	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ביגקוורי		BigQuery	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ביג קוורי		BigQuery	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פייתון		Python	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פיתון		Python	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ג'אווה		Java	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ג'אבה		Java	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+קוברנטיס		Kubernetes	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+קוברנטיז		Kubernetes	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+קוברנטס		Kubernetes	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דוקר		Docker	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ריאקט		React	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אמבדינגס		embeddings	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אמבדינגים		embeddings	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרומפט		prompt	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פרומפטים		prompts	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פיין טיונינג		fine-tuning	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פיינטיונינג		fine-tuning	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סטארטאפ		startup	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סטארט-אפ		startup	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סטארט אפ		startup	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ריקרוטר		recruiter	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ריקרוטרית		recruiter	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אינטרוויו		interview	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+טים ליד		team lead	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+טים-ליד		team lead	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+טק ליד		tech lead	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+טק-ליד		tech lead	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סיניור		senior	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ג'וניור		junior	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+הייבריד		hybrid	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+רימוט		remote	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אונבורדינג		onboarding	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ספרינט		sprint	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ספרינטים		sprints	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סקראם		Scrum	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ג'ירה		Jira	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סלאק		Slack	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+גיטהאב		GitHub	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+גיט האב		GitHub	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+קוד ריוויו		code review	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פיצ'ר		feature	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פיצ'רים		features	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דשבורד		dashboard	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+דשבורדים		dashboards	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+מטריקות		metrics	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סקיילביליות		scalability	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סקלביליות		scalability	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+לייטנסי		latency	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+וויקס		Wix	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ויקס		Wix	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+צ'קפוינט		Check Point	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+צ'ק פוינט		Check Point	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ג'ייפרוג		JFrog	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ג'יי פרוג		JFrog	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סייברארק		CyberArk	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סייבר ארק		CyberArk	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אפספלייר		AppsFlyer	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אפס פלייר		AppsFlyer	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+מובילאיי		Mobileye	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+טאבולה		Taboola	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אאוטבריין		Outbrain	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+לייטריקס		Lightricks	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ריסקיפייד		Riskified	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אמדוקס		Amdocs	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אנבידיה		Nvidia	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אנווידיה		Nvidia	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סיילספורס		Salesforce	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פייפאל		PayPal	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סנייק		Snyk	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+ווקמי		WalkMe	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+איטורו		eToro	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+אי-טורו		eToro	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+פלייטיקה		Playtika	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סולאראדג'		SolarEdge	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	
+סולאר אדג'		SolarEdge	inline-english	any	tech	hi-tech glossary 13.12.2026	yes	

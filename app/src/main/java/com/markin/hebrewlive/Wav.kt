@@ -35,4 +35,15 @@ object Wav {
         out.flush()
         return 44 + data
     }
+
+    /**
+     * Both sides as one track (0.34.0, Igor 13.12: «склеить финальную запись»): the other side and me added sample by
+     * sample, clipped to 16 bits; the shorter side ends in silence. Each side is a separate microphone of the call, so
+     * adding them is what a listener of the call heard.
+     */
+    fun mix(left: ShortArray, right: ShortArray): ShortArray =
+        ShortArray(maxOf(left.size, right.size)) { k ->
+            val v = (if (k < left.size) left[k].toInt() else 0) + (if (k < right.size) right[k].toInt() else 0)
+            v.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
 }

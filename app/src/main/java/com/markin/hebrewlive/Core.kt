@@ -1342,12 +1342,47 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     }
                     return out
                 }
+                /**
+                 * My side in the language I speak (0.34.0, call of 13.12: I answered an interview in English and my side,
+                 * heard as Hebrew only, was empty): each phrase Hebrew, or English/Russian where the English/Russian
+                 * recognizer hears it ([transcribeSide] "auto"), then translated from its language. Without that
+                 * recognizer my side is Hebrew, as before.
+                 */
+                fun mineAuto(samples: ShortArray): List<History.Line>? {
+                    if (engine.foreignAsr == null) return lines(samples, "me", 100_000)
+                    val heard = transcribeSide(samples, "me", 100_000, "auto", stop) ?: return null
+                    mt.genders = { Genders(LiveSettings.me, otherGender.ifEmpty { null }, oneToOne = true) }
+                    mt.onSpeaker = { }
+                    val context = ArrayDeque<Pair<String, String>>()
+                    val out = mutableListOf<History.Line>()
+                    for (l in heard) {
+                        if (stop()) return null
+                        val src = l.original.trim()
+                        val ru = when {
+                            src.isEmpty() -> ""
+                            l.lang == "ru" -> src
+                            else -> {
+                                val text = if (l.lang == "he") LiveText.heardFix(src).let { if (MenuWords.enabled) MenuWords.fix(it) else it } else src
+                                // the context only in the same language, as in [translateCall]
+                                val pairs = context.filter { HEBREW_LETTER.containsMatchIn(it.first) == (l.lang == "he") }
+                                LiveText.balanceQuotes(mt.translateSentence(text, l.lang, "ru", pairs, why = "second_pass").words).joinToString(" ")
+                            }
+                        }
+                        out += l.copy(ru = ru)
+                        if (l.lang != "ru" && LiveText.saysSomething(ru)) {
+                            context.addLast(LiveText.asEnded(src) to LiveText.asEnded(ru))
+                            while (context.size > LiveSettings.context) context.removeFirst()
+                        }
+                    }
+                    Trace.event("me_auto", "id" to s.id, "lines" to out.size, "langs" to out.groupingBy { it.lang }.eachCount())
+                    return out
+                }
                 val other = if (mine) null else lines(pcm.first, "other", 1) ?: return@thread
                 val heard = other ?: s.lines.filter { it.side != "me" }
                 // My channel also catches the other side from the loudspeaker (Pixel 28.11: my side «said» the
                 // answering machine's words): a line that repeats the other side is not mine.
-                val me = if (s.sides == "both") (lines(pcm.second, "me", 100_000) ?: return@thread).filter { line ->
-                    val echo = heard.any { sameWords(line.he, it.he) }
+                val me = if (s.sides == "both") (mineAuto(pcm.second) ?: return@thread).filter { line ->
+                    val echo = heard.any { sameWords(line.original, it.original) } || CallText.echo(line, heard)
                     if (echo) Trace.event("me_echo", "id" to s.id, "at" to line.at)
                     !echo
                 } else emptyList()
@@ -1506,16 +1541,21 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         }
     }
 
-    /** The call has sound to save: "call" (its recording, both sides) and/or "asr" (what the recognizer heard, debug WAV). */
+    /**
+     * The call has sound to save: "call" (its recording, both sides), "mix" (both sides as one track, when both were
+     * recorded) and/or "asr" (what the recognizer heard, debug WAV).
+     */
     override fun wavKinds(id: String): List<String> {
         val s = history.get(id) ?: return emptyList()
-        return listOfNotNull("call".takeIf { s.recording != null }, "asr".takeIf { File(sessionsDir, "$id.wav").exists() })
+        return listOfNotNull("call".takeIf { s.recording != null }, "mix".takeIf { s.recording != null && s.sides == "both" },
+            "asr".takeIf { File(sessionsDir, "$id.wav").exists() })
     }
 
     /**
      * «Сохранить запись (.wav)» (0.19.3, Igor 01.12: «скачивание wav записи»): `kind` "call" decodes the call's recording
      * (Opus) to a 16 kHz WAV, stereo when both sides were recorded (the other side left, me right); "asr" copies the
-     * debug WAV of the session, the other side exactly as the recognizer heard it (16 kHz mono, lossless). Into
+     * debug WAV of the session, the other side exactly as the recognizer heard it (16 kHz mono, lossless); "mix" is
+     * the recording with both sides in one mono track (0.34.0, Igor 13.12: «склеить финальную запись»). Into
      * Downloads/Hebrew Live.
      */
     override fun saveWav(id: String, kind: String) {
@@ -1523,7 +1563,11 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         if (cardsOwner?.id == id && engine.isRecording) { state.note = "Сначала закончи сессию: запись ещё пишется"; return }
         if (state.savingWav != null) return
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(s.startMs))
-        val name = if (kind == "asr") "hebrew-live-$stamp-asr.wav" else "hebrew-live-$stamp.wav"
+        val name = when (kind) {
+            "asr" -> "hebrew-live-$stamp-asr.wav"
+            "mix" -> "hebrew-live-$stamp-mix.wav"
+            else -> "hebrew-live-$stamp.wav"
+        }
         state.savingWav = id
         state.note = "Сохраняю $name…"
         thread(name = "save-wav") {
@@ -1537,7 +1581,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     val rec = s.recording ?: throw IllegalStateException("записи нет")
                     val (left, right) = Recorder.decode(app, rec) ?: throw IllegalStateException("запись не читается")
                     val stereo = s.sides == "both" && right.isNotEmpty()
-                    Trace.downloadStream(name, "audio/wav") { out -> bytes = Wav.write(out, LiveEngine.RATE, left, if (stereo) right else null) }
+                    Trace.downloadStream(name, "audio/wav") { out ->
+                        bytes = if (kind == "mix") Wav.write(out, LiveEngine.RATE, if (stereo) Wav.mix(left, right) else left)
+                            else Wav.write(out, LiveEngine.RATE, left, if (stereo) right else null)
+                    }
                 }
                 Trace.event("call_wav", "id" to id, "kind" to kind, "bytes" to bytes)
                 main.post {

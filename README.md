@@ -76,6 +76,22 @@ On the first start of 0.32.0 the app deletes what the removed parts left on the 
 used (`Cleanup.kt`, once; the journal has `cleanup`): `bergamot/enhe`, `ruen` and `enru` (en→ru 2.1), everything in
 `models/` except Parakeet and Kroko English, the temporary sound files in the cache and the saved voice choices.
 
+## Both sides of a call (0.34.0)
+
+The call recording is stereo: the other side on the left, me on the right (`Recorder.kt`). Igor 13.12: «склеить
+финальную запись». The call's menu now saves it either as two tracks («Сохранить запись, две дорожки») or as one
+(«Сохранить запись одной дорожкой», `Wav.mix`: both sides added sample by sample). The debug WAV («звук распознавания»)
+stays the other side only.
+
+My side is transcribed after the call from the right track. Until 0.33 it was heard as Hebrew only, so an interview
+answered in English (call of 13.12) left no line of mine. With the English/Russian recognizer loaded, each phrase of
+my side is now Hebrew, English or Russian as on the other side's «Определить сами» (`transcribeSide` "auto"), and is
+translated from its own language; the journal's `me_auto` line counts the lines by language.
+
+Hi-tech words said in Hebrew letters («מאנדיי», «דאטה אנג'ינירס», «קפקא», «רעג») come from the shared dictionary
+(tirgum-core, topic `tech`) as English before the he→en model: before it, «Monday» became «понедельник» and
+«engineers» «ангина».
+
 ## Translator: Bergamot (0.20.0)
 
 Igor 06.12: «полностью переходим на переводчик от файрфокс». The translator is Firefox's bergamot-translator
