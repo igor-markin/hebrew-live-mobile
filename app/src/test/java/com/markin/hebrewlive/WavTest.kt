@@ -46,4 +46,10 @@ class WavTest {
         assertEquals(44 + 20_000, out.size())
         assertEquals(9999 % 100, b.getShort(44 + 9999 * 2).toInt())
     }
+
+    /** «Одной дорожкой» (0.34.0): both sides added, clipped, the shorter side padded with silence. */
+    @Test fun mixAddsBothSidesAndClips() {
+        assertEquals(listOf(30, 11, 32767, -32768), Wav.mix(shortArrayOf(10, 11, 30000, -30000), shortArrayOf(20, 0, 30000, -30000)).map { it.toInt() })
+        assertEquals(listOf(1, 2, 3), Wav.mix(shortArrayOf(1), shortArrayOf(0, 2, 3)).map { it.toInt() })
+    }
 }

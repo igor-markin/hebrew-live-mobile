@@ -57,6 +57,15 @@ class SharedTermsTest {
         assertEquals("налоговая отправила письмо.", Terms.unmark("$m отправила письмо.", ru))
     }
 
+    /** The interview call of 13.12: hi-tech words the recognizer wrote in Hebrew letters go to the translator in English. */
+    @Test fun hiTechWordsInHebrewLettersBecomeEnglish() {
+        assertEquals(Pair("אני חלק מהצוות של data engineers, אני מ monday.com", emptyList<String>()),
+            he("אני חלק מהצוות של הדאטה אנג'ינירס, אני ממאנדיי"))
+        assertEquals("כל העולמות של Kafka, ו microservices, אם זה RAG", he("כל העולמות של קפקא, ומיקרוסרוויסים, אם זה רעג").first)
+        assertEquals("כמה של agents, בתוך ה-Weare-houte", he("כמה של agentים, בתוך ה-Weare-houte").first)
+        assertEquals("תגיד לי על experience שלך", he("תגיד לי על ההקפיריאנס שלך").first)
+    }
+
     @Test fun lostOrDoubledMarkIsStillNoticed() {
         val (_, ru) = he("ממס הכנסה")
         assertNull(Terms.unmark("письмо от налоговой", ru))

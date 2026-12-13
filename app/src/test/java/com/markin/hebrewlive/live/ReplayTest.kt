@@ -32,6 +32,9 @@ class ReplayTest {
                 mapOf("stop" to it.stop, "tokens" to it.tokens, "gen_ms" to it.genMs) + translator.info()
             }
         }
+        // the shared dictionary as the phone loads it (Core.kt); -Preplay.terms=off replays without it
+        val terms = File("src/main/assets/tirgum-core/terms.tsv")
+        if (System.getProperty("replay.terms") != "off" && terms.isFile) SharedTerms.load(terms.readText()) else SharedTerms.unload()
         val out = File(System.getProperty("replay.out") ?: "replay.jsonl").bufferedWriter()
         val t0 = System.nanoTime()
         var audio = 0.0
