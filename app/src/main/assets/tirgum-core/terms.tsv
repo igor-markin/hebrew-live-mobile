@@ -306,6 +306,40 @@ he	ru	en	scope	register	topic	source	prefix	forms
 ועדת החקירה הממלכתית	государственная комиссия по расследованию		inline-forced	any	news	news names 11.12.2026 (public figures, parties, places; Hy-MT3 comparison)	yes	государственной комиссии по расследованию|государственной комиссии по расследованию|государственную комиссию по расследованию|государственной комиссией по расследованию|государственной комиссии по расследованию
 חמאס	ХАМАС		inline-forced	any	news	news names 11.12.2026 (public figures, parties, places; Hy-MT3 comparison)	yes	
 שב"כ	ШАБАК		inline-forced	any	news	news names 11.12.2026 (public figures, parties, places; Hy-MT3 comparison)	yes	
+בן גביר	Бен-Гвир		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Бен-Гвира|Бен-Гвиру|Бен-Гвира|Бен-Гвиром|Бен-Гвире
+מכתזית	водомёт		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	водомёта|водомёту|водомёт|водомётом|водомёте
+מכת"זית	водомёт		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	водомёта|водомёту|водомёт|водомётом|водомёте
+נתיבי איילון	шоссе Аялон		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+כיכר החטופים	площадь Заложников		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	площади Заложников|площади Заложников|площадь Заложников|площадью Заложников|площади Заложников
+גא"פ	«Исламский джихад»		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	«Исламского джихада»|«Исламскому джихаду»|«Исламский джихад»|«Исламским джихадом»|«Исламском джихаде»
+חדשות 13	«Новости 13»		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+ערוץ 13	13-й канал		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	13-го канала|13-му каналу|13-й канал|13-м каналом|13-м канале
+פזשכיאן	Пезешкиан		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Пезешкиана|Пезешкиану|Пезешкиана|Пезешкианом|Пезешкиане
+רונן בר	Ронен Бар		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Ронена Бара|Ронену Бару|Ронена Бара|Роненом Баром|Ронене Баре
+דפנה ליאל	Дафна Лиэль		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Дафны Лиэль|Дафне Лиэль|Дафну Лиэль|Дафной Лиэль|Дафне Лиэль
+ויז אייר	Wizz Air		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+פרקליטות המדינה	Государственная прокуратура		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	Государственной прокуратуры|Государственной прокуратуре|Государственную прокуратуру|Государственной прокуратурой|Государственной прокуратуре
+שערי העיתונים	первые полосы газет		inline-forced	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	первых полос газет|первым полосам газет|первые полосы газет|первыми полосами газет|первых полосах газет
+ספק חיצוני		external supplier	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+עיצומים		labor sanctions	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+ביד קשה		with a firm hand	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+הטמינו מטענים		planted explosive devices	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+מתנה את		conditions	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	no	
+יום השבת הקדוש		the holy Sabbath day	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+שבת קודש		the holy Sabbath	inline-english	any	news	offline-translator journal 1.0.12 (13.12.2026)	yes	
+מורנינג	Morning		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	
+חשבונית ירוקה	Greeninvoice		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	
+מספר הקצאה	номер распределения		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	номера распределения|номеру распределения|номер распределения|номером распределения|номере распределения
+מספרי הקצאה	номера распределения		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	номеров распределения|номерам распределения|номера распределения|номерами распределения|номерах распределения
+הצעות מחיר	коммерческие предложения		inline-forced	any	gov	tirgum Chrome journal (13.12.2026)	yes	коммерческих предложений|коммерческим предложениям|коммерческие предложения|коммерческими предложениями|коммерческих предложениях
+תקבולים	Поступления		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+מועדפים	Избранное		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+ניהול מועדפים	Управление избранным		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+ניהול שוטף	Текущее управление		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+חיובים פתוחים	Открытые начисления		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+הבנתי	Понятно		whole	label	gov	tirgum Chrome journal (13.12.2026)	yes	
+תום התוקף		the expiry date	inline-english	any	gov	tirgum Chrome journal (13.12.2026)	yes	
+שנה צבע		Change color	inline-english	label	gov	tirgum Chrome journal (13.12.2026)	no	
 מאנדיי		monday.com	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
 מונדיי		monday.com	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	
 דאטה		data	inline-english	any	tech	hebrew-live call 13.12.2026 (recognizer forms)	yes	

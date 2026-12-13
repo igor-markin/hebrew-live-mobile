@@ -181,33 +181,65 @@ private val CASE_OF: Map<String, Int> = HashMap<String, Int>().also { m -> // 0 
 private val DATIVE_VERB: Set<String> = "звоню звонил звонила звонит звонят позвонил позвонила позвоню позвонит позвонить звонить помогаю помогает помогла помог помочь отвечает ответил ответила ответить".split(" ").toSet()
 private val MOTION: Set<String> = "пошёл пошел пошла пошли иду идём идем идти идут ходил ходила ходили еду едем едут ехать поеду поедем поехал поехала поехали приехал приехала приехали приеду приедем приехать ездил ездила езжу отправил отправила отправили отправлю отправляю отправлен отправлена отправить направил направила направлен направлена направляюсь обратился обратилась обратился обращусь обратиться подал подала подали подам подать подаю записал записала записали записан записана записаться запишусь вернулся вернулась вернусь вернуться возвращаюсь прийти придти пришёл пришел пришла пришли приду зашёл зашел зашла зайду заеду звоню звонил звонила позвонил позвонила позвоню позвонить звонить поступил поступила поступить попасть попал попала лечу летел летела полетел вошёл вошел войти вступил вступить перейти перешёл перевёл перевела перевести сдал сдала сдать положить войди войдите зайди зайдите иди идите приезжай приезжайте позвони позвоните отправь отправьте подай подайте повезли повёз повез повезла везу везём привёз привез привезли отвёз отвез отвезли".split(" ").toSet()
 
-private fun lastWords(before: String): List<String> {
+// the words before a mark without punctuation, as written (case kept), at most `n` from the end
+private fun rawWords(before: String, n: Int): List<String> {
     val out = ArrayList<String>()
     for (w in before.split(Regex("[ \\t\\n\\r\\u00a0]+"))) {
         val x = StringBuilder()
         for (c in w) if ("«»\"'“”„()[]{}.,;:!?…—–".indexOf(c) < 0) x.append(c)
-        if (x.isNotEmpty()) out.add(x.toString().lowercase())
+        if (x.isNotEmpty()) out.add(x.toString())
     }
-    return if (out.size > 4) out.subList(out.size - 4, out.size) else out
+    return if (out.size > n) out.subList(out.size - n, out.size) else out
 }
+
+private fun lastWords(before: String): List<String> = rawWords(before, 4).map { it.lowercase() }
+
+// two-word prepositions that take the genitive (version 4)
+private val COMPOUND_GEN: Set<String> = setOf("в отношении", "в ходе", "в рамках", "в течение", "в результате", "со стороны", "в адрес",
+    "в пользу", "в честь", "в качестве", "в лице", "во время", "в составе", "в преддверии", "в интересах")
+// endings of a title noun in the case its preposition asks for: «с канцлером», «от министра», «к послу»
+private val TITLE_END: Map<Int, Regex> = mapOf(0 to Regex("(а|я)$"), 1 to Regex("(у|ю)$"), 3 to Regex("(ом|ем|ём|ой|ей)$"))
+
+private fun isUpper(w: String): Boolean { val c = w[0]; return c != c.lowercaseChar() && c == c.uppercaseChar() }
 
 // 0..4 as in CASE_OF, or -1 for the nominative (nothing known)
 fun caseBefore(before: String): Int {
     val ws = lastWords(before)
     if (ws.isEmpty()) return -1
     val last = ws[ws.size - 1]
+    if (ws.size >= 2 && COMPOUND_GEN.contains(ws[ws.size - 2] + " " + last)) return 0
     if (last == "в" || last == "во" || last == "на") {
         for (i in 0 until ws.size - 1) if (MOTION.contains(ws[i])) return 2
         return 4
     }
     if (DATIVE_VERB.contains(last)) return 1
-    return CASE_OF[last] ?: -1
+    return CASE_OF[last] ?: titleCase(before)
+}
+
+// «с канцлером Германии 9301»: the mark stands beside a title noun, after at most two names in the genitive
+// (capitalised words); it takes the case of the title when the title has the ending of its preposition's case
+private fun titleCase(before: String): Int {
+    val raw = rawWords(before, 5)
+    var i = raw.size - 1
+    var skipped = 0
+    while (i > 0 && skipped < 2 && isUpper(raw[i])) { i--; skipped++ }
+    if (i < 1) return -1
+    val title = raw[i].lowercase()
+    val c = CASE_OF[raw[i - 1].lowercase()] ?: return -1
+    val end = TITLE_END[c] ?: return -1
+    return if (end.containsMatchIn(title)) c else -1
 }
 
 fun formAfter(t: Term, before: String): String {
     val c = caseBefore(before)
     return if (c < 0 || t.forms.size != 5) t.ru else t.forms[c]
 }
+
+// «в 9301 году»: the second model reads a mark after «в» as a year and adds «году»; the term is never a year,
+// so the word goes (journal of Tirgum 1.0.12: «в Тель-Авиве году», «в Хайфе году»). Returns how many characters to skip.
+private val YEAR_AFTER = Regex("^ (году|года|г\\.)(?![\\p{L}\\p{N}])")
+
+fun yearAfter(rest: String): Int = YEAR_AFTER.find(rest)?.value?.length ?: 0
 
 fun fill(out: String, mark: String, t: Term): String {
     val res = StringBuilder()
@@ -218,6 +250,7 @@ fun fill(out: String, mark: String, t: Term): String {
         res.append(out, from, at)
         res.append(formAfter(t, res.toString()))
         from = at + mark.length
+        from += yearAfter(out.substring(from))
     }
     return res.append(out.substring(from)).toString()
 }
