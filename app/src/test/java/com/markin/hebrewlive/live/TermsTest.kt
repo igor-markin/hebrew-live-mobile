@@ -10,7 +10,7 @@ class TermsTest {
     }
 
     @Test fun charactersTheRecognizerLacksAreDropped() {
-        assertEquals(listOf("שיבא"), LiveSettings.parseTerms("«שיבא»!\n:1.5\n—"))
+        assertEquals(listOf("שיבא"), LiveSettings.parseTerms("«שיבא»!\n—"))
         assertEquals(listOf("1 5"), LiveSettings.parseTerms(":1.5"))
     }
 
