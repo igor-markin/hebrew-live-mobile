@@ -60,4 +60,7 @@ decoder.int8.onnx feb03e7c8aa761593a9284a6fa1e91259be3702de75f630062256c1a59c5a9
 joiner.int8.onnx 1d2c6d8e6dabc5eb52de52e95718e9bdfbffbfe7ead3808fb5ffd74e83bd9cae
 tokens.txt e4ebb5e72a6aeef47437a55fa2308ebbedb7c51c557de7a89bf965c23ea9af4a
 LIST
+# The word pieces for hotwords (0.35.0) are committed: app/src/main/assets/hotwords/bpe.vocab is bpe.model of the same
+# revision as "piece<TAB>score" lines (sentencepiece: id_to_piece(i), get_score(i)); its pieces equal tokens.txt.
+check app/src/main/assets/hotwords/bpe.vocab 9e6534080d66310a383c77dde1fa26e04c1c53162a7de734b559181a1d4a422e
 echo "deps ok"

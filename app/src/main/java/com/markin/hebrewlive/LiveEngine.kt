@@ -24,6 +24,7 @@ import com.markin.hebrewlive.live.ForeignWatch
 import com.markin.hebrewlive.live.Genders
 import com.markin.hebrewlive.live.Lexicon
 import com.markin.hebrewlive.live.LiveSettings
+import com.markin.hebrewlive.live.MicGain
 import com.markin.hebrewlive.live.RawModel
 
 
@@ -370,6 +371,9 @@ class LiveEngine(
             numThreads = 2,
             modelType = "zipformer2",
             provider = "cpu",
+            // the word pieces of the model's bpe.model (ivrit-ai ee769a2), so terms typed in Hebrew become hotwords
+            modelingUnit = "bpe",
+            bpeVocab = "hotwords/bpe.vocab",
         ),
         endpointConfig = EndpointConfig(
             // The endpoint is the desktop's pause: 0.8 s of silence after speech. Sentences are no longer cut by
@@ -379,8 +383,16 @@ class LiveEngine(
             rule3 = EndpointRule(false, 0f, 30f),
         ),
         enableEndpoint = true,
-        decodingMethod = "greedy_search",
+        // 0.35.0: beam search over 4 paths with the meeting's terms (LiveSettings.terms) as hotwords; on the meetup of
+        // 14.12, +25 % compute on 2 threads, the same WER and 110 terms right of 135 against 101 (asr-candidates.md).
+        // blank_penalty stays 0: 0.5-2.0 cut lost words but added more inserted ones (WER 32.8-38.5 %).
+        decodingMethod = "modified_beam_search",
+        maxActivePaths = 4,
+        hotwordsScore = 1.5f,
     )
+
+    private fun traceTerms(terms: String) =
+        Trace.event("asr_terms", "count" to if (terms.isEmpty()) 0 else terms.count { it == '/' } + 1, "audio_s" to audioS)
 
     private fun openMic(): AudioInput? = MicInput(audioManager).takeIf { it.ok } ?: run {
         listener.onStatus("Микрофон недоступен")
@@ -442,7 +454,13 @@ class LiveEngine(
         var (recognizer, heard) = recognizerFor(LiveSettings.otherLang)
         hearing = heard
         append.srcLang = heard
-        var stream = recognizer.createStream("")
+        /** The hotwords of the stream now: the meeting's terms for Hebrew, none for English (greedy, no word pieces). */
+        fun hotwordsFor(lang: String) = if (lang == "he") LiveSettings.hotwords() else ""
+        var streamTerms = hotwordsFor(heard)
+        var stream = recognizer.createStream(streamTerms)
+        traceTerms(streamTerms)
+        /** +20 dB with a limiter on the microphone (0.35.0); kept for the session, so its gain goes on between chunks. */
+        val gain = MicGain()
         /** The language asked for when this stream began: a switch during the call starts a new stream. */
         var asked = LiveSettings.otherLang
         Trace.event("recognizer_lang", "asked" to asked, "hearing" to heard, "audio_s" to audioS)
@@ -462,7 +480,14 @@ class LiveEngine(
         var secCompute = 0.0
         var lastSystem = SystemClock.elapsedRealtime()
         fun restart() {
-            recognizer.reset(stream)
+            val terms = hotwordsFor(hearing)
+            if (terms != streamTerms) {
+                // terms changed during the session: the next phrase gets a stream with them
+                stream.release()
+                stream = recognizer.createStream(terms)
+                streamTerms = terms
+                traceTerms(terms)
+            } else recognizer.reset(stream)
             streamStart = audioS
             append.streamReset()
         }
@@ -531,7 +556,8 @@ class LiveEngine(
                     recognizer = next.first
                     hearing = next.second
                     append.srcLang = hearing
-                    stream = recognizer.createStream("")
+                    streamTerms = hotwordsFor(hearing)
+                    stream = recognizer.createStream(streamTerms)
                     streamStart = audioS
                     append.streamReset()
                     Trace.event("recognizer_lang", "asked" to asked, "hearing" to hearing, "audio_s" to audioS)
@@ -544,6 +570,8 @@ class LiveEngine(
                 secEnergy += energy
                 secPeakDb = maxOf(secPeakDb, levelDb)
                 source = input.label
+                // the level above is what the microphone heard; the recognizer hears it louder
+                if (mode == Mode.MIC && LiveSettings.micGain) gain.process(samples)
                 val t0 = System.nanoTime()
                 stream.acceptWaveform(samples, RATE)
                 var decoded = false

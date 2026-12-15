@@ -6,7 +6,7 @@ Android 17), with no Mac in the loop. The live screen is a port of the desktop's
 the phone app.
 
 ```text
-microphone or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, CPU, 2 threads)
+microphone (+20 dB, limiter) or call audio 16 kHz ─► sherpa-onnx zipformer2 (ivrit.ai, int8, CPU, 2 threads, beam 4 + meeting terms)
                                       │ words with times; a pause = endpoint (0.8 s of silence)
                                       ▼
                     append-only screen (live/AppendLive): a call at a clause end once a word after it is heard,
@@ -91,6 +91,20 @@ translated from its own language; the journal's `me_auto` line counts the lines 
 Hi-tech words said in Hebrew letters («מאנדיי», «דאטה אנג'ינירס», «קפקא», «רעג») come from the shared dictionary
 (tirgum-core, topic `tech`) as English before the he→en model: before it, «Monday» became «понедельник» and
 «engineers» «ангина».
+
+## Louder microphone and meeting terms (0.35.0)
+
+From the recording of the meetup of 14.12 (1:48 of a talk in a hall, scored against ivrit-ai whisper large-v3; the
+comparison is `asr-candidates.md` of 15.12 in the assistant's project files):
+
+- The microphone's sound gets +20 dB with a limiter before the recognizer (`MicGain`, switch «Усиливать микрофон»,
+  on by default). The phone recorded the hall at -42.5 LUFS; the gain took WER from 31.8 % to 30.6 %. Calls are not
+  touched. Noise suppressors are not used: RNNoise (34.1 %) and DeepFilterNet3 (40.8 %) cut the quiet consonants.
+- The Hebrew recognizer decodes with `modified_beam_search` over 4 paths instead of greedy, and the terms typed in
+  «Настройки → Перевод → Термины встречи» are its hotwords (score 1.5, word pieces from
+  `assets/hotwords/bpe.vocab`, made from the model's `bpe.model`). On the talk with its 20 terms: same WER, 110 terms
+  right of 135 against 101, about +25 % recognizer time on 2 threads. `blank_penalty` stays 0 (0.5-2.0: WER 32.8-38.5 %).
+- The journal has `asr_terms` (how many hotwords a stream got) and the switches in `settings` (`mic_gain`, `terms`).
 
 ## Translator: Bergamot (0.20.0)
 

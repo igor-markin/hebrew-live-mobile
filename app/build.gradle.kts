@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 131
-        versionName = "0.34.0-pixel"
+        versionCode = 132
+        versionName = "0.35.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         externalNativeBuild {
@@ -84,7 +84,7 @@ android {
 
     androidResources {
         // Keep the recognizer files uncompressed so sherpa-onnx can read them from assets quickly.
-        noCompress += listOf("onnx", "txt")
+        noCompress += listOf("onnx", "txt", "vocab")
     }
 
     lint {
