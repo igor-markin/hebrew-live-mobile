@@ -72,6 +72,32 @@ object LiveSettings {
     /** Seconds of silence after speech that end a phrase (the recognizer's endpoint); taken at the next start. */
     @Volatile var pause = 0.8
 
+    /** +20 dB with a limiter on the microphone before the recognizer ([MicGain], 0.35.0); read for every chunk. */
+    @Volatile var micGain = true
+
+    /**
+     * Terms of the meeting (0.35.0): words or phrases in Hebrew, one per line (or split by commas), that the
+     * recognizer's beam search favours. On the meetup of 14.12 the talk's 20 terms took the right terms from 101 to
+     * 110 of 135 at the same WER. Taken at the next phrase.
+     */
+    @Volatile var terms = ""
+
+    /** [terms] as the recognizer's hotwords: phrases split by "/", at most [MAX_TERMS]. */
+    fun hotwords(): String = parseTerms(terms).joinToString("/")
+
+    const val MAX_TERMS = 200
+
+    /**
+     * The phrases of `text`: split at new lines, commas, semicolons and "/", vowel marks dropped, and every character
+     * but Hebrew and Latin letters, digits and the apostrophe made a space. Those are the characters the recognizer's
+     * word pieces are made of: a piece it does not know would make it drop the whole list.
+     */
+    fun parseTerms(text: String): List<String> = text.split('\n', ',', ';', '/')
+        .map { it.replace(Regex("[\u0591-\u05BD\u05BF-\u05C7]"), "").replace(Regex("[^\u05D0-\u05EAA-Za-z0-9']"), " ")
+            .trim().split(Regex("\\s+")).joinToString(" ") }
+        .filter { it.isNotEmpty() && it.length <= 60 }
+        .distinct().take(MAX_TERMS)
+
     /**
      * The final pass: a closed card is translated once more as a whole sentence, and that replaces its draft once.
      * Always on since 0.20.0: Bergamot translates the open sentence in pieces, the whole one reads better.
@@ -82,7 +108,8 @@ object LiveSettings {
 
     fun snapshot(): Map<String, Any?> = mapOf("deadline" to deadline, "weekdays" to weekdays, "numbers" to numbers,
         "menu" to menu, "pause" to pause, "gender" to gender, "me" to me, "other" to other, "other_heard" to otherHeard, "lang" to otherLang,
-        "mt_threads" to mtThreads, "draft_whole" to draftWhole, "drafts" to drafts)
+        "mt_threads" to mtThreads, "draft_whole" to draftWhole, "drafts" to drafts,
+        "mic_gain" to micGain, "terms" to terms)
 
     /** Sets one switch by its journal name; false for an unknown name or value (also a switch of 0.19 and before). */
     fun set(name: String, value: String): Boolean {
@@ -99,6 +126,8 @@ object LiveSettings {
             "mt_threads" -> mtThreads = value.toIntOrNull()?.takeIf { it in listOf(1, 2, 4) } ?: return false
             "draft_whole" -> draftWhole = value.toBooleanStrictOrNull() ?: return false
             "drafts" -> drafts = value.toBooleanStrictOrNull() ?: return false
+            "mic_gain" -> micGain = value.toBooleanStrictOrNull() ?: return false
+            "terms" -> terms = value.take(4000)
             else -> return false
         }
         return true

@@ -349,7 +349,7 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
         CallAccessUi.NOT_PAIRED -> "не настроен"
         CallAccessUi.OFF -> "выключен"
     }
-    "translation" -> "Иврит и размер текста"
+    "translation" -> "Иврит, размер текста, термины встречи"
     "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
         else "Не записываются"
     "models" -> LangPacks.ALL.filter { state.models[it.lang]?.ready == true }.map { it.label }
@@ -465,6 +465,38 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
     ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
         listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
+    SectionTitle("Распознавание иврита")
+    SwitchRow("Усиливать микрофон", "+20 дБ для тихого зала, громкое не искажается", actions.knob("mic_gain") == "true") {
+        actions.setKnob("mic_gain", it.toString())
+    }
+    TermsField(actions)
+}
+
+/**
+ * «Термины встречи» (0.35.0): words of the talk the recognizer should favour, one per line. Saved a second after the
+ * last change, so the journal gets one line per edit and not one per letter; a session takes them at its next phrase.
+ */
+@Composable
+private fun TermsField(actions: AppActions) {
+    val p = LocalPalette.current
+    var text by rememberSaveable { mutableStateOf(actions.knob("terms")) }
+    LaunchedEffect(text) {
+        kotlinx.coroutines.delay(1000)
+        if (text != actions.knob("terms")) actions.setKnob("terms", text)
+    }
+    val count = com.markin.hebrewlive.live.LiveSettings.parseTerms(text).size
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        T("Термины встречи", 16.sp, p.text, FontWeight.Medium)
+        T("Слова на иврите, по одному в строке: имена, названия, темы доклада. Распознавание будет слышать их чаще. " +
+            if (count == 0) "Пока пусто." else "Сейчас: $count.", 13.sp, p.muted, line = 18.sp)
+        Box(Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp))
+            .border(1.dp, p.outline, RoundedCornerShape(12.dp)).padding(12.dp)) {
+            if (text.isEmpty()) T("רובוטיקה\nטכניון", 16.sp, p.muted)
+            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().semantics { contentDescription = "Термины встречи" },
+                textStyle = TextStyle(color = p.text, fontSize = 16.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                cursorBrush = SolidColor(p.primary))
+        }
+    }
 }
 
 @Composable
