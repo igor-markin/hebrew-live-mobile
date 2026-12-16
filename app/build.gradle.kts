@@ -26,8 +26,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 133
-        versionName = "0.36.0-pixel"
+        versionCode = 134
+        versionName = "0.37.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         // T-737: the Mac's address on the tailnet (wss://<mac>.<tailnet>.ts.net:8770/ws), from -PmacUrl=…

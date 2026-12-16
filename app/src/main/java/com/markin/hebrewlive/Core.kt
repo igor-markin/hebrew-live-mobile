@@ -71,7 +71,7 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     private var session: History.Session? = null
     /** The session whose cards the engine is still writing (it may have stopped already). */
     @Volatile private var cardsOwner: History.Session? = null
-    private var recorder: Recorder? = null
+    @Volatile private var recorder: Recorder? = null
     @Volatile private var second: CallStream? = null
     private var secondThread: Thread? = null
     private val menu = IvrMenu()
@@ -843,12 +843,10 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
             recording = record, sim = s.sim)
         if (state.testArmed && kind == "call") Trace.event("test_call", "armed" to true)
         CallService.update(app, mic = kind == "mic")
-        engine.tap = null
         if (record) {
             val r = Recorder(app, if (s.sim) "HebrewLive-sim-$id" else "HebrewLive-$id")
             if (r.start()) {
                 recorder = r
-                engine.tap = { block, n -> r.left(block, n) }
                 secondThread = thread(name = "uplink") {
                     try { uplinkLoop(r) } catch (e: Throwable) { Trace.error("uplink", e) }
                 }
@@ -857,11 +855,50 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                 state.note = "Запись не началась: ${r.error}"
             }
         }
-        engine.speed.reset()
-        withTranslator()   // normally loaded already; a call waits for it while it loads
-        engine.start(if (kind == "call") LiveEngine.Mode.CALL else LiveEngine.Mode.MIC, id)
-        Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record)
+        // 0.37.0 (T-737, the call to *3555 of 16.12): the Mac hears and translates every session; the phone's own
+        // recognizer no longer takes the call's audio, so the call's screen shows what the Mac sends
+        MacLink.start(app, if (kind == "call") MacLink.Source.CALL else MacLink.Source.MIC, macSink(s))
+        Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record, "on" to "mac")
         changed()
+    }
+
+    /** The Mac's side of session `s`: its phrases become the screen's cards and the history's lines. */
+    private fun macSink(s: History.Session) = object : MacLink.Sink {
+        override fun final(line: MacLink.Line) {
+            if (session !== s) return
+            val at = (SystemClock.elapsedRealtime() - startedAt) / 1000.0 - (line.latencyS ?: 0.0)
+            val side = if (s.kind == "call") "other" else "mic"
+            val old = state.cards.indexOfFirst { it.id == line.id }
+            val words = line.he.split(' ').filter { it.isNotBlank() }
+            val card = CardUi(line.id, words, words.size, line.ru, open = false,
+                at = if (old >= 0) state.cards[old].at else at.coerceAtLeast(0.0), side = side, final = true)
+            if (old >= 0) state.cards[old] = card else state.cards.add(card)
+            while (state.cards.size > 200) state.cards.removeAt(0)
+            if (menu.update(card.id, card.hebrew, card.russian, card.at, null)) {
+                state.menu.clear()
+                state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
+            }
+            if (LiveText.saysSomething(line.he)) {
+                val h = History.Line(line.id, side, card.at, line.he, line.ru, true, "he", line.he)
+                val i = s.lines.indexOfFirst { it.id == line.id && it.side == side }
+                if (i >= 0) s.lines[i] = h else s.lines += h
+            }
+        }
+
+        override fun input(label: String?) {
+            if (session !== s) return
+            state.session = state.session?.copy(input = label)
+            changed()
+        }
+
+        override fun audio(block: ShortArray, n: Int) {
+            recorder?.left(block, n)
+        }
+    }
+
+    override fun startCall() {
+        if (session?.kind == "call" && session?.sim != true) return
+        callStarted()
     }
 
     @Volatile private var voipProbeAt = 0L
@@ -927,10 +964,9 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
         lastSession = s
         state.session = null
         state.partial = null
+        MacLink.stop()
         changed()
         thread(name = "session-stop") {
-            runCatching { engine.stop() }.onFailure { Trace.error("engine_stop", it) }
-            engine.tap = null
             runCatching { sec?.close() }
             secondThread?.join(2000)
             if (r != null) {
@@ -943,11 +979,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
                     s.peaksMe = if (r.hasRight) r.peaksRight() else ByteArray(0)
                     s.loudestDb = r.loudestDb
                 }.onFailure { Trace.error("recorder_finish", it) }
-            } else {
-                s.loudestDb = maxOf(s.loudestDb, engine.levelDb)
             }
             s.endMs = System.currentTimeMillis()
-            engine.speed.main()?.let { s.speed = it }
             Trace.event("session_end", "id" to s.id, "kind" to s.kind, "seconds" to s.seconds, "recording" to (s.recording != null),
                 "sides" to s.sides, "lines" to s.lines.size)
             main.post {
@@ -993,8 +1026,8 @@ class Core(private val app: Application) : LiveEngine.Listener, AppActions {
     }
 
     override fun togglePause() {
-        engine.translating = !engine.translating
-        state.session = state.session?.copy(paused = !engine.translating)
+        MacLink.paused = !MacLink.paused
+        state.session = state.session?.copy(paused = MacLink.paused)
     }
 
     override fun toDialer() {

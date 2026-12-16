@@ -33,11 +33,40 @@ import androidx.compose.ui.unit.sp
 import com.markin.hebrewlive.MacLink
 
 /**
- * «Перевод на Маке» (T-737, stage 1): the call's or the microphone's audio goes to the Mac, the text comes back.
- * The status is always a word and a sign as well as a colour.
+ * The Mac's state in words, a sign and a colour (never a colour alone): on the call's screen and on «Перевод на
+ * Маке». «Мак недоступен» is big: the translation stops while it shows.
  */
 @Composable
-fun MacScreen(back: () -> Unit) {
+fun MacStatus(modifier: Modifier = Modifier, compact: Boolean = false) {
+    val p = LocalPalette.current
+    val (sign, word, color) = when (MacLink.conn) {
+        MacLink.Conn.ONLINE -> Triple("✓", "Мак на связи" + (MacLink.rttMs?.let { " · $it мс" } ?: ""), Color(0xFF2E7D32))
+        MacLink.Conn.CONNECTING -> Triple("…", "Подключаюсь к Маку", p.muted)
+        MacLink.Conn.BUSY -> Triple("⛔", "Мак занят", Color(0xFFB3261E))
+        MacLink.Conn.OFFLINE -> Triple("✕", "Мак недоступен", Color(0xFFB3261E))
+        MacLink.Conn.OFF -> Triple("○", "Выключено", p.muted)
+    }
+    val bad = MacLink.conn == MacLink.Conn.OFFLINE || MacLink.conn == MacLink.Conn.BUSY
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(color.copy(alpha = 0.15f))
+        .padding(horizontal = 14.dp, vertical = if (compact && !bad) 8.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        T(sign, if (compact && !bad) 20.sp else 28.sp, color, FontWeight.Bold)
+        Column(Modifier.weight(1f)) {
+            T(word, if (MacLink.conn == MacLink.Conn.OFFLINE) 26.sp else if (compact) 15.sp else 18.sp, color, FontWeight.Bold)
+            if (MacLink.detail.isNotBlank()) T(MacLink.detail, 13.sp, p.muted)
+            if (MacLink.running && (!compact || bad || MacLink.input == null || MacLink.droppedS >= 1)) T(
+                "Звук: " + (MacLink.input ?: "не открыт") +
+                    (if (MacLink.droppedS >= 1) " · выброшено ${MacLink.droppedS.toInt()} с" else ""), 13.sp, p.muted)
+        }
+    }
+}
+
+/**
+ * «Перевод на Маке» (T-737, stage 1): the Mac's address and state. «Звонок» and «Микрофон» start the app's session
+ * (the same as autostart does on a call); its translation is on the call's screen.
+ */
+@Composable
+fun MacScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back: () -> Unit) {
     val p = LocalPalette.current
     val context = LocalContext.current
     var url by remember { mutableStateOf(MacLink.url(context)) }
@@ -46,38 +75,26 @@ fun MacScreen(back: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Header("Перевод на Маке", back = back)
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val (sign, word, color) = when (MacLink.conn) {
-                MacLink.Conn.ONLINE -> Triple("✓", "Мак на связи" + (MacLink.rttMs?.let { " · $it мс" } ?: ""), Color(0xFF2E7D32))
-                MacLink.Conn.CONNECTING -> Triple("…", "Подключаюсь к Маку", p.muted)
-                MacLink.Conn.BUSY -> Triple("⛔", "Мак занят", Color(0xFFB3261E))
-                MacLink.Conn.OFFLINE -> Triple("✕", "Мак недоступен", Color(0xFFB3261E))
-                MacLink.Conn.OFF -> Triple("○", "Выключено", p.muted)
-            }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(color.copy(alpha = 0.15f)).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                T(sign, 28.sp, color, FontWeight.Bold)
-                Column(Modifier.weight(1f)) {
-                    T(word, if (MacLink.conn == MacLink.Conn.OFFLINE) 26.sp else 18.sp, color, FontWeight.Bold)
-                    if (MacLink.detail.isNotBlank()) T(MacLink.detail, 13.sp, p.muted)
-                    if (MacLink.running) T(
-                        "Звук: " + (MacLink.input ?: "не открыт") +
-                            (if (MacLink.droppedS >= 1) " · выброшено ${MacLink.droppedS.toInt()} с" else ""), 13.sp, p.muted)
-                }
-            }
-            if (!MacLink.running) {
+            MacStatus()
+            val s = state.session
+            if (s == null) {
                 OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { T("Адрес Мака (wss://…/ws)", 12.sp, p.muted) })
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Btn("Звонок", Modifier.weight(1f), minHeight = 52.dp) {
-                        MacLink.setUrl(context, url); MacLink.start(context, MacLink.Source.CALL)
+                        MacLink.setUrl(context, url); actions.startCall()
                     }
                     Btn("Микрофон", Modifier.weight(1f), minHeight = 52.dp) {
-                        MacLink.setUrl(context, url); MacLink.start(context, MacLink.Source.MIC)
+                        MacLink.setUrl(context, url); actions.startMic()
                     }
                 }
+                T("На звонке перевод включается сам, если включён автозапуск.", 13.sp, p.muted, line = 18.sp)
             } else {
-                Btn("Стоп (" + (if (MacLink.source == MacLink.Source.CALL) "звонок" else "микрофон") + ")",
-                    Modifier.fillMaxWidth(), minHeight = 52.dp) { MacLink.stop() }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Btn("Открыть перевод", Modifier.weight(1f), minHeight = 52.dp) { go("live") }
+                    Btn("Стоп (" + (if (s.kind == "call") "звонок" else "микрофон") + ")", Modifier.weight(1f), minHeight = 52.dp,
+                        container = p.secondaryBox, content = p.onSecondaryBox) { actions.stopSession() }
+                }
             }
         }
         Spacer(Modifier.height(8.dp))

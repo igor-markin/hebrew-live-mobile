@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.markin.hebrewlive.CallText
 import com.markin.hebrewlive.History
+import com.markin.hebrewlive.MacLink
 
 // ---------------------------------------------------------------- one card
 
@@ -186,8 +187,9 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     val ended = s == null && state.lastCall != null
     val call = s?.kind == "call" || ended
     val other = (s?.title ?: state.lastTitle).takeIf { call && it != "Звонок" && it != "Пробный звонок" }
-    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, state.partial) {
-        if (cards.isNotEmpty()) list.animateScrollToItem(cards.size - 1)
+    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, MacLink.partial.isBlank()) {
+        val last = cards.size - 1 + if (s != null && MacLink.partial.isNotBlank()) 1 else 0
+        if (last >= 0) list.animateScrollToItem(last)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         val title = s?.title ?: if (ended) state.lastTitle else "Перевод"
@@ -227,16 +229,24 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 }, 14.sp, p.muted, FontWeight.Medium)
             }
         }
+        // 0.37.0: the Mac hears and translates; whether it is there is said first (a word and a sign, not a colour alone)
+        if (s != null) MacStatus(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), compact = true)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
-            if (cards.isEmpty()) item {
-                T(if (s == null && !ended) "В этот раз ничего не прозвучало." else if (call) "Перевод появится, как только собеседник заговорит."
-                else "Перевод появится, как только кто-то заговорит.", 16.sp, p.muted, line = 24.sp,
-                    modifier = Modifier.padding(vertical = 24.dp))
+            if (cards.isEmpty() && MacLink.partial.isBlank()) item {
+                T(when {
+                    s == null && !ended -> "В этот раз ничего не прозвучало."
+                    s != null && MacLink.conn != MacLink.Conn.ONLINE -> "Перевод появится, когда Мак будет на связи."
+                    call -> "Перевод появится, как только собеседник заговорит."
+                    else -> "Перевод появится, как только кто-то заговорит."
+                }, 16.sp, p.muted, line = 24.sp, modifier = Modifier.padding(vertical = 24.dp))
             }
             items(cards, key = { "c${it.id}" }) { e ->
-                LiveCard(e, if (e === cards.lastOrNull()) state.partial else null, state.showHebrew, now = e.open,
-                    onLanguage = if (s != null) { lang -> actions.setLanguage(e.id, lang) } else null, other = other)
+                LiveCard(e, null, state.showHebrew, now = false, other = other)
+            }
+            // the Hebrew the Mac hears now, before its phrase is translated
+            if (s != null && MacLink.partial.isNotBlank()) item(key = "partial") {
+                T(MacLink.partial + " …", 15.sp, p.muted, line = 22.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
             }
         }
         // the «Перевёл на русский» line under a call is gone (10.12); a microphone session keeps its notes
