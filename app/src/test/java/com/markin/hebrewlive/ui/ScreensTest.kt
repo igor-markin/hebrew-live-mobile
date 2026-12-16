@@ -125,7 +125,7 @@ class ScreensTest {
         rule.onNodeWithText("МАККАБИ ДЕНТ · 0:16", substring = true).assertExists()
         rule.onNodeWithText("Запись").assertExists()
         rule.onNodeWithText("Мак выкл.").assertExists()
-        rule.onNodeWithText("Женщина ▾").assertExists()
+        rule.onNodeWithText("Женщина").assertExists()
         rule.onNodeWithText("Меню 5").assertExists()
         rule.onNodeWithText("Без озвучки").assertExists()
         rule.onNodeWithText("запись и расшифровка").assertDoesNotExist()
