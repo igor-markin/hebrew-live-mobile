@@ -433,6 +433,18 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
             Ico(Icons.Play, LocalPalette.current.muted, 20.dp)
         }
     }
+    ChoiceRow("Скорость", "Отстала больше чем на 4 с — читает быстрее; больше чем на 10 с — пропускает старые фразы",
+        state.voiceRate, listOf("1.0" to "1× обычная", "1.25" to "1,25×", "1.5" to "1,5×", "1.75" to "1,75×", "2.0" to "2×")) {
+        actions.setPref("voice_rate", it)
+    }
+    ChoiceRow("Громкость озвучки", null, state.voiceVolume,
+        listOf("1.0" to "100 % громко", "0.7" to "70 %", "0.5" to "50 %", "0.3" to "30 % тихо")) { actions.setPref("voice_volume", it) }
+    ChoiceRow("Собеседник, пока идёт озвучка", "Пробно: громкость звонка на время озвучки", state.voiceDuck,
+        listOf("1.0" to "Как есть", "0.7" to "Тише на треть", "0.5" to "Вдвое тише")) { actions.setPref("voice_duck", it) }
+    ChoiceRow("Способ вывода", "Пробно: сравни на звонке, проверь, что собеседник не слышит", state.voiceRoute,
+        listOf("call" to "1 · Как звонок", "a11y" to "2 · Как спец. возможности", "guide" to "3 · Как навигатор")) {
+        actions.setPref("voice_route", it)
+    }
     SectionTitle("Микрофон")
     SwitchRow("Усиливать микрофон", "+20 дБ для тихого зала, громкое не искажается", actions.knob("mic_gain") == "true") {
         actions.setKnob("mic_gain", it.toString())

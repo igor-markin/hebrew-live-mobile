@@ -100,6 +100,10 @@ class AppState {
     var speakRu by mutableStateOf(false)
     var voiceF by mutableStateOf("")
     var voiceM by mutableStateOf("")
+    var voiceRate by mutableStateOf("1.5")
+    var voiceVolume by mutableStateOf("1.0")
+    var voiceDuck by mutableStateOf("1.0")
+    var voiceRoute by mutableStateOf("call")
     var textSize by mutableStateOf("large")
     /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
     var simSources by mutableStateOf(emptyList<SimSourceUi>())
