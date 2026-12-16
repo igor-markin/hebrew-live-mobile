@@ -104,6 +104,9 @@ class AppState {
     var voiceVolume by mutableStateOf("1.0")
     var voiceDuck by mutableStateOf("1.0")
     var voiceRoute by mutableStateOf("call")
+    /** Trial: the other side through the app ("off", "0", "1", "2") and its loudness. */
+    var relayOut by mutableStateOf("off")
+    var relayGain by mutableStateOf("1.0")
     var textSize by mutableStateOf("large")
     /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
     var simSources by mutableStateOf(emptyList<SimSourceUi>())
