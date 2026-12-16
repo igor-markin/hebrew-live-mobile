@@ -96,6 +96,10 @@ class AppState {
     var record by mutableStateOf(true)
     var keepDays by mutableIntStateOf(30)
     var showHebrew by mutableStateOf(true)
+    /** The other side's translation read to me in Russian (T-737, 16.12); the female and the male voice by name. */
+    var speakRu by mutableStateOf(false)
+    var voiceF by mutableStateOf("")
+    var voiceM by mutableStateOf("")
     var textSize by mutableStateOf("large")
     /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
     var simSources by mutableStateOf(emptyList<SimSourceUi>())
@@ -152,6 +156,10 @@ interface AppActions {
     /** «Микрофон» on or off in the call (0.24.5). */
     fun micToggle() {}
     fun setPref(name: String, value: String) {}
+    /** The phone's Russian voices without network (the settings' choice). */
+    fun ruVoices(): List<String> = emptyList()
+    /** ▶: a sample in the voice for "f" or "m". */
+    fun hearVoice(gender: String) {}
     fun setKnob(name: String, value: String): Boolean = true
     fun knob(name: String): String = ""
     fun share() {}

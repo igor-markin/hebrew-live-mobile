@@ -462,6 +462,11 @@ private fun CallStatusRow(state: AppState, actions: AppActions, openMenu: () -> 
                 }
             }
         }
+        // the Russian voice: a tap turns it on or off (16.12); the sign and the word say which
+        Chip(if (state.speakRu) "🔊" else "🔈", if (state.speakRu) "Озвучка" else "Без озвучки",
+            said = if (state.speakRu) "Озвучка перевода включена. Выключить" else "Озвучка перевода выключена. Включить") {
+            actions.setPref("speak_ru", (!state.speakRu).toString())
+        }
         if (state.menu.isNotEmpty()) Chip("🔢", "Меню ${state.menu.size}", said = "Меню: ${points(state.menu.size)}. Открыть", onClick = openMenu)
     }
 }

@@ -419,6 +419,20 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     SwitchRow("Показывать иврит", "Мелкой строкой под переводом", state.showHebrew) { actions.setPref("show_hebrew", it.toString()) }
     ChoiceRow("Размер текста", "Перевода на экране звонка", state.textSize,
         listOf("normal" to "Обычный", "large" to "Крупный", "huge" to "Очень крупный")) { actions.setPref("text_size", it) }
+    SectionTitle("Озвучка")
+    SwitchRow("Читать перевод вслух", "По-русски, слышишь только ты: в трубке или наушниках. Включается и на экране звонка",
+        state.speakRu) { actions.setPref("speak_ru", it.toString()) }
+    val voices = remember(state.tick) { actions.ruVoices() }
+    if (voices.isEmpty()) T("Русских голосов без интернета на телефоне нет: Настройки Android → Синтез речи → Google → русский",
+        13.sp, LocalPalette.current.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    else for ((g, title) in listOf("f" to "Голос для собеседницы 👩", "m" to "Голос для собеседника 👨")) {
+        val now = if (g == "f") state.voiceF else state.voiceM
+        val shown = now.takeIf { it in voices } ?: if (g == "m") voices.last() else voices.first()
+        ChoiceRow(title, null, shown, voices.mapIndexed { i, v -> v to "Голос ${i + 1}" }) { actions.setPref("voice_$g", it) }
+        SettingRow("▶ Послушать", if (g == "f") "Голос для собеседницы" else "Голос для собеседника", onClick = { actions.hearVoice(g) }) {
+            Ico(Icons.Play, LocalPalette.current.muted, 20.dp)
+        }
+    }
     SectionTitle("Микрофон")
     SwitchRow("Усиливать микрофон", "+20 дБ для тихого зала, громкое не искажается", actions.knob("mic_gain") == "true") {
         actions.setKnob("mic_gain", it.toString())
