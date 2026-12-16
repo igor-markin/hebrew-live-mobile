@@ -27,7 +27,7 @@ The app shows text only. It plays nothing into a call and speaks no translation 
 - The address is a build property (`-PmacUrl=wss://<mac>.<tailnet>.ts.net:8770/ws`). It is kept out of the
   repository and can be changed on the screen «Перевод на Маке». Tailscale Serve terminates TLS on the tailnet and
   lets in only the logins on the Mac's allow list.
-- Protocol (the docstring of `core/server.py` in igor-markin/hebrew-live):
+- Protocol (the docstring of `core/server.py` in igor-markin/tirgum-live):
   - phone to Mac: `hello` (device, mode `call` or `meeting`, `other_gender` `"f"`, `"m"` or null), `gender` (the same
     when the owner changes it), binary PCM frames of 100 ms, and `ping`;
   - Mac to phone: `ready`, `busy`, `hb` once a second, `pong`, `partial` (`he`, and the draft `ru`), `card` (`id`,
