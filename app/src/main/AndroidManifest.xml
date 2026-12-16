@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Only for downloading the translation model once (ModelStore). -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- The service that waits for calls and keeps the models loaded. -->
+    <!-- The service that waits for calls and keeps a session going with the app closed. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -34,7 +34,6 @@
         android:allowBackup="false"
         android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
-        android:largeHeap="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
             android:name=".MainActivity"

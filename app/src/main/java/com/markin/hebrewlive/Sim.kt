@@ -16,7 +16,7 @@ import java.nio.ByteOrder
  * event of a sim has `"sim": true`.
  */
 object Sim {
-    /** A sim call runs now: [LiveEngine] and the menu take their sim branches. */
+    /** A sim call runs now: the Mac link and the menu take their sim branches. */
     @Volatile var on = false
         private set
     @Volatile var file: File? = null
@@ -41,7 +41,7 @@ object Sim {
         Trace.event("sim_stop", "why" to why, "file" to file?.name)
     }
 
-    /** The other side for [LiveEngine]: the file once, then nothing. */
+    /** The other side for [MacLink]: the file once, then nothing. */
     fun input(): AudioInput? {
         val f = file ?: return null
         if (given) return null
@@ -73,14 +73,14 @@ object Sim {
         @Volatile private var closed = false
 
         init {
-            val min = AudioTrack.getMinBufferSize(LiveEngine.RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val min = AudioTrack.getMinBufferSize(AudioInput.RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             track = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(LiveEngine.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(min, LiveEngine.RATE / 5 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build()
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(AudioInput.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(maxOf(min, AudioInput.RATE / 5 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build()
             track.setVolume(OTHER_VOLUME)
             track.play()
-            Trace.event("sim_input", "file" to f.name, "seconds" to pcm.size.toDouble() / LiveEngine.RATE)
+            Trace.event("sim_input", "file" to f.name, "seconds" to pcm.size.toDouble() / AudioInput.RATE)
         }
 
         override val label: String get() = "пробный звонок: ${f.name}"
@@ -160,7 +160,7 @@ object Sim {
             val all = out.toByteArray()
             val shorts = ShortArray(all.size / 2)
             java.nio.ByteBuffer.wrap(all).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
-            return resample(firstChannel(shorts, channels), rate, LiveEngine.RATE)
+            return resample(firstChannel(shorts, channels), rate, AudioInput.RATE)
         } finally {
             ex.release()
         }

@@ -57,7 +57,7 @@ object Trace {
         event("app_start",
             "version" to BuildConfig.VERSION_NAME,
             "version_code" to BuildConfig.VERSION_CODE,
-            "translator" to "bergamot",
+            "translator" to "mac",
             "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "soc" to "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}",
             "android" to Build.VERSION.RELEASE,

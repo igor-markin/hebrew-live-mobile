@@ -1,6 +1,6 @@
 Hebrew Live for Android
 
-The translator is bergamot-translator (MPL 2.0) with Mozilla's Firefox Translations models
-(MPL 2.0), downloaded unmodified from Mozilla's Remote Settings server.
+The app captures audio and shows text; recognition and translation run on the owner's Mac (Tirgum core), not in
+this app. It bundles no models.
 
-See THIRD_PARTY_NOTICES.md for every model, data set and library in the app.
+See THIRD_PARTY_NOTICES.md for every library in the app.

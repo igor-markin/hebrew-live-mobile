@@ -3,7 +3,6 @@ package com.markin.hebrewlive.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.markin.hebrewlive.History
@@ -56,14 +55,7 @@ data class SessionUi(
 /** The app's own shell process for call audio (started over Wireless debugging, no Shizuku). */
 enum class CallAccessUi { NOT_PAIRED, OFF, STARTING, READY }
 
-/** The model download / check line on the debug and setup screens. */
-data class ModelUi(val line: String, val action: String?, val progress: Float?, val ready: Boolean)
-
 /** Everything the screens show; written on the main thread only. */
-/** One model as «Настройки → О моделях» shows it (0.25.4): everything from the app's code and files, nothing typed in. */
-data class ModelAbout(val purpose: String, val name: String, val version: String, val size: Long?, val source: String,
-                      val license: String, val status: String)
-
 class AppState {
     var tick by mutableIntStateOf(0)
     /** A screen the app was asked to open (from the notification or the panel over the dialer). */
@@ -79,15 +71,6 @@ class AppState {
     var callLogAllowed by mutableStateOf(false)
     var overlayAllowed by mutableStateOf(false)
     var notificationsAllowed by mutableStateOf(false)
-    var asrReady by mutableStateOf(false)
-    var translatorReady by mutableStateOf(false)
-    var model by mutableStateOf(ModelUi("Модель перевода не найдена", "Скачать", null, false))
-    /** Every model of the catalog: its line and button, by id (0.19.0). */
-    val models = mutableStateMapOf<String, ModelUi>()
-    /** Ids of the models downloaded and checked. */
-    val downloaded = mutableStateListOf<String>()
-    /** The language pack: English and Russian in calls. */
-    var speechPack by mutableStateOf(ModelUi("Не скачаны", "Скачать", null, false))
     /** Result of the test call: null before one, else whether the other side was heard. */
     var testHeard by mutableStateOf<Boolean?>(null)
     var testArmed by mutableStateOf(false)
@@ -95,21 +78,15 @@ class AppState {
     // the session
     var session by mutableStateOf<SessionUi?>(null)
     val cards = mutableStateListOf<CardUi>()
-    var partial by mutableStateOf<String?>(null)
     val menu = mutableStateListOf<MenuItemUi>()
     /** A short line after «Нажать» or another action: shown for a few seconds. */
     var note by mutableStateOf<String?>(null)
     var elapsed by mutableStateOf(0L)
-    var levelDb by mutableStateOf(-90.0)
 
     // the history
     val history = mutableStateListOf<History.Session>()
-    /** The call shown on the call's screen is being translated again. */
-    var redoing by mutableStateOf<String?>(null)
     /** Goes up when a call of the history changed inside (its lines): the screens read it to show the change. */
     var historyVersion by mutableIntStateOf(0)
-    /** What is being done to it: «Расшифровываю…», «Перевожу: 3 из 20». */
-    var redoWhat by mutableStateOf("")
     var playing by mutableStateOf<String?>(null)
     var playPosition by mutableStateOf(0.0)
 
@@ -120,9 +97,6 @@ class AppState {
     var keepDays by mutableIntStateOf(30)
     var showHebrew by mutableStateOf(true)
     var textSize by mutableStateOf("large")
-    var modelsLine by mutableStateOf("")
-    /** «О моделях» (0.25.4). */
-    var about by mutableStateOf(emptyList<ModelAbout>())
     /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
     var simSources by mutableStateOf(emptyList<SimSourceUi>())
     var simNote by mutableStateOf("")
@@ -130,13 +104,10 @@ class AppState {
     // debug
     var status by mutableStateOf("")
     var metrics by mutableStateOf("")
-    /** «Память» in Модели (0.19.1.1): which model is in memory now, and the memory of the app and of the phone. */
+    /** «Память» in «Для отладки»: what runs now, and the memory of the app and of the phone. */
     var memLine by mutableStateOf("")
     /** The call whose WAV is being saved now. */
     var savingWav by mutableStateOf<String?>(null)
-    var lagLine by mutableStateOf("")
-    /** The translator's speed in this session: «12 мс на перевод (до 40 мс), переводов: 85». */
-    var speedLine by mutableStateOf("")
     var sharing by mutableStateOf(false)
     /** The last journal save: where it went, or why not. */
     var logLine by mutableStateOf("")
@@ -147,10 +118,8 @@ class AppState {
     var lastCall by mutableStateOf<String?>(null)
     /** Its title: the other side's name or number, or «Звонок». */
     var lastTitle by mutableStateOf("Звонок")
-    /** The other side's English recognizer (0.25.0): downloaded on a press. */
-    var enPack by mutableStateOf(ModelUi("Не скачано", "Скачать", null, false))
     val ready: Boolean
-        get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed && asrReady && translatorReady
+        get() = micAllowed && callAccess == CallAccessUi.READY && overlayAllowed
 }
 
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
@@ -176,20 +145,10 @@ interface AppActions {
     fun requestOverlay() {}
     fun requestNotifications() {}
     fun armTest() {}
-    fun modelAction() {}
-    /** Download, check or stop one model of the catalog. */
-    fun modelAction(id: String) {}
-    /** Delete one downloaded model (asked first on the screen). */
-    fun deleteModel(id: String) {}
-    /** Download, stop or delete the language pack. */
-    fun speechAction(delete: Boolean = false) {}
-    fun enPackAction(delete: Boolean = false) {}
     /** «💾 Сохранить» after a call: its recording is kept past «Хранить записи». */
     fun keepCall(id: String) {}
     /** «Микрофон» on or off in the call (0.24.5). */
     fun micToggle() {}
-    /** The owner says what language card `id` of the live screen is: "he", "ru" or "en". */
-    fun setLanguage(id: Int, lang: String) {}
     fun setPref(name: String, value: String) {}
     fun setKnob(name: String, value: String): Boolean = true
     fun knob(name: String): String = ""
@@ -201,14 +160,7 @@ interface AppActions {
     fun nameOf(s: History.Session): String? = null
     fun play(id: String, at: Double?) {}
     fun seek(id: String, delta: Double) {}
-    fun redo(id: String) {}
-    /** The other side of a call is "m", "f" or "" (not known): its translation is done again with it. */
-    fun setCallGender(id: String, gender: String) {}
     fun shareCall(id: String) {}
-    /** The call's recording recognized again, in `lang`: "auto", "he", "ru" or "en". The translation goes. */
-    fun transcribeCall(id: String, lang: String) {}
-    /** The call's transcript translated to `to`: "ru", "en" or "he". */
-    fun translateCall(id: String, to: String) {}
     /** The call as a file to share: "txt" or "srt". */
     fun exportCall(id: String, format: String) {}
     /** What sound call `id` has to save as WAV: "call" (the recording), "asr" (the recognizer's debug WAV). */

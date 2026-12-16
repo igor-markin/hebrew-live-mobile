@@ -215,7 +215,7 @@ class CallAudioService() : ICallAudio.Stub() {
 
     @SuppressLint("MissingPermission")
     private fun open(source: Int): Pair<AudioRecord, Int>? {
-        for (rate in intArrayOf(LiveEngine.RATE, 48000)) {
+        for (rate in intArrayOf(AudioInput.RATE, 48000)) {
             try {
                 val format = AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -243,7 +243,7 @@ class CallAudioService() : ICallAudio.Stub() {
     /** Reads 100 ms blocks, brings 48 kHz down to 16 kHz by averaging threes, writes PCM to the pipe. */
     private fun pumpLoop(slot: Slot, rate: Int, out: OutputStream) {
         val rec = slot.record
-        val factor = rate / LiveEngine.RATE
+        val factor = rate / AudioInput.RATE
         val input = ShortArray(rate / 10)
         val bytes = ByteArray(input.size / factor * 2)
         try {

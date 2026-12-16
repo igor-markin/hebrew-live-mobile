@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  * the left by sample count (a gap is silence, more than a second ahead is dropped).
  */
 class Recorder(private val context: Context, private val name: String) {
-    private val rate = LiveEngine.RATE
+    private val rate = AudioInput.RATE
     private val blocks = LinkedBlockingQueue<ShortArray>()
     @Volatile private var closing = false
     private var thread: Thread? = null
@@ -275,7 +275,7 @@ class Recorder(private val context: Context, private val name: String) {
          * says how loud each side came out (0.24.4): the journal's «recorder_check», at every start.
          */
         fun stereoCheck(): String {
-            val rate = LiveEngine.RATE
+            val rate = AudioInput.RATE
             if (!hasEncoder(MediaFormat.MIMETYPE_AUDIO_OPUS)) return "нет Opus"
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, 2).apply {
                 setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
@@ -420,7 +420,7 @@ class Recorder(private val context: Context, private val name: String) {
                             channels = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         } else if (o >= 0) {
                             val buf = dec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            val factor = maxOf(1, outRate / LiveEngine.RATE)
+                            val factor = maxOf(1, outRate / AudioInput.RATE)
                             while (buf.remaining() >= channels) {
                                 val l = buf.get().toInt()
                                 val r = if (channels > 1) buf.get().toInt() else l

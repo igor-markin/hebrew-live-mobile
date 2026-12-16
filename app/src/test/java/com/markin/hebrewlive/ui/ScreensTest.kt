@@ -35,7 +35,6 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
 class ScreensTest {
-    private val SETTINGS_MODELS = "settings/models"
 
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -63,12 +62,10 @@ class ScreensTest {
     }
 
     private fun ready() = AppState().apply {
-        micAllowed = true; callAccess = CallAccessUi.READY; overlayAllowed = true; asrReady = true; translatorReady = true
+        micAllowed = true; callAccess = CallAccessUi.READY; overlayAllowed = true
         callLogAllowed = true; notificationsAllowed = true
-        model = ModelUi("Переводчик загружен", null, null, true)
         history += call; history += mic
-        modelsLine = "ASR he 72 МБ (в APK)\nBergamot: иврит, русский 111 МБ\nASR en/ru 671 МБ"
-        memLine = "загружено: ASR he, Bergamot enru,heen\nработает: —\nприложение 412 МБ, ОЗУ свободно 3.2 из 11.6 ГБ"
+        memLine = "работает: —\nприложение 212 МБ, ОЗУ свободно 3.2 из 11.6 ГБ"
         version = "0.12.0-pixel"
     }
 
@@ -86,8 +83,7 @@ class ScreensTest {
     }
 
     private fun firstRun() = AppState().apply {
-        micAllowed = true; callAccess = CallAccessUi.NOT_PAIRED; asrReady = true
-        model = ModelUi("Скачано 0,8 из 1,1 ГБ", "Стоп", .7f, false)
+        micAllowed = true; callAccess = CallAccessUi.NOT_PAIRED
     }
 
     private fun shot(name: String, state: AppState, start: String, dark: Boolean = false, font: Float = 1f) {
@@ -148,21 +144,6 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Микрофон выключен").assertExists()
         save("live-mic-off")
     }
-    /** The other side's gender and language: one tap on the emoji. */
-    @Test fun genderAndLanguage() {
-        val got = mutableListOf<String>()
-        val st = inCall()
-        val acts = object : AppActions by actions {
-            override fun setKnob(name: String, value: String): Boolean { got += "$name=$value"; st.tick++; return true }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription("Собеседник — мужчина").performClick()
-        rule.onNodeWithContentDescription("Собеседник говорит по-английски").performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("other=m", "lang=en"), got)
-        rule.onNodeWithContentDescription("Собеседник говорит на иврите, выбрано").assertExists()
-    }
     /** After the call: 💾 Сохранить, 📤 Отправить, ✅ Готово. */
     @Test fun afterCall() {
         val got = mutableListOf<String>()
@@ -193,52 +174,13 @@ class ScreensTest {
             final = true, lang = "en", speech = listOf(SpeechUi("en", "For service in English, press four.", "Для обслуживания на английском нажмите 4.")))
         cards += CardUi(4, "המערכת ממתינה לבחירתכם, בשירות בשפה העברית, אנא הקישו אחת".split(' '), 9, "Система ждёт вашего выбора. Для обслуживания на иврите нажмите 1.",
             at = 24.1, final = true, speech = listOf(SpeechUi("ru", "Пожалуйста, нажмите три.", null)))
-        speechPack = ModelUi("Загружены (670 МБ): русский показываю как есть, английский перевожу", "Удалить", null, true)
     }
     @Test fun liveLanguages() { shot("live-languages", languages(), "live"); rule.onNodeWithText("МАККАБИ · 0:13 · ПО-АНГЛИЙСКИ").assertExists() }
-    @Test fun packButtonReachesTheActions() {
-        val pressed = mutableListOf<Boolean>()
-        val st = ready().apply {
-            speechPack = ModelUi("Не скачаны", "Скачать", null, false)
-            enPack = ModelUi("Скачано", "Удалить", null, true)
-        }
-        val acts = object : AppActions {
-            override fun speechAction(delete: Boolean) { pressed += delete; st.speechPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("Скачать").performScrollTo().performClick()
-        rule.waitForIdle()
-        org.junit.Assert.assertEquals(listOf(false), pressed)
-        rule.onNodeWithText("Подключаюсь…").assertExists()
-    }
-    /** 0.25.0: the English recognizer for the other side has its own button. */
-    @Test fun enPackButtonReachesTheActions() {
-        val pressed = mutableListOf<Boolean>()
-        val st = ready().apply {
-            speechPack = ModelUi("Загружены", "Удалить", null, true)
-            enPack = ModelUi("Не скачано", "Скачать", null, false)
-        }
-        val acts = object : AppActions {
-            override fun enPackAction(delete: Boolean) { pressed += delete; st.enPack = ModelUi("Подключаюсь…", "Стоп", 0f, false) }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "debug") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("Скачать").performScrollTo().performClick()
-        rule.waitForIdle()
-        org.junit.Assert.assertEquals(listOf(false), pressed)
-        rule.onNodeWithText("Подключаюсь…").assertExists()
-    }
-    /** 0.20.2 (Igor 06.12): the languages page has only the sets; memory, space and English/Russian speech are in «Для отладки». */
-    @Test fun settingsLanguages() {
-        shot("settings-languages", languages().apply { session = null }, SETTINGS_MODELS)
-        for (t in listOf("Распознавание английского и русского", "Память", "Место")) rule.onNodeWithText(t).assertDoesNotExist()
-    }
-    @Test fun debugHasMemoryAndSpace() {
+    /** 0.38.0: the phone has no models of its own: «Для отладки» has the memory, not the space and packs of models. */
+    @Test fun debugHasMemoryNoModels() {
         shot("debug-memory", languages().apply { session = null }, "debug")
-        for (t in listOf("Память", "Место", "Распознавание английского и русского"))
-            rule.onNodeWithText(t).performScrollTo().assertExists()
-        for (t in listOf("Ждать слово", "Пауза в речи", "Удалить старые модели", "Голос в звонок (проба)", "Через приложение: трубка"))
+        rule.onNodeWithText("Память").performScrollTo().assertExists()
+        for (t in listOf("Место", "Распознавание английского и русского", "Распознавание собеседника по-английски", "Черновой перевод"))
             rule.onNodeWithText(t).assertDoesNotExist()
     }
     @Test fun menu() { shot("menu", inCall(), "menu"); rule.onNodeWithText("звучит сейчас").assertExists() }
@@ -250,27 +192,6 @@ class ScreensTest {
         rule.onNodeWithText("Язык: иврит · определён сам").assertExists()
         rule.onNodeWithText("Расшифровка: есть · во время звонка").assertExists()
         rule.onNodeWithText("Перевод: есть · на русский").assertExists()
-    }
-    /** A Russian call: «Расшифровать заново» → «Русский» reaches the actions; «Перевести» → «На английский» too. */
-    @Test fun callLanguageButtons() {
-        val got = mutableListOf<String>()
-        val st = ready().apply { history.clear(); history += call }
-        val acts = object : AppActions {
-            override fun transcribeCall(id: String, lang: String) { got += "transcribe $lang" }
-            override fun translateCall(id: String, to: String) { got += "translate $to" }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${call.id}") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("Расшифровать").performScrollTo().performClick()
-        rule.onNodeWithText("На каком языке говорили?").assertExists()
-        rule.onNodeWithText("Русский").performScrollTo().performClick()
-        rule.onNodeWithText("Перевести").performScrollTo().performClick()
-        // 0.19.4: Russian only (Igor 01.12), as on the desktop
-        rule.onNodeWithText("На английский").assertDoesNotExist()
-        rule.onNodeWithText("На иврит").assertDoesNotExist()
-        rule.onNodeWithText("На русский").performScrollTo().performClick()
-        rule.waitForIdle()
-        org.junit.Assert.assertEquals(listOf("transcribe ru", "translate ru"), got)
     }
     /** 0.19.3 (Igor 01.12: «скачивание wav записи»): «Ещё» has the recording and the recognizer's sound as WAV. */
     @Test fun callWavMenu() {
@@ -288,29 +209,6 @@ class ScreensTest {
         rule.onNodeWithText("Сохранить запись (.wav)").performClick()
         rule.waitForIdle()
         assertEquals(listOf("${call.id} call"), got)
-    }
-    /**
-     * 0.14.0 on the Pixel: the transcript was done but the screen kept the old lines, since the same session set
-     * again is no change to the list. The new lines must show.
-     */
-    @Test fun aNewTranscriptShowsAtOnce() {
-        val st = ready().apply { history.clear(); history += call }
-        val acts = object : AppActions {
-            override fun transcribeCall(id: String, lang: String) {
-                call.lines.clear()
-                call.lines += History.Line(1, "other", 2.0, "", "", true, "ru", "Это новая русская строка.")
-                call.lang = lang; call.transcript = "recording"; call.target = ""
-                st.history[0] = call
-                st.historyVersion++
-            }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${call.id}") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("Расшифровать").performScrollTo().performClick()
-        rule.onNodeWithText("Русский").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Это новая русская строка.").assertExists()
-        rule.onNodeWithText("Перевод: нет").assertExists()
     }
     /** After «Расшифровать» in Russian: the labels say so, the Russian is shown as said, with no translation. */
     @Test fun callTranscribedInRussian() {
@@ -331,12 +229,8 @@ class ScreensTest {
     /** 0.19.1.1: the first page is a list of sections with icons; a tap opens the section. */
     @Test fun settings() {
         shot("settings", ready(), "settings")
-        for (t in listOf("Звонки", "Перевод", "Записи", "Модели перевода", "О моделях", "Журнал")) rule.onNodeWithText(t).assertExists()
-        for (t in listOf("Голоса", "Языки", "Скорость")) rule.onNodeWithText(t).assertDoesNotExist()
-        rule.onNodeWithText("Модели перевода").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Иврит → английский").assertExists()
-        save("settings-models-page")
+        for (t in listOf("Звонки", "Перевод", "Записи", "Журнал")) rule.onNodeWithText(t).assertExists()
+        for (t in listOf("Голоса", "Языки", "Скорость", "Модели перевода", "О моделях")) rule.onNodeWithText(t).assertDoesNotExist()
     }
     @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
     @Test fun settingsCalls() {
@@ -344,7 +238,8 @@ class ScreensTest {
         rule.onNodeWithText("Автозапуск на звонке").assertExists()
         // 10.12 (Igor): the app is text only: nothing about my voice in a call; how the translation speaks to me stays
         for (t in listOf("Я говорю как", "Сказать себе")) rule.onNodeWithText(t).assertDoesNotExist()
-        rule.onNodeWithText("Ко мне обращаются как").assertExists()
+        // 0.38.0: the Mac translates, the phone's gender of address went with the phone's translator
+        rule.onNodeWithText("Ко мне обращаются как").assertDoesNotExist()
     }
     /** 10.12 (Igor: «невозможно остановить пробный звонок»): a sim call ends from its own screen. */
     @Test fun simEnds() {
@@ -360,24 +255,6 @@ class ScreensTest {
         rule.onNodeWithText("Закончить").performClick()
         rule.waitForIdle()
         assertEquals(listOf("stop"), got)
-    }
-    /** 0.32.1 (10.12, Olya's phone): the translation speaks to me as a man or a woman; the choice redraws at once. */
-    @Test fun addresseeChoiceRedraws() {
-        val st = ready()
-        val knobs = mutableMapOf("me" to "m", "me_chosen" to "false")
-        val acts = object : AppActions by actions {
-            override fun knob(name: String) = knobs[name] ?: ""
-            override fun setKnob(name: String, value: String): Boolean { knobs[name] = value; st.tick++; return true }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "settings/calls") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("👩 Женщина").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription("Ко мне обращаются как к женщине, выбрано").assertExists()
-        assert(knobs["me"] == "f")
-        rule.onNodeWithText("👨 Мужчина").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription("Ко мне обращаются как к мужчине, выбрано").assertExists()
     }
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
     @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
@@ -408,44 +285,6 @@ class ScreensTest {
         rule.onNodeWithText("Сохранить").assertDoesNotExist()
     }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
-    @Test fun settingsModelsXl() = shot("settings-models-xl", packs(), SETTINGS_MODELS, font = 2f)
-
-    /** 0.32.2: the Hebrew model downloaded, the Russian one not yet. */
-    private fun packs() = ready().apply {
-        downloaded += "he"
-        models["he"] = ModelUi("Скачана, 22 МБ", "Удалить", null, true)
-        models["ru"] = ModelUi("Не скачана, 46 МБ", "Скачать", null, false)
-        speechPack = ModelUi("Загружены (670 МБ)", null, null, true)
-    }
-
-    /** 0.32.2: the Hebrew and the Russian model, each downloaded and deleted on its own; deleting asks first. */
-    @Test fun translationModels() {
-        val st = packs()
-        val got = mutableListOf<String>()
-        val acts = object : AppActions by actions {
-            override fun modelAction(id: String) { got += "get $id" }
-            override fun deleteModel(id: String) { got += "delete $id" }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, SETTINGS_MODELS) } }
-        for (t in listOf("Иврит → английский", "Английский → русский")) rule.onNodeWithText(t).assertExists()
-        rule.onAllNodesWithText("Скачать")[0].performScrollTo().performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("get ru"), got)
-        rule.onNodeWithText("Удалить").performScrollTo().performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("get ru"), got)
-        rule.onNodeWithText("Удалить модель «Иврит → английский»?").assertExists()
-        save("settings-models-delete")
-        rule.onAllNodesWithText("Удалить")[1].performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("get ru", "delete he"), got)
-    }
-
-    @Test fun liveSpeed() {
-        // 0.24.1: the translator's speed is not on the call screen any more
-        shot("live-speed", inCall().apply { speedLine = "12 мс на перевод (до 40 мс), переводов: 85" }, "live")
-        rule.onNodeWithText("12 мс на перевод (до 40 мс), переводов: 85").assertDoesNotExist()
-    }
     @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Ты говоришь как").assertDoesNotExist(); rule.onNodeWithText("Связать").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
     /** 0.20.2 (Igor 06.12): the first run opens on setup alone; back and «Готово» go home instead of nowhere. */
     @Test fun firstSetupGoesBack() {
