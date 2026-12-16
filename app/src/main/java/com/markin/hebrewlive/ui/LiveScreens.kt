@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -103,21 +104,32 @@ fun langLabel(lang: String) = when (lang) {
     else -> "на иврите"
 }
 
+/** How a card is drawn: FULL outside a call; on a call the LAST phrase big and the EARLIER ones small (16.12). */
+enum class CardLook { FULL, LAST, EARLIER }
+
 @Composable
-fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, onLanguage: ((String) -> Unit)? = null, other: String? = null) {
+fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, onLanguage: ((String) -> Unit)? = null, other: String? = null,
+             look: CardLook = CardLook.FULL) {
     val p = LocalPalette.current
     val scale = LocalTextScale.current
     val open = card.open
     var choosing by remember(card.id) { mutableStateOf(false) }
+    // a call (16.12): an earlier phrase is small, its Hebrew after a tap; the last one is big, with its Hebrew
+    var hebrewShown by remember(card.id) { mutableStateOf(false) }
+    val small = look == CardLook.EARLIER
+    val tapForHebrew = small && card.lang == "he" && card.hebrew.isNotEmpty() && onLanguage == null
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (open) p.bg else p.surface)
         .then(if (open) Modifier.dashed(p.outline) else Modifier)
         .then(if (onLanguage != null) Modifier.clickable(onClickLabel = "Выбрать язык карточки") { choosing = !choosing } else Modifier)
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        .then(if (tapForHebrew) Modifier.clickable(onClickLabel = if (hebrewShown) "Скрыть иврит" else "Показать иврит") { hebrewShown = !hebrewShown } else Modifier)
+        .padding(horizontal = 16.dp, vertical = if (small) 10.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (small) 4.dp else 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val tag = if (card.lang != "he") " · ${langLabel(card.lang)}" else ""
             Caps("${sideLabel(card.side, other)} · ${if (now) "сейчас" else clock(card.at)}$tag", modifier = Modifier.weight(1f))
-            if (card.final) {
+            if (card.final && look != CardLook.FULL) {
+                // a call names only the draft: one word fewer to read (16.12)
+            } else if (card.final) {
                 Ico(Icons.Check, p.primary, 14.dp)
                 Spacer(Modifier.width(4.dp))
                 T("чистовик", 12.sp, p.primary, FontWeight.Medium, spacing = .4.sp)
@@ -130,14 +142,17 @@ fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, 
         }
         val waiting = !card.final && card.lang == "he" && card.russian.isBlank()
         val ru = card.russian.ifBlank { if (open || waiting) "…" else "" }
-        if (ru.isNotEmpty()) T(ru, (20 * scale).sp, if (open && card.lang == "he") p.muted else p.text, line = (28 * scale).sp)
+        val (size, line) = when (look) { CardLook.LAST -> 28 to 36; CardLook.EARLIER -> 17 to 24; CardLook.FULL -> 20 to 28 }
+        if (ru.isNotEmpty()) T(ru, (size * scale).sp, if (open && card.lang == "he") p.muted else p.text,
+            if (look == CardLook.LAST) FontWeight.Medium else FontWeight.Normal, line = (line * scale).sp)
         if (card.lang == "en") {
             // the English as heard, under its translation
             T(card.speech.joinToString(" ") { it.text }, (15 * scale).sp, p.muted, line = (22 * scale).sp)
         }
         // the Hebrew while its translation is not there yet, even with «показывать иврит» off (Igor 08.12: «иврит,
         // перевод в конце»)
-        if (card.lang == "he" && (showHebrew || waiting) && card.hebrew.isNotEmpty()) {
+        val hebrewNow = when (look) { CardLook.FULL -> showHebrew; CardLook.LAST -> true; CardLook.EARLIER -> hebrewShown }
+        if (card.lang == "he" && (hebrewNow || waiting) && card.hebrew.isNotEmpty()) {
             val text = buildAnnotatedString {
                 card.hebrew.forEachIndexed { i, w ->
                     if (i > 0) append(' ')
@@ -224,7 +239,10 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             IconBtn(Icons.Gear, "Настройки") { go("settings") }
         }
         // recording and transcription always go in a call (10.12): a dot and words, not a colour alone
-        if (call) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics(mergeDescendants = true) {},
+        val live = s?.kind == "call"
+        // a call in progress: the recording, the Mac, the other side and the menu in one row of signs and words (16.12)
+        if (live) CallStatusRow(state, actions) { go("menu") }
+        if (call && !live) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!ended && s?.recording == true) Box(Modifier.size(9.dp).clip(CircleShape).background(p.text))
             T(when {
@@ -251,7 +269,10 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             }
         }
         // 0.37.0: the Mac hears and translates; whether it is there is said first (a word and a sign, not a colour alone)
-        if (s != null) MacStatus(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), compact = true)
+        if (s != null && !live) MacStatus(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), compact = true)
+        // on a call the Mac's plate is there only when something is wrong: big, a sign and words
+        if (live && (MacLink.conn == MacLink.Conn.OFFLINE || MacLink.conn == MacLink.Conn.BUSY))
+            MacStatus(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
@@ -263,12 +284,18 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                     else -> "Перевод появится, как только кто-то заговорит."
                 }, 16.sp, p.muted, line = 24.sp, modifier = Modifier.padding(vertical = 24.dp))
             }
-            items(cards, key = { "c${it.id}" }) { e ->
-                LiveCard(e, null, state.showHebrew, now = false, other = other)
+            val drafting = s != null && MacLink.partial.isNotBlank()
+            itemsIndexed(cards, key = { _, e -> "c${e.id}" }) { i, e ->
+                val look = when {
+                    !call -> CardLook.FULL
+                    i == cards.lastIndex && !drafting -> CardLook.LAST
+                    else -> CardLook.EARLIER
+                }
+                LiveCard(e, null, state.showHebrew, now = false, other = other, look = look)
             }
             // the Hebrew the Mac hears now, before its phrase is translated
             if (s != null && MacLink.partial.isNotBlank()) item(key = "partial") {
-                MacPartial(Modifier.fillMaxWidth().padding(horizontal = 4.dp), big = true)
+                if (call) CallDraft() else MacPartial(Modifier.fillMaxWidth().padding(horizontal = 4.dp), big = true)
             }
         }
         // an arrow and words, not a colour alone
@@ -284,7 +311,6 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 T(note, 14.sp, p.onWarn, line = 20.sp)
             }
         }
-        if (state.menu.isNotEmpty() && s?.kind == "call") MenuStrip(state) { go("menu") }
         when {
             ended -> AfterCall(state, actions, back)
             s?.kind == "call" -> CallControls(state, actions)
@@ -324,7 +350,6 @@ fun CallControls(state: AppState, actions: AppActions) {
                     .padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
-        OtherGenderPicker(actions)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val off = state.micOff
             Box(Modifier.width(88.dp).height(68.dp).clip(RoundedCornerShape(22.dp)).border(1.5.dp, p.outline, RoundedCornerShape(22.dp))) {
@@ -402,14 +427,73 @@ private fun points(n: Int) = when {
     else -> "$n пунктов"
 }
 
-/** The answering machine's menu in one row (0.24.1, Igor 06.12): «Меню: N пунктов › Открыть»; the items are on the menu screen. */
+/**
+ * The call's state in one row (16.12, Igor: the screen was «когнитивный ад»): «● Запись», the Mac «✓ Мак 14 мс», the other
+ * side «👩 Женщина ▾» (a tap chooses) and «🔢 Меню 5» (a tap opens it). Each is a sign and a word, never a colour alone.
+ */
 @Composable
-private fun MenuStrip(state: AppState, open: () -> Unit) {
+private fun CallStatusRow(state: AppState, actions: AppActions, openMenu: () -> Unit) {
     val p = LocalPalette.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(p.secondaryBox).clickable(role = Role.Button, onClick = open)
-        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        T("Меню: ${points(state.menu.size)}", 15.sp, p.onSecondaryBox, FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
-        T("› Открыть", 15.sp, p.primary, FontWeight.Medium)
+    val s = state.session
+    FlowRow(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Chip(if (s?.recording == true) "●" else "○", if (s?.recording == true) "Запись" else "Без записи")
+        val (sign, word) = when (MacLink.conn) {
+            MacLink.Conn.ONLINE -> "✓" to ("Мак" + (MacLink.rttMs?.let { " $it мс" } ?: ""))
+            MacLink.Conn.CONNECTING -> "…" to "Мак: подключаюсь"
+            MacLink.Conn.BUSY -> "⛔" to "Мак занят"
+            MacLink.Conn.OFFLINE -> "✕" to "Мак недоступен"
+            MacLink.Conn.OFF -> "○" to "Мак выкл."
+        }
+        Chip(sign, word)
+        var choosing by remember { mutableStateOf(false) }
+        val genders = listOf(Triple("f", "👩", "Женщина"), Triple("m", "👨", "Мужчина"), Triple("", "❔", "Авто"))
+        val now = genders.firstOrNull { it.first == MacLink.otherGender } ?: genders[0]
+        Box {
+            Chip(now.second, now.third + " ▾", said = "Собеседник: " + now.third.lowercase() + ". Изменить") { choosing = true }
+            DropdownMenu(choosing, { choosing = false }) {
+                for ((value, sign2, word2) in genders) {
+                    val on = value == MacLink.otherGender
+                    DropdownMenuItem(text = { T((if (on) "✓ " else "    ") + sign2 + " " + word2, 17.sp, p.text, if (on) FontWeight.Bold else FontWeight.Normal) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Собеседник: " + (if (value.isEmpty()) "определять по речи" else word2.lowercase()) + if (on) ", выбрано" else ""
+                        },
+                        onClick = { choosing = false; actions.setOtherGender(value) })
+                }
+            }
+        }
+        if (state.menu.isNotEmpty()) Chip("🔢", "Меню ${state.menu.size}", said = "Меню: ${points(state.menu.size)}. Открыть", onClick = openMenu)
+    }
+}
+
+/** One sign and its word in a frame; with [onClick] a button (48 dp to tap). */
+@Composable
+private fun Chip(sign: String, word: String, said: String? = null, onClick: (() -> Unit)? = null) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(10.dp)
+    Row(Modifier.heightIn(min = if (onClick != null) 40.dp else 32.dp).clip(shape)
+        .background(if (onClick != null) p.secondaryBox else Color.Transparent).border(1.dp, p.outlineSoft, shape)
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .semantics(mergeDescendants = true) { if (said != null) contentDescription = said }
+        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        T(sign, 13.sp, if (onClick != null) p.onSecondaryBox else p.text, FontWeight.Bold)
+        T(word, 13.sp, if (onClick != null) p.onSecondaryBox else p.text, FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** The phrase being said on a call: its draft Russian big, «✎ черновик» in words, the Hebrew small under it (16.12). */
+@Composable
+private fun CallDraft() {
+    val p = LocalPalette.current
+    val scale = LocalTextScale.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.bg).dashed(p.outline).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Ico(Icons.Pencil, p.muted, 14.dp); Spacer(Modifier.width(4.dp))
+            T("черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
+        }
+        T(MacLink.partialRu.ifBlank { "…" }, (28 * scale).sp, p.muted, FontWeight.Medium, line = (36 * scale).sp)
+        Text(MacLink.partial + " …", Modifier.fillMaxWidth(), color = p.muted, fontSize = (15 * scale).sp, lineHeight = (22 * scale).sp, style = HebrewStyle)
     }
 }
 

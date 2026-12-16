@@ -118,13 +118,21 @@ class ScreensTest {
     @Test fun home() { shot("home", ready(), "home"); rule.onNodeWithText("Готов к звонку").assertExists() }
     @Test fun homeDark() = shot("home-dark", ready(), "home", dark = true)
     @Test fun homeNotReady() { shot("home-notready", firstRun(), "home"); rule.onNodeWithText("Не всё готово к звонку").assertExists() }
-    /** 10.12: the other side by name, the recording in words, the menu in one row, the grid of buttons. */
+    /** 16.12: one row of signs and words (recording, Mac, other side, menu); the last phrase big; two buttons below. */
     @Test fun live() {
         shot("live", inCall(), "live")
         rule.onNodeWithText("Маккаби Дент · ", substring = true).assertExists()
         rule.onNodeWithText("МАККАБИ ДЕНТ · 0:16", substring = true).assertExists()
-        rule.onNodeWithText("запись и расшифровка").assertExists()
-        rule.onNodeWithText("Меню: 5 пунктов").assertExists()
+        rule.onNodeWithText("Запись").assertExists()
+        rule.onNodeWithText("Мак выкл.").assertExists()
+        rule.onNodeWithText("Женщина ▾").assertExists()
+        rule.onNodeWithText("Меню 5").assertExists()
+        rule.onNodeWithText("запись и расшифровка").assertDoesNotExist()
+        rule.onNodeWithText("Собеседник").assertDoesNotExist()
+        rule.onNodeWithText("чистовик").assertDoesNotExist()
+        rule.onNodeWithText("מועדי פעילות המוקד הינם בימים א' עד ה'").assertDoesNotExist()   // an earlier phrase: Hebrew on a tap
+        rule.onNodeWithText("Центр работает с воскресенья по четверг с 8:00 до 20:00.").performClick()
+        rule.onNodeWithText("מועדי פעילות המוקד הינם בימים א' עד ה'").assertExists()
         rule.onNodeWithText("Сказать").assertDoesNotExist()
         rule.onNodeWithText("Звонилка").assertExists()
         rule.onNodeWithText("Пауза перевода").assertDoesNotExist()
@@ -166,8 +174,14 @@ class ScreensTest {
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(inCall(), acts, "live") } }
         rule.waitForIdle()
         save("live-gender")
+        rule.onNodeWithContentDescription("Собеседник: женщина. Изменить").performClick()
+        rule.waitForIdle()
+        save("live-gender-menu")
         rule.onNodeWithContentDescription("Собеседник: женщина, выбрано").assertExists()
         rule.onNodeWithContentDescription("Собеседник: мужчина").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Собеседник: женщина. Изменить").performClick()
+        rule.waitForIdle()
         rule.onNodeWithContentDescription("Собеседник: определять по речи").performClick()
         assertEquals(listOf("m", ""), got)
     }
