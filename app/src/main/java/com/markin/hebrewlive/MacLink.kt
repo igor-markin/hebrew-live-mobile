@@ -174,7 +174,7 @@ object MacLink {
     }
 
     private fun loop(g: Int) {
-        val chunk = ShortArray(LiveEngine.RATE / 10)
+        val chunk = ShortArray(AudioInput.RATE / 10)
         val floats = FloatArray(chunk.size)
         val gain = MicGain()
         val bytes = ByteBuffer.allocate(chunk.size * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -202,7 +202,7 @@ object MacLink {
                 if (n == 0) continue
                 sink?.audio(chunk, n)
                 if (paused) continue
-                if (!online) { val s = n.toDouble() / LiveEngine.RATE; ui { droppedS += s }; continue }   // thrown away, never queued
+                if (!online) { val s = n.toDouble() / AudioInput.RATE; ui { droppedS += s }; continue }   // thrown away, never queued
                 if (source == Source.MIC && LiveSettings.micGain) {
                     for (i in 0 until n) floats[i] = chunk[i] / 32768f
                     gain.process(floats, n)

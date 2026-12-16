@@ -8,14 +8,14 @@ class DelegationTest {
     @Test fun defaultBodiedActionsAreDelegated() {
         val got = mutableListOf<String>()
         val core = object : AppActions {
-            override fun speechAction(delete: Boolean) { got += "speech $delete" }
-            override fun setLanguage(id: Int, lang: String) { got += "lang $id $lang" }
+            override fun keepCall(id: String) { got += "keep $id" }
+            override fun saveWav(id: String, kind: String) { got += "wav $id $kind" }
             override fun setPref(name: String, value: String) { got += "pref $name" }
         }
         val activity = object : AppActions by core { override fun toDialer() {} }
-        activity.speechAction()
-        activity.setLanguage(3, "ru")
+        activity.keepCall("a")
+        activity.saveWav("b", "mix")
         activity.setPref("x", "y")
-        assertEquals(listOf("speech false", "lang 3 ru", "pref x"), got)
+        assertEquals(listOf("keep a", "wav b mix", "pref x"), got)
     }
 }

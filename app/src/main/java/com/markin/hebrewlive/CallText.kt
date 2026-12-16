@@ -1,12 +1,8 @@
 package com.markin.hebrewlive
 
-import com.markin.hebrewlive.live.Foreign
-import com.markin.hebrewlive.live.Heard
-import com.markin.hebrewlive.live.Lexicon
-import com.markin.hebrewlive.live.Speech
 import java.util.Locale
 
-/** A call's transcript and translation as text: its labels, a .txt and .srt file, and the language of a phrase. */
+/** A call's transcript and translation as text: its labels, a .txt and an .srt file. */
 object CallText {
     fun langName(lang: String) = when (lang) {
         "ru" -> "русский"
@@ -99,74 +95,5 @@ object CallText {
     private fun stamp(at: Double): String {
         val ms = (at * 1000).toLong().coerceAtLeast(0)
         return "%02d:%02d:%02d,%03d".format(Locale.US, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
-    }
-
-    /**
-     * The sentences of what the English/Russian recognizer heard in a piece starting at `offset`, each at the time
-     * of its first word (Pixel 28.11: two sentences of one piece both stood at 0:00). Dropped: a sentence not in
-     * the language's letters (it wrote «Well she's yeah», «Mm», «Okay» for noise in a Russian call) and one heard
-     * with little confidence.
-     */
-    fun sentences(heard: Heard, offset: Double, lang: String): List<Pair<Double, String>> {
-        if (heard.tokens.isEmpty()) return heard.text.trim().takeIf { it.isNotEmpty() && fits(it, lang) }?.let { listOf(offset to it) } ?: emptyList()
-        val out = mutableListOf<Pair<Double, String>>()
-        var text = StringBuilder()
-        var start = -1.0
-        val probs = mutableListOf<Float>()
-        fun close() {
-            val t = text.toString().trim()
-            if (t.isNotEmpty() && fits(t, lang) && (probs.isEmpty() || probs.average() >= MIN_LOG_PROB)) out += Math.round((offset + maxOf(0.0, start)) * 1000) / 1000.0 to t
-            text = StringBuilder(); start = -1.0; probs.clear()
-        }
-        for (i in heard.tokens.indices) {
-            val tok = heard.tokens[i]
-            if (start < 0 && tok.isNotBlank()) start = heard.times.getOrNull(i)?.toDouble() ?: 0.0
-            text.append(tok)
-            heard.logProbs.getOrNull(i)?.let { probs += it }
-            if (tok.trimEnd().lastOrNull()?.let { it in ".?!…" } == true) close()
-        }
-        close()
-        return out
-    }
-
-    /** Mean token log-probability below this: the recognizer guessed (noise, a cough). */
-    const val MIN_LOG_PROB = -1.2
-
-    /** Most of the letters are the language's: Cyrillic for Russian, Latin for English. */
-    fun fits(text: String, lang: String): Boolean {
-        val letters = text.filter { it.isLetter() }
-        if (letters.isEmpty()) return false
-        val own = letters.count { c ->
-            val block = Character.UnicodeBlock.of(c)
-            if (lang == "ru") block == Character.UnicodeBlock.CYRILLIC else block == Character.UnicodeBlock.BASIC_LATIN || block == Character.UnicodeBlock.LATIN_1_SUPPLEMENT
-        }
-        return own * 2 > letters.length
-    }
-
-    private fun norm(text: String) = text.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.trim().replace(Regex("\\s+"), " ")
-
-    /**
-     * My channel also catches the other side from the loudspeaker: a line of mine that says what the other side
-     * said within 3 s is that echo (Pixel 28.11: «Ну да.», «Почему?», «Okay.» stood twice).
-     */
-    fun echo(mine: History.Line, other: List<History.Line>): Boolean {
-        val m = norm(mine.original)
-        if (m.isEmpty()) return false
-        return other.any { o -> kotlin.math.abs(o.at - mine.at) <= 3.0 && norm(o.original).let { it == m || (m.length >= 6 && it.contains(m)) } }
-    }
-
-    /**
-     * Auto language for a phrase of a recording, as on the live screen: Russian or English when the English/Russian
-     * recognizer's phrases cover half of it, or the Hebrew recognizer wrote little Hebrew. null: Hebrew.
-     */
-    fun foreign(hebrew: String, start: Double, end: Double, found: List<Speech>, lexicon: Lexicon): Speech? {
-        if (found.isEmpty()) return null
-        val span = maxOf(.5, end - start)
-        val byLang = found.groupBy { it.lang }.mapValues { (_, list) -> list.sumOf { it.end - it.start } }
-        val lang = byLang.maxByOrNull { it.value }!!.key
-        val covered = byLang.values.sum() / span
-        if (covered < Foreign.CARD_SHARE && lexicon.hebrew(hebrew) >= .5) return null
-        val mine = found.filter { it.lang == lang }
-        return mine.first().copy(text = mine.joinToString(" ") { it.text }, end = mine.last().end)
     }
 }

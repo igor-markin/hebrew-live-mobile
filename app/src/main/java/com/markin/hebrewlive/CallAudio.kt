@@ -138,7 +138,7 @@ class CallAudio(private val context: Context) {
 /** PCM from the shell process; read() fills whole 100 ms blocks. */
 class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int, private val slot: Int = 0) : AudioInput {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(fd)
-    private val bytes = ByteArray(LiveEngine.RATE / 10 * 2)
+    private val bytes = ByteArray(AudioInput.RATE / 10 * 2)
     private var checked = 0L
     @Volatile private var silent = false
 
@@ -154,7 +154,7 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
     override fun read(out: ShortArray): Int {
         var got = 0
         while (got < bytes.size) {
-            // closed under the read by LiveEngine.stop(): the end of the stream, not an error
+            // closed under the read when the session stops: the end of the stream, not an error
             val n = try { input.read(bytes, got, bytes.size - got) } catch (e: java.io.IOException) { -1 }
             if (n < 0) return if (got == 0) -1 else got / 2
             got += n

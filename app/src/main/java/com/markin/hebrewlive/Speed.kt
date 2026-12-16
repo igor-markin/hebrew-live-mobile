@@ -4,9 +4,9 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * The translator's speed over many calls: how many translations, the words they wrote and the time they took. The
- * live screen and the call's history show the same numbers. Calls of 0.19 and before (MiLMMT) were saved with more
- * fields: they are read and ignored.
+ * The phone's own translator's speed over a call: how many translations, the words they wrote and the time they
+ * took. Only read now (0.38.0: the Mac translates): the history of calls of 0.19 to 0.37 shows it. Calls of 0.19 and
+ * before (MiLMMT) were saved with more fields: they are read and ignored.
  */
 data class Speed(
     val model: String = "",
@@ -18,9 +18,6 @@ data class Speed(
 ) {
     val msPerCall: Double get() = if (calls > 0) genMs / calls else 0.0
     val isEmpty: Boolean get() = calls == 0
-
-    operator fun plus(s: MtStats): Speed = copy(calls = calls + 1, tokens = tokens + s.tokens, genMs = genMs + s.genMs,
-        maxMs = maxOf(maxMs, s.genMs))
 
     /** «12 мс на перевод (до 40 мс), 85 переводов» */
     fun line(): String = if (isEmpty) "" else String.format(RU, "%.0f мс на перевод (до %.0f мс), переводов: %d", msPerCall, maxMs, calls)
@@ -37,22 +34,4 @@ data class Speed(
             Speed(it.optString("model"), it.optInt("calls"), it.optInt("tokens"), it.optDouble("gen_ms", 0.0), it.optDouble("max_ms", 0.0))
         }
     }
-}
-
-/** Speed of the calls since [reset], per model; any thread. */
-class SpeedMeter {
-    private val byModel = LinkedHashMap<String, Speed>()
-
-    @Synchronized fun reset() = byModel.clear()
-
-    @Synchronized fun add(model: String, s: MtStats) {
-        if (s.genMs <= 0) return
-        val now = byModel[model] ?: Speed(model = model)
-        byModel[model] = now + s
-    }
-
-    /** The model with the most calls: the one the screen shows. */
-    @Synchronized fun main(): Speed? = byModel.values.maxByOrNull { it.calls }
-
-    @Synchronized fun all(): List<Speed> = byModel.values.toList()
 }

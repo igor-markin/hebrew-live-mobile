@@ -278,10 +278,9 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
 }
 
 /**
- * The call's buttons (10.12, Igor's mockup «дизайн ок»): a grid of five columns. The first row is emoji only, a long
- * press shows what each does: the other side's language 🇮🇱|🇬🇧 and gender 👩|👨, each pair one group, and my microphone
- * 🎙️ (on, framed with ✓; off: 🔇). The chosen one has a frame and a ✓, the other is dimmed: not a colour alone. The second
- * row: «🔢 Звонилка» over the whole width.
+ * The call's buttons (10.12, Igor's mockup «дизайн ок»): my microphone 🎙️ (on, framed with ✓; off: 🔇; a long press
+ * says what it does) and «🔢 Звонилка». The other side's language and gender went with the phone's own translator
+ * (0.38.0): the Mac does not take them.
  */
 @Composable
 fun CallControls(state: AppState, actions: AppActions) {
@@ -289,8 +288,6 @@ fun CallControls(state: AppState, actions: AppActions) {
     state.tick   // drawn again after a tap
     var tip by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tip) { if (tip != null) { kotlinx.coroutines.delay(1800); tip = null } }
-    val lang = actions.knob("lang").ifEmpty { "he" }
-    val man = actions.knob("other") == "m"
     Column(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         tip?.let { t ->
@@ -300,21 +297,11 @@ fun CallControls(state: AppState, actions: AppActions) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Group(Modifier.weight(2f)) {
-                Cell("🇮🇱", lang == "he", "Собеседник говорит на иврите", { tip = it }) { actions.setKnob("lang", "he") }
-                Cell("🇬🇧", lang == "en", "Собеседник говорит по-английски", { tip = it }) { actions.setKnob("lang", "en") }
-            }
-            Group(Modifier.weight(2f)) {
-                Cell("👩", !man, "Собеседник — женщина", { tip = it }) { actions.setKnob("other", "f") }
-                Cell("👨", man, "Собеседник — мужчина", { tip = it }) { actions.setKnob("other", "m") }
-            }
             val off = state.micOff
-            Box(Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(20.dp)).border(1.5.dp, p.outline, RoundedCornerShape(20.dp))) {
+            Box(Modifier.width(88.dp).height(68.dp).clip(RoundedCornerShape(22.dp)).border(1.5.dp, p.outline, RoundedCornerShape(22.dp))) {
                 Cell(if (off) "🔇" else "🎙️", !off, if (off) "Включить микрофон" else "Выключить микрофон", { tip = it }, role = Role.Switch,
                     said = if (off) "Микрофон выключен" else "Микрофон включён") { actions.micToggle() }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // a sim call has no dialer and no other side to hang up: it ends here (10.12, Igor: «невозможно остановить
             // пробный звонок» — the new screen had lost the sim's «Закончить»)
             val sim = state.session?.sim == true
@@ -329,21 +316,6 @@ fun CallControls(state: AppState, actions: AppActions) {
         }
     }
 }
-
-/** Two cells side by side in one frame: one choice of two. */
-@Composable
-private fun Group(modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    val p = LocalPalette.current
-    Row(modifier.height(60.dp).clip(RoundedCornerShape(20.dp)).background(p.surfaceHigh).border(1.5.dp, p.outline, RoundedCornerShape(20.dp))
-        .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), content = content)
-}
-
-/** One emoji button: chosen (frame, ✓) or dimmed; a long press shows `hint`. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun androidx.compose.foundation.layout.RowScope.Cell(emoji: String, on: Boolean, hint: String, showTip: (String) -> Unit,
-                                                            role: Role = Role.RadioButton, said: String? = null, onClick: () -> Unit) =
-    CellBox(Modifier.weight(1f), emoji, on, hint, showTip, role, said, onClick)
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -522,9 +494,7 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
             if (s.recording != null) Player(state, actions, s) else
                 T(if (s.kind == "mic") "Без записи, только текст" else "Записи нет: её не было или срок хранения кончился. Текст остался.",
                     14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(16.dp))
-            TranscriptPanel(state, actions, s)
-            if (s.sides == "both" && !s.meDone) T("Твой голос переведётся, когда процессор освободится.", 13.sp, p.muted, line = 18.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            TranscriptPanel(s)
             state.note?.let { T(it, 14.sp, p.muted, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
             s.speed?.takeIf { !it.isEmpty }?.let { sp ->
                 T("Скорость перевода: ${sp.line()}",
@@ -552,56 +522,14 @@ fun CallScreen(state: AppState, actions: AppActions, id: String, back: () -> Uni
         dismissButton = { TextButton({ confirm = false }) { Text("Оставить") } })
 }
 
-/** What the call's text is: its language, transcript and translation, and the buttons to do each again. */
+/** What the call's text is: its language, transcript and translation. */
 @Composable
-private fun TranscriptPanel(state: AppState, actions: AppActions, s: History.Session) {
+private fun TranscriptPanel(s: History.Session) {
     val p = LocalPalette.current
     val (lang, transcript, translation) = CallText.labels(s)
-    val has = s.lines.any { it.original.isNotBlank() }
-    val busy = state.redoing == s.id
-    val free = state.redoing == null
-    var open by remember(s.id) { mutableStateOf<String?>(null) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.surface).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (label in listOf(lang, transcript, translation)) T(label, 15.sp, p.text, line = 20.sp)
-        if (busy) T("⏳ ${state.redoWhat}", 15.sp, p.primary, FontWeight.Medium, line = 20.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn("Расшифровать", Modifier.weight(1f), icon = Icons.Transcribe, container = p.secondaryBox, content = p.onSecondaryBox,
-                minHeight = 48.dp, size = 14.sp, enabled = free && s.recording != null, sidePadding = 8.dp) {
-                open = if (open == "transcribe") null else "transcribe"
-            }
-            Btn("Перевести", Modifier.weight(1f), icon = Icons.Translate, container = p.secondaryBox, content = p.onSecondaryBox,
-                minHeight = 48.dp, size = 14.sp, enabled = free && has, sidePadding = 8.dp) {
-                open = if (open == "translate") null else "translate"
-            }
-        }
-        if (open == "transcribe") Choices("На каком языке говорили?", listOf("auto" to "Определить само", "he" to "Иврит", "ru" to "Русский", "en" to "Английский"),
-            if (s.transcript == "recording") s.lang else "") { open = null; actions.transcribeCall(s.id, it) }
-        if (open == "translate") Choices("На какой язык?", listOf("ru" to "На русский"), s.target) {
-            open = null; actions.translateCall(s.id, it)
-        }
-        // the other side's gender: «ты пришла», «вы» → «ты» (Igor 06.12); a pick translates the call again
-        if (s.kind == "call" && has) Choices("Собеседник", listOf("m" to "Мужчина", "f" to "Женщина", "" to "Не знаю"), s.otherGender) {
-            if (free) actions.setCallGender(s.id, it)
-        }
-    }
-}
-
-@Composable
-private fun Choices(title: String, options: List<Pair<String, String>>, current: String, pick: (String) -> Unit) {
-    val p = LocalPalette.current
-    T(title, 13.sp, p.muted)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((key, label) in options) {
-            val on = key == current
-            Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (on) p.primaryBox else p.bg).border(1.dp, p.outlineSoft, RoundedCornerShape(10.dp))
-                .clickable(role = Role.Button) { pick(key) }
-                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (on) Ico(Icons.Check, p.onPrimaryBox, 16.dp)
-                T(label, 15.sp, if (on) p.onPrimaryBox else p.text, FontWeight.Medium)
-            }
-        }
     }
 }
 

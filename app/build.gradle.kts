@@ -4,17 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Firefox's translator engine (mozilla/translations inference/, v0.6.0; scripts/fetch-deps.sh pins the commit).
-val bergamotSrc = rootProject.file("third_party/translations/inference").absolutePath
-// -Pvocabulary=/path/vocabulary.json: the desktop app's word list, built into the APK. It holds family names,
-// so it is never in the repository; without it the app runs with an empty list.
-val vocabularyFile = (project.findProperty("vocabulary") as String?)?.let { file(it) }
-val vocabularyDir = layout.buildDirectory.dir("generated/vocabulary")
-
 android {
     namespace = "com.markin.hebrewlive"
     compileSdk = 36
-    ndkVersion = "28.2.13676358"
 
     buildFeatures {
         aidl = true
@@ -26,38 +18,23 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 134
-        versionName = "0.37.0-pixel"
+        versionCode = 135
+        versionName = "0.38.0-pixel"
+        // the adb client's spake2 library: the phone is arm64
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
         // T-737: the Mac's address on the tailnet (wss://<mac>.<tailnet>.ts.net:8770/ws), from -PmacUrl=…
         // kept out of the repository, editable on the screen
         buildConfigField("String", "MAC_URL", "\"" + ((project.findProperty("macUrl") as String?) ?: "") + "\"")
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DCMAKE_BUILD_TYPE=Release",
-                    "-DBERGAMOT_SRC=$bergamotSrc",
-                )
-                cppFlags += "-O3"
-            }
-        }
     }
 
     buildTypes {
         release {
-            // R8 shrinking without renaming (0.19.1.6): the APK was 122 MB, 28 MB of it unshrunk code.
+            // R8 shrinking without renaming (0.19.1.6)
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Trial build for one phone: signed with the debug key so adb can install it.
             signingConfig = signingConfigs.getByName("debug")
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path("src/main/cpp/CMakeLists.txt")
-            version = "3.31.6"
         }
     }
 
@@ -66,28 +43,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    sourceSets["main"].assets.srcDir(vocabularyDir)
-
     testOptions {
         unitTests.isReturnDefaultValues = true
         // Robolectric draws the Compose screens on the JVM (ScreensTest: -Pscreens.out=<dir> saves them as PNG).
         unitTests.isIncludeAndroidResources = true
-        // Host replay of a recorded call (ReplayTest): -Preplay.events=… -Preplay.model=… -Preplay.lib=<dir of a host build>.
         unitTests.all { test ->
-            listOf("replay.events", "replay.model", "replay.vocabulary", "replay.out", "replay.settings", "replay.terms", "screens.out", "corpus",
-                "robolectric.dependency.repo.url").forEach { key ->
+            listOf("screens.out", "robolectric.dependency.repo.url").forEach { key ->
                 project.findProperty(key)?.let { test.systemProperty(key, it) }
             }
-            project.findProperty("replay.lib")?.let { test.systemProperty("java.library.path", it) }
             // conscrypt-android has no host library: Robolectric must not try to install it.
             test.systemProperty("robolectric.conscryptMode", "OFF")
             test.outputs.upToDateWhen { false }
         }
-    }
-
-    androidResources {
-        // Keep the recognizer files uncompressed so sherpa-onnx can read them from assets quickly.
-        noCompress += listOf("onnx", "txt", "vocab")
     }
 
     lint {
@@ -95,11 +62,7 @@ android {
     }
 
     packaging {
-        jniLibs {
-            useLegacyPackaging = true
-            // sherpa-onnx's C++ API: nothing loads it (the Kotlin API is the jni library, ForeignAsr opens the C API).
-            excludes += "**/libsherpa-onnx-cxx-api.so"
-        }
+        jniLibs { useLegacyPackaging = true }
         // BouncyCastle's Picnic tables (1.2 MB): the app signs only the adb key's RSA certificate (adb/Adb.kt).
         resources { excludes += "org/bouncycastle/pqc/crypto/picnic/**" }
     }
@@ -109,16 +72,7 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
-val copyVocabulary = tasks.register<Copy>("copyVocabulary") {
-    into(vocabularyDir)
-    if (vocabularyFile != null) {
-        from(vocabularyFile) { rename { "vocabulary.json" } }
-    }
-}
-tasks.named("preBuild") { dependsOn(copyVocabulary) }
-
 dependencies {
-    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     // Call audio without Shizuku: the app's own adb client over Wireless debugging (shell/ and adb/).
     // libadb-android is dual GPL-3.0-or-later OR Apache-2.0: we take Apache-2.0. It brings spake2-android (LGPL-3.0,
     // a separate .so) and BouncyCastle (MIT).
