@@ -92,7 +92,8 @@ object MacLink {
     private fun connect(g: Int) {
         val u = url(appContext)
         if (u.isBlank()) { ui { conn = Conn.OFFLINE; detail = "Не задан адрес Мака" }; nextTry = SystemClock.elapsedRealtime() + RETRY_MS; return }
-        ui { if (conn != Conn.BUSY) conn = Conn.CONNECTING }
+        // the first try shows «Подключаюсь»; a retry after a loss keeps «Мак недоступен» until the Mac answers
+        ui { if (conn == Conn.OFF) conn = Conn.CONNECTING }
         val req = Request.Builder().url(u).header("X-Tirgum-Device", Build.MODEL.replace(' ', '-')).build()
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -108,7 +109,7 @@ object MacLink {
                 val d = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (d.optString("t")) {
                     "ready" -> { online = true; ui { conn = Conn.ONLINE; detail = "" }; Trace.event("mac_online", "mt" to d.optString("mt_device")) }
-                    "loading" -> ui { conn = Conn.CONNECTING; detail = "Мак загружает модели" }
+                    "loading" -> ui { detail = "Мак загружает модели" }
                     "pong" -> { val c = d.optLong("c"); ui { rttMs = System.currentTimeMillis() - c } }
                     "partial" -> { val he = d.optString("he"); ui { partial = he } }
                     "final" -> {
@@ -123,7 +124,12 @@ object MacLink {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(g, webSocket, "закрыто: $code $reason")
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-                lost(g, webSocket, response?.let { "HTTP ${it.code}" } ?: (t.message ?: t.javaClass.simpleName))
+                lost(g, webSocket, when (response?.code) {
+                    null -> t.message ?: t.javaClass.simpleName
+                    502 -> "сервер на Маке не запущен"
+                    403 -> "доступ запрещён (allow.txt на Маке)"
+                    else -> "HTTP ${response.code}"
+                })
         })
     }
 
