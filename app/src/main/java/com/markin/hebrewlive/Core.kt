@@ -407,7 +407,7 @@ class Core(private val app: Application) : AppActions {
             if (old >= 0) state.cards[old] = card else addCard(card)
             // the other side's final translation, read to me when «Озвучка» is on (16.12)
             if (state.speakRu && s.kind == "call")
-                ruVoice.say(line.id, line.ru, ruVoice.voiceFor(MacLink.otherGender, state.voiceF, state.voiceM), inCall = true)
+                ruVoice.say(line.id, line.ru, ruVoice.voiceFor(MacLink.gender, state.voiceF, state.voiceM), inCall = true)
             if (menu.update(card.id, card.hebrew, card.russian, card.at, null)) {
                 state.menu.clear()
                 state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
