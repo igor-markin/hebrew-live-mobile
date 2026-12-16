@@ -95,6 +95,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 top == "home" -> HomeScreen(state, actions, ::go)
                 top == "live" -> LiveScreen(state, actions, ::go, ::back)
                 top == "menu" -> MenuScreen(state, actions, ::back)
+                top == "mac" -> MacScreen(::back)
                 top == "history" -> HistoryScreen(state, actions, ::go)
                 top.startsWith("call:") -> CallScreen(state, actions, top.removePrefix("call:"), ::back)
                 top == "settings" -> SettingsScreen(state, actions, ::go)
@@ -157,6 +158,8 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
                     Pill("Проверить и настроить", filled = true, onWarn = true) { go("setup") }
                 }
             }
+            // T-737 stage 1: the Mac recognizes and translates; the phone only sends the audio
+            Btn("Перевод на Маке", Modifier.fillMaxWidth(), minHeight = 48.dp) { go("mac") }
             if (s != null || !state.ready) {
                 Row(Modifier.fillMaxWidth().clickable { actions.setPref("autostart", (!state.autostart).toString()) }.padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
