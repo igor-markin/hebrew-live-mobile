@@ -15,8 +15,9 @@ call audio (shell process) ─┐
                             ├─► 16 kHz PCM over a WebSocket (wss, Tailscale) ─► Tirgum core on the Mac
 microphone (+20 dB, limiter)┘                                                  recognizes and translates
                                                                                        │
-screen of the call / microphone ◄── {"t":"partial"} Hebrew heard so far, ◄─────────────┘
-history, call recording              {"t":"final"} a phrase: Hebrew + Russian
+screen of the call / microphone ◄── {"t":"partial"} Hebrew heard so far + draft Russian ◄┘
+                                     {"t":"card"} a closed phrase's draft
+history, call recording              {"t":"final"} a phrase: Hebrew + Russian (replaces its draft)
 ```
 
 The app shows text only. It plays nothing into a call and speaks no translation aloud.
@@ -27,8 +28,17 @@ The app shows text only. It plays nothing into a call and speaks no translation 
   repository and can be changed on the screen «Перевод на Маке». Tailscale Serve terminates TLS on the tailnet and
   lets in only the logins on the Mac's allow list.
 - Protocol (the docstring of `core/server.py` in igor-markin/hebrew-live):
-  - phone to Mac: `hello` (device, mode `call` or `meeting`), binary PCM frames of 100 ms, and `ping`;
-  - Mac to phone: `ready`, `busy`, `hb` once a second, `pong`, `partial`, `final` (`id`, `he`, `ru`, times) and `err`.
+  - phone to Mac: `hello` (device, mode `call` or `meeting`, `other_gender` `"f"`, `"m"` or null), `gender` (the same
+    when the owner changes it), binary PCM frames of 100 ms, and `ping`;
+  - Mac to phone: `ready`, `busy`, `hb` once a second, `pong`, `partial` (`he`, and the draft `ru`), `card` (`id`,
+    `he`, `ru`, `closed`, `final`), `final` (`id`, `he`, `ru`, times) and `err`.
+- Drafts (0.39.0): the open phrase shows its Hebrew and, under it, its draft Russian (`partial.ru`, marked ✎); a closed
+  phrase waiting for its final pass stays as a «черновик» card (`card` with `closed`), and its `final` replaces it in
+  place by `id`. A Mac that sends only `partial.he` and `final` works as before.
+- The other side's gender (0.39.0): «Собеседник 👩 Женщина / 👨 Мужчина / ❔ Авто» on the call screen and on «Перевод на
+  Маке», a sign and a word, the chosen one filled, framed and ticked. Every call starts as 👩 (as in 0.24.6–0.35.0);
+  «Авто» lets the Mac guess from the Hebrew. It goes to the Mac at once and in every `hello` after a reconnect, the
+  call's history keeps it (`other_gender`), and it is back to 👩 for the next call. A Mac without this ignores it.
 - The Mac says it is alive once a second. After 3 s with no word from it, the screens show «Мак недоступен», large.
   Audio read meanwhile is thrown away, never queued, and the link tries again every 2 s.
 - Every session goes through the Mac: a call (autostart or a press) and the microphone. `Core` owns the session and

@@ -1,11 +1,14 @@
 package com.markin.hebrewlive.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,9 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +70,60 @@ fun MacStatus(modifier: Modifier = Modifier, compact: Boolean = false) {
 }
 
 /**
+ * The other side's gender for the Mac (0.39.0; the 👩/👨 of 0.24.6–0.35.0 with «авто» added): one choice of three in one
+ * frame, each a sign and a word; the chosen one is filled, framed and ticked ✓, the others dimmed — not a colour alone.
+ * A tap goes to the Mac at once and stays for the call (its history keeps it); the next call starts as 👩 again.
+ */
+@Composable
+fun OtherGenderPicker(actions: AppActions, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val now = MacLink.otherGender
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        T("Собеседник", 12.sp, p.muted, FontWeight.Medium)
+        Row(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(18.dp)).background(p.surfaceHigh)
+            .border(1.5.dp, p.outline, RoundedCornerShape(18.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((value, sign, word) in listOf(Triple("f", "👩", "Женщина"), Triple("m", "👨", "Мужчина"), Triple("", "❔", "Авто"))) {
+                val on = now == value
+                Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(if (on) p.primaryBox else Color.Transparent)
+                    .then(if (on) Modifier.border(2.5.dp, p.primary, RoundedCornerShape(14.dp)) else Modifier)
+                    .clickable(role = Role.RadioButton, onClickLabel = "Собеседник: $word") { actions.setOtherGender(value) }
+                    .semantics(mergeDescendants = true) {
+                        selected = on
+                        contentDescription = "Собеседник: " + (if (value.isEmpty()) "определять по речи" else word.lowercase()) +
+                            if (on) ", выбрано" else ""
+                    },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                    if (on) T("✓", 13.sp, p.onPrimaryBox, FontWeight.ExtraBold)
+                    T(sign, 18.sp, modifier = Modifier.alpha(if (on) 1f else .5f))
+                    T(word, 14.sp, if (on) p.onPrimaryBox else p.muted, if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** A line from the Mac: a draft (closed, its final pass to come) says «черновик» and is grey; the final replaces it. */
+@Composable
+private fun MacLine(l: MacLink.Line) {
+    val p = LocalPalette.current
+    Column {
+        if (!l.final) T("✎ черновик", 12.sp, p.muted, FontWeight.Medium)
+        T(l.he, 14.sp, p.muted)
+        T(l.ru.ifBlank { "…" }, 24.sp, if (l.final) p.text else p.muted, FontWeight.Medium, 30.sp)
+    }
+}
+
+/** What the Mac hears now: the Hebrew, and under it the draft Russian when the Mac sends one (0.39.0). */
+@Composable
+fun MacPartial(modifier: Modifier = Modifier, big: Boolean = false) {
+    val p = LocalPalette.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        T(MacLink.partial + " …", if (big) 15.sp else 14.sp, p.muted, line = if (big) 22.sp else 20.sp)
+        if (MacLink.partialRu.isNotBlank()) T("✎ " + MacLink.partialRu, 20.sp, p.muted, line = 28.sp)
+    }
+}
+
+/**
  * «Перевод на Маке» (T-737, stage 1): the Mac's address and state. «Звонок» and «Микрофон» start the app's session
  * (the same as autostart does on a call); its translation is on the call's screen.
  */
@@ -89,23 +151,20 @@ fun MacScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back: 
                     }
                 }
                 T("На звонке перевод включается сам, если включён автозапуск.", 13.sp, p.muted, line = 18.sp)
+                OtherGenderPicker(actions)
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Btn("Открыть перевод", Modifier.weight(1f), minHeight = 52.dp) { go("live") }
                     Btn("Стоп (" + (if (s.kind == "call") "звонок" else "микрофон") + ")", Modifier.weight(1f), minHeight = 52.dp,
                         container = p.secondaryBox, content = p.onSecondaryBox) { actions.stopSession() }
                 }
+                if (s.kind == "call") OtherGenderPicker(actions)
             }
         }
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(MacLink.lines) { l ->
-                Column {
-                    T(l.he, 14.sp, p.muted)
-                    T(l.ru, 24.sp, p.text, FontWeight.Medium, 30.sp)
-                }
-            }
-            if (MacLink.partial.isNotBlank()) item { T(MacLink.partial + " …", 14.sp, p.muted) }
+            items(MacLink.lines) { l -> MacLine(l) }
+            if (MacLink.partial.isNotBlank()) item(key = "partial") { MacPartial() }
         }
         Box(Modifier.height(12.dp))
     }

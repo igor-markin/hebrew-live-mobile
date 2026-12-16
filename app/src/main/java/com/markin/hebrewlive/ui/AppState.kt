@@ -128,6 +128,8 @@ interface AppActions {
     /** A call translated without autostart: «Звонок» on «Перевод на Маке» while a call is on. */
     fun startCall() {}
     fun stopSession() {}
+    /** The other side's gender for the Mac: "f", "m" or "" (auto). */
+    fun setOtherGender(gender: String) {}
     /** «Пробный звонок» (0.26.0): the sources to choose from, read again. */
     fun refreshSim() {}
     /** Starts a sim call with the source `id` ([SimSourceUi.id]). */

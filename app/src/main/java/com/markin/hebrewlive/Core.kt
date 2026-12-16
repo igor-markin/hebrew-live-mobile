@@ -331,6 +331,7 @@ class Core(private val app: Application) : AppActions {
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val s = History.Session(id, kind, System.currentTimeMillis())
         s.sim = kind == "call" && Sim.on
+        if (kind == "call") s.otherGender = MacLink.otherGender
         session = s
         startedAt = SystemClock.elapsedRealtime()
         menu.reset()
@@ -371,8 +372,7 @@ class Core(private val app: Application) : AppActions {
             val words = line.he.split(' ').filter { it.isNotBlank() }
             val card = CardUi(line.id, words, words.size, line.ru, open = false,
                 at = if (old >= 0) state.cards[old].at else at.coerceAtLeast(0.0), side = side, final = true)
-            if (old >= 0) state.cards[old] = card else state.cards.add(card)
-            while (state.cards.size > 200) state.cards.removeAt(0)
+            if (old >= 0) state.cards[old] = card else addCard(card)
             if (menu.update(card.id, card.hebrew, card.russian, card.at, null)) {
                 state.menu.clear()
                 state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
@@ -384,6 +384,23 @@ class Core(private val app: Application) : AppActions {
             }
         }
 
+        override fun draft(line: MacLink.Line) {
+            if (session !== s) return
+            val old = state.cards.indexOfFirst { it.id == line.id }
+            if (old >= 0 && state.cards[old].final) return
+            val at = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
+            val words = line.he.split(' ').filter { it.isNotBlank() }
+            val card = CardUi(line.id, words, words.size, line.ru, open = false,
+                at = if (old >= 0) state.cards[old].at else at, side = if (s.kind == "call") "other" else "mic", final = false)
+            if (old >= 0) state.cards[old] = card else addCard(card)
+        }
+
+        override fun settled(id: Int) {
+            if (session !== s) return
+            val old = state.cards.indexOfFirst { it.id == id }
+            if (old >= 0 && !state.cards[old].final) state.cards.removeAt(old)
+        }
+
         override fun input(label: String?) {
             if (session !== s) return
             state.session = state.session?.copy(input = label)
@@ -393,6 +410,22 @@ class Core(private val app: Application) : AppActions {
         override fun audio(block: ShortArray, n: Int) {
             recorder?.left(block, n)
         }
+    }
+
+    /** A card in the order of the phrases: a final may come after a later phrase's draft. */
+    private fun addCard(card: CardUi) {
+        val at = state.cards.indexOfFirst { it.id > card.id }
+        if (at >= 0) state.cards.add(at, card) else state.cards.add(card)
+        while (state.cards.size > 200) state.cards.removeAt(0)
+    }
+
+    /** The 👩/👨 button (0.39.0): "f", "m" or "" (the Mac guesses). Goes to the Mac at once; a call keeps it in its history. */
+    override fun setOtherGender(gender: String) {
+        val from = MacLink.otherGender
+        MacLink.chooseOtherGender(gender)
+        if (from == MacLink.otherGender) return
+        session?.takeIf { it.kind == "call" }?.otherGender = MacLink.otherGender
+        Trace.event("other_gender", "from" to from, "to" to MacLink.otherGender, "in_call" to (session?.kind == "call"))
     }
 
     override fun startCall() {
@@ -463,6 +496,7 @@ class Core(private val app: Application) : AppActions {
         lastSession = s
         state.session = null
         MacLink.stop()
+        MacLink.chooseOtherGender(MacLink.NEW_CALL_GENDER)   // the next call starts afresh; this one keeps its gender in history
         changed()
         thread(name = "session-stop") {
             runCatching { sec?.close() }
