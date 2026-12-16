@@ -43,6 +43,7 @@ class CallWatch : InCallService() {
     override fun onUnbind(intent: Intent?): Boolean {
         bound = false
         followed.clear()
+        runCatching { ended?.invoke() }
         Trace.event("call_watch", "bound" to false)
         return super.onUnbind(intent)
     }
@@ -56,10 +57,15 @@ class CallWatch : InCallService() {
     }
 
     override fun onCallRemoved(call: Call) {
-        runCatching { followed -= call }
+        runCatching {
+            followed -= call
+            if (followed.isEmpty()) ended?.invoke()
+        }
     }
 
     companion object {
+        /** No phone call is left: Core silences the Russian voice at once (16.12: it went on on the loudspeaker). */
+        @Volatile var ended: (() -> Unit)? = null
         @Volatile var bound = false
             private set
         @Volatile private var instance: CallWatch? = null

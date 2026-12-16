@@ -24,6 +24,13 @@ class RuVoiceTest {
         assertEquals(AudioAttributes.USAGE_MEDIA, RuVoice.attributes(false, "a11y").usage)
     }
 
+    @Test fun theVoiceStopsWhenTheCallEnds() {
+        assertEquals(true, RuVoice.inCall(android.media.AudioManager.MODE_IN_CALL))
+        assertEquals(true, RuVoice.inCall(android.media.AudioManager.MODE_IN_COMMUNICATION))
+        assertEquals(false, RuVoice.inCall(android.media.AudioManager.MODE_NORMAL))
+        assertEquals(false, RuVoice.inCall(android.media.AudioManager.MODE_RINGTONE))
+    }
+
     @Test fun aPhraseThatWaitedIsReadFasterOrSkipped() {
         assertEquals(false to 1.5f, RuVoice.plan(1.0, 3, 1.5f))
         assertEquals(false to 1.5f * RuVoice.CATCH_UP, RuVoice.plan(5.0, 0, 1.5f))
