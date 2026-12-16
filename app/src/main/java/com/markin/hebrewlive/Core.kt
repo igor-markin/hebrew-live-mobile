@@ -42,6 +42,7 @@ class Core(private val app: Application) : AppActions {
     private val audio = app.getSystemService(AudioManager::class.java)
     val calls = CallAudio(app)
     private val ruVoice = RuVoice(app).also { v -> v.start { main.post { state.tick++ } } }
+    init { CallWatch.ended = { main.post { ruVoice.hangUp() } } }
     private val sessionsDir = File(app.getExternalFilesDir(null), "sessions")
     val history = History(File(app.filesDir, "history"))
     private var lastCallAccess: CallAudio.State? = null

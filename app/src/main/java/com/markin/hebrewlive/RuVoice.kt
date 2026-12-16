@@ -33,11 +33,32 @@ class RuVoice(private val context: Context) {
     private val queue = ArrayDeque<Item>()
     private var busy = false
     private val audio = context.getSystemService(AudioManager::class.java)
+    /**
+     * The call ended: silence at once. On 16.12 (15:11) the call was dropped and a phrase that came 3.7 s later was
+     * read on the loudspeaker, because the session ends only when Android's audio mode leaves the call.
+     */
+    private val onMode = AudioManager.OnModeChangedListener { mode ->
+        if (!inCall(mode) && synchronized(queue) { busy || queue.isNotEmpty() } && speakingInCall) {
+            Trace.event("ru_voice_hangup", "mode" to mode); stop()
+        }
+    }
+    @Volatile private var speakingInCall = false
+    /** Telecom said the call is gone; until the next session nothing more is read to it. */
+    @Volatile private var callGone = false
+
+    /** The phone call was removed (CallWatch): stop now and read nothing more of this session. */
+    fun hangUp() {
+        if (callGone) return
+        callGone = true
+        Trace.event("ru_voice_hangup", "by" to "telecom")
+        stop()
+    }
     /** The call's volume before the voice made it quieter; null while it is not. */
     private var callVolume: Int? = null
 
     fun start(done: () -> Unit = {}) {
         if (tts != null) { done(); return }
+        runCatching { audio.addOnModeChangedListener(context.mainExecutor, onMode) }
         tts = TextToSpeech(context) { status ->
             ready = status == TextToSpeech.SUCCESS
             Trace.event("ru_voice_start", "ok" to ready, "engine" to tts?.defaultEngine, "voices" to choices())
@@ -68,7 +89,7 @@ class RuVoice(private val context: Context) {
     }
 
     /** A new session: its phrases may be said again. */
-    fun reset() { synchronized(said) { said.clear() }; stop() }
+    fun reset() { synchronized(said) { said.clear() }; callGone = false; stop() }
 
     /**
      * Says the translation of phrase `id` once, after the ones already waiting. `inCall`: to the call's earpiece or
@@ -76,6 +97,7 @@ class RuVoice(private val context: Context) {
      */
     fun say(id: Int, ru: String, voice: String?, inCall: Boolean) {
         if (tts == null || !ready) return
+        if (inCall && callGone) return
         val text = spoken(ru) ?: return
         synchronized(said) { if (!said.add(id)) return }
         synchronized(queue) {
@@ -97,6 +119,10 @@ class RuVoice(private val context: Context) {
             val m = mix
             val (skip, rate) = plan(waited, queue.size, m.rate)
             if (skip) { Trace.event("ru_voice_skip", "id" to item.id, "waited_s" to waited, "newer" to queue.size); continue }
+            if (item.inCall && !inCall(audio.mode)) {
+                Trace.event("ru_voice_skip", "id" to item.id, "why" to "no call", "mode" to audio.mode); continue
+            }
+            speakingInCall = item.inCall
             busy = true
             if (item.inCall) quieter(m.duck)
             item.voice?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
@@ -146,11 +172,15 @@ class RuVoice(private val context: Context) {
         tts?.stop()
     }
 
-    fun close() { tts?.shutdown(); tts = null; ready = false }
+    fun close() { runCatching { audio.removeOnModeChangedListener(onMode) }; tts?.shutdown(); tts = null; ready = false }
 
     companion object {
         const val SAMPLE = "Здравствуйте. Вас слушают, говорите, пожалуйста."
         private const val OTHER = "[другой язык]"
+
+        /** A phone or VoIP call holds the audio: the voice may speak to its earpiece. */
+        fun inCall(mode: Int) = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_CALL_REDIRECT || mode == AudioManager.MODE_COMMUNICATION_REDIRECT
 
         /** A phrase that waited this long is read faster; one that waited [SKIP_S] is dropped if a newer one waits. */
         const val CATCH_S = 4.0
