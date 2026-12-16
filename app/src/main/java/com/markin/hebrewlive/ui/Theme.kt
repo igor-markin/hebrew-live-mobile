@@ -117,6 +117,7 @@ object Icons {
     val Close = icon("close", "M6 6l12 12M18 6L6 18")
     val Minimize = icon("minimize", "M5 12h14")
     val Warning = icon("warning", "M12 9v4M12 17h.01", "M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z")
+    val Down = icon("down", "M12 5v14M6 13l6 6 6-6", width = 2.5f)
     val Download = icon("download", "M12 4v12M7 11l5 5 5-5M5 20h14", width = 2.5f)
     val Lock = icon("lock", "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z", "M8 11V7a4 4 0 0 1 8 0v4")
     val Play = icon("play", "M8 5v14l11-7z", filled = true)

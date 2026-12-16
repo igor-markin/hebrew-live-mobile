@@ -16,6 +16,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.markin.hebrewlive.History
 import org.junit.Assert.assertEquals
@@ -128,6 +132,32 @@ class ScreensTest {
         rule.onNodeWithText("Собеседник говорит:").assertDoesNotExist()
         rule.onNodeWithText("черновик").assertExists()
         rule.onNodeWithText("перевожу").assertDoesNotExist()
+    }
+    /** 16.12: scrolling up by hand stops following the last phrase; «К последней фразе» brings it back and follows again. */
+    @Test fun liveScrollByHand() {
+        val state = inCall().apply {
+            cards.clear(); menu.clear()
+            for (i in 1..30) cards += CardUi(i, "שלום עולם $i".split(' '), 2, "Фраза номер $i.", at = i * 3.0, final = true)
+        }
+        shot("live-scroll", state, "live")
+        rule.onNodeWithText("Фраза номер 30.").assertExists()
+        rule.onNodeWithText("К последней фразе").assertDoesNotExist()
+        rule.onNode(hasScrollAction()).performTouchInput { swipeDown() }
+        rule.waitForIdle()
+        rule.onNodeWithText("К последней фразе").assertExists()
+        rule.onNodeWithText("Фраза номер 30.").assertDoesNotExist()
+        state.cards += CardUi(31, "שלום עולם 31".split(' '), 2, "Фраза номер 31.", at = 93.0, final = true)
+        rule.waitForIdle()
+        rule.onNodeWithText("Фраза номер 31.").assertDoesNotExist()      // a new phrase does not pull the text down
+        save("live-scroll-up")
+        rule.onNodeWithText("К последней фразе").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Фраза номер 31.").assertExists()
+        rule.onNodeWithText("К последней фразе").assertDoesNotExist()
+        rule.onNode(hasScrollAction()).performTouchInput { swipeDown() }
+        rule.onNode(hasScrollAction()).performTouchInput { swipeUp(); swipeUp(); swipeUp() }
+        rule.waitForIdle()
+        rule.onNodeWithText("К последней фразе").assertDoesNotExist()   // back at the end by hand: following again
     }
     /** 0.39.0: the other side's gender for the Mac, a sign and a word; a call starts as 👩, a tap goes to the actions. */
     @Test fun otherGender() {
