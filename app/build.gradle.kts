@@ -26,10 +26,13 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 132
-        versionName = "0.35.0-pixel"
+        versionCode = 133
+        versionName = "0.36.0-pixel"
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"
+        // T-737: the Mac's address on the tailnet (wss://<mac>.<tailnet>.ts.net:8770/ws), from -PmacUrl=…
+        // kept out of the repository, editable on the screen
+        buildConfigField("String", "MAC_URL", "\"" + ((project.findProperty("macUrl") as String?) ?: "") + "\"")
         externalNativeBuild {
             cmake {
                 arguments += listOf(
@@ -122,6 +125,8 @@ dependencies {
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     // The bundled Conscrypt: pairing needs TLS 1.3 with exportKeyingMaterial, which the platform's hides.
     implementation("org.conscrypt:conscrypt-android:2.5.3")
+    // T-737: the WebSocket to the Tirgum core on the Mac
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // The adb key's self-signed certificate (bcprov is already a runtime dependency of libadb-android).
     compileOnly("org.bouncycastle:bcprov-jdk15to18:1.81")
     // The screen: Jetpack Compose with Material 3.
