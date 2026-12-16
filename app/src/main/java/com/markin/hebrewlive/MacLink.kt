@@ -72,11 +72,16 @@ object MacLink {
     var partialRu by mutableStateOf(""); private set
     /**
      * The other side's gender as the owner set it: "f", "m" or "" (the Mac guesses it from the Hebrew). Every call starts
-     * as [NEW_CALL_GENDER] (0.24.6, Igor 06.12: «a woman until switched»); the owner may set it before the call, on
+     * as [NEW_CALL_GENDER], auto since 16.12 (before: a woman, 0.24.6); the owner may set it before the call, on
      * «Перевод на Маке», and [Core] sets it back after the call.
      */
     var otherGender by mutableStateOf(NEW_CALL_GENDER); private set
-    const val NEW_CALL_GENDER = "f"
+    /** Every call starts on auto (Igor 16.12: «сделай авто пол по умолчанию, пусть сам переключает»). */
+    const val NEW_CALL_GENDER = ""
+    /** On auto: the gender the Mac heard last (by the voice's pitch or the Hebrew), "f", "m" or "" (nothing yet). */
+    var heardGender by mutableStateOf(""); internal set
+    /** The other side's gender the app goes by (the voice for the Russian): as set, else as heard. */
+    val gender: String get() = otherGender.ifEmpty { heardGender }
     var running by mutableStateOf(false); private set
     var source by mutableStateOf(Source.MIC); private set
     /** Audio seconds thrown away while the Mac was unreachable, this session. */
@@ -114,6 +119,7 @@ object MacLink {
         val g = ++gen
         this.sink = sink
         running = true; source = src; droppedS = 0.0; partial = ""; partialRu = ""; detail = ""; paused = false; lines.clear()
+        heardGender = ""
         Trace.event("mac_start", "source" to src.name, "url_set" to url(appContext).isNotBlank())
         audioThread = Thread({ loop(g) }, "mac-audio").apply { start() }
     }
@@ -188,6 +194,11 @@ object MacLink {
                             if (at >= 0) lines[at] = line else insert(line)
                             sink?.final(line)
                         }
+                    }
+                    "gender" -> if (d.optBoolean("auto")) {
+                        val v = d.optString("other").takeIf { it == "f" || it == "m" } ?: ""
+                        Trace.event("other_gender_heard", "to" to v, "why" to d.optString("why"))
+                        ui { if (g == gen) heardGender = v }
                     }
                     "busy" -> { online = false; val m = d.optString("msg"); ui { conn = Conn.BUSY; detail = m }; Trace.event("mac_busy", "msg" to m) }
                     "err" -> { val m = d.optString("msg"); ui { detail = m }; Trace.event("mac_err", "msg" to m) }
