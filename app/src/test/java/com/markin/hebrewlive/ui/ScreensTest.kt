@@ -125,8 +125,9 @@ class ScreensTest {
         rule.onNodeWithText("МАККАБИ ДЕНТ · 0:16", substring = true).assertExists()
         rule.onNodeWithText("Запись").assertExists()
         rule.onNodeWithText("Мак выкл.").assertExists()
-        rule.onNodeWithText("Женщина ▾").assertExists()
+        rule.onNodeWithText("Женщина").assertExists()
         rule.onNodeWithText("Меню 5").assertExists()
+        rule.onNodeWithText("Без озвучки").assertExists()
         rule.onNodeWithText("запись и расшифровка").assertDoesNotExist()
         rule.onNodeWithText("Собеседник").assertDoesNotExist()
         rule.onNodeWithText("чистовик").assertDoesNotExist()
@@ -184,6 +185,15 @@ class ScreensTest {
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Собеседник: определять по речи").performClick()
         assertEquals(listOf("m", ""), got)
+    }
+    /** 16.12: «🔇 Без звука» in the call's row turns the Russian voice on. */
+    @Test fun voiceChip() {
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions { override fun setPref(name: String, value: String) { got += "$name=$value" } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(inCall(), acts, "live") } }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Озвучка перевода выключена. Включить").performClick()
+        assertEquals(listOf("speak_ru=true"), got)
     }
     @Test fun macScreen() {
         shot("mac", ready(), "mac")

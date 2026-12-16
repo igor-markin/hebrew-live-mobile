@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +71,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.markin.hebrewlive.CallText
@@ -435,9 +439,14 @@ private fun points(n: Int) = when {
 private fun CallStatusRow(state: AppState, actions: AppActions, openMenu: () -> Unit) {
     val p = LocalPalette.current
     val s = state.session
-    FlowRow(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        Chip(if (s?.recording == true) "●" else "○", if (s?.recording == true) "Запись" else "Без записи")
+    // one row, whatever the count (Igor 16.12: «все пять кнопок должны быть в один ряд»): equal cells, the sign above its word
+    // the phone's largest font would break the words of five cells: the row grows to 1.15 at most
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.15f))) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val cell = Modifier.weight(1f).fillMaxHeight()
+        Chip(if (s?.recording == true) "●" else "○", if (s?.recording == true) "Запись" else "Без записи", modifier = cell)
         val (sign, word) = when (MacLink.conn) {
             MacLink.Conn.ONLINE -> "✓" to ("Мак" + (MacLink.rttMs?.let { " $it мс" } ?: ""))
             MacLink.Conn.CONNECTING -> "…" to "Мак: подключаюсь"
@@ -445,12 +454,12 @@ private fun CallStatusRow(state: AppState, actions: AppActions, openMenu: () -> 
             MacLink.Conn.OFFLINE -> "✕" to "Мак недоступен"
             MacLink.Conn.OFF -> "○" to "Мак выкл."
         }
-        Chip(sign, word)
+        Chip(sign, word, modifier = cell)
         var choosing by remember { mutableStateOf(false) }
         val genders = listOf(Triple("f", "👩", "Женщина"), Triple("m", "👨", "Мужчина"), Triple("", "❔", "Авто"))
         val now = genders.firstOrNull { it.first == MacLink.otherGender } ?: genders[0]
-        Box {
-            Chip(now.second, now.third + " ▾", said = "Собеседник: " + now.third.lowercase() + ". Изменить") { choosing = true }
+        Box(cell) {
+            Chip(now.second + "▾", now.third, said = "Собеседник: " + now.third.lowercase() + ". Изменить", modifier = Modifier.fillMaxSize()) { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
                 for ((value, sign2, word2) in genders) {
                     val on = value == MacLink.otherGender
@@ -462,22 +471,30 @@ private fun CallStatusRow(state: AppState, actions: AppActions, openMenu: () -> 
                 }
             }
         }
-        if (state.menu.isNotEmpty()) Chip("🔢", "Меню ${state.menu.size}", said = "Меню: ${points(state.menu.size)}. Открыть", onClick = openMenu)
+        // the Russian voice: a tap turns it on or off (16.12); the sign and the word say which
+        Chip(if (state.speakRu) "🔊" else "🔈", if (state.speakRu) "Озвучка" else "Без озвучки",
+            said = if (state.speakRu) "Озвучка перевода включена. Выключить" else "Озвучка перевода выключена. Включить", modifier = cell) {
+            actions.setPref("speak_ru", (!state.speakRu).toString())
+        }
+        if (state.menu.isNotEmpty()) Chip("🔢", "Меню ${state.menu.size}", said = "Меню: ${points(state.menu.size)}. Открыть", modifier = cell, onClick = openMenu)
+    }
     }
 }
 
-/** One sign and its word in a frame; with [onClick] a button (48 dp to tap). */
+/** One sign above its word in a frame; with [onClick] a button. */
 @Composable
-private fun Chip(sign: String, word: String, said: String? = null, onClick: (() -> Unit)? = null) {
+private fun Chip(sign: String, word: String, said: String? = null, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val shape = RoundedCornerShape(10.dp)
-    Row(Modifier.heightIn(min = if (onClick != null) 40.dp else 32.dp).clip(shape)
+    val fg = if (onClick != null) p.onSecondaryBox else p.text
+    Column(modifier.heightIn(min = 48.dp).clip(shape)
         .background(if (onClick != null) p.secondaryBox else Color.Transparent).border(1.dp, p.outlineSoft, shape)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .semantics(mergeDescendants = true) { if (said != null) contentDescription = said }
-        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        T(sign, 13.sp, if (onClick != null) p.onSecondaryBox else p.text, FontWeight.Bold)
-        T(word, 13.sp, if (onClick != null) p.onSecondaryBox else p.text, FontWeight.Medium, maxLines = 1)
+        .padding(horizontal = 2.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
+        T(sign, 15.sp, fg, FontWeight.Bold, maxLines = 1)
+        T(word, 12.sp, fg, FontWeight.Medium, line = 14.sp, align = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
     }
 }
 

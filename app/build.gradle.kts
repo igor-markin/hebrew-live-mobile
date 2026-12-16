@@ -18,8 +18,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 138
-        versionName = "0.41.0-pixel"
+        versionCode = 139
+        versionName = "0.42.0-pixel"
         // the adb client's spake2 library: the phone is arm64
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Hebrew Live"

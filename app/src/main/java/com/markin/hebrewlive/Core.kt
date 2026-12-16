@@ -41,6 +41,7 @@ class Core(private val app: Application) : AppActions {
     private val knobs = app.getSharedPreferences("MainActivity", Context.MODE_PRIVATE)
     private val audio = app.getSystemService(AudioManager::class.java)
     val calls = CallAudio(app)
+    private val ruVoice = RuVoice(app).also { v -> v.start { main.post { state.tick++ } } }
     private val sessionsDir = File(app.getExternalFilesDir(null), "sessions")
     val history = History(File(app.filesDir, "history"))
     private var lastCallAccess: CallAudio.State? = null
@@ -162,6 +163,9 @@ class Core(private val app: Application) : AppActions {
         state.record = prefs.getBoolean("record", true)
         state.keepDays = prefs.getInt("keep_days", 30)
         state.showHebrew = prefs.getBoolean("show_hebrew", true)
+        state.speakRu = prefs.getBoolean("speak_ru", false)
+        state.voiceF = prefs.getString("voice_f", "") ?: ""
+        state.voiceM = prefs.getString("voice_m", "") ?: ""
         state.textSize = prefs.getString("text_size", "large") ?: "large"
     }
 
@@ -181,6 +185,12 @@ class Core(private val app: Application) : AppActions {
             "keep_days" -> { prefs.edit().putInt(name, value.toInt()).apply(); state.keepDays = value.toInt(); thread { expire() } }
             "show_hebrew" -> { prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.showHebrew = value.toBoolean() }
             "text_size" -> { prefs.edit().putString(name, value).apply(); state.textSize = value }
+            "speak_ru" -> {
+                prefs.edit().putBoolean(name, value.toBoolean()).apply(); state.speakRu = value.toBoolean()
+                if (!state.speakRu) ruVoice.stop()
+            }
+            "voice_f" -> { prefs.edit().putString(name, value).apply(); state.voiceF = value }
+            "voice_m" -> { prefs.edit().putString(name, value).apply(); state.voiceM = value }
             "me_chosen" -> prefs.edit().putBoolean(name, value.toBoolean()).apply()
         }
         state.tick++
@@ -357,6 +367,7 @@ class Core(private val app: Application) : AppActions {
         }
         // 0.37.0 (T-737, the call to *3555 of 16.12): the Mac hears and translates every session; the phone's own
         // recognizer no longer takes the call's audio, so the call's screen shows what the Mac sends
+        ruVoice.reset()
         MacLink.start(app, if (kind == "call") MacLink.Source.CALL else MacLink.Source.MIC, macSink(s))
         Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record, "on" to "mac")
         changed()
@@ -373,6 +384,9 @@ class Core(private val app: Application) : AppActions {
             val card = CardUi(line.id, words, words.size, line.ru, open = false,
                 at = if (old >= 0) state.cards[old].at else at.coerceAtLeast(0.0), side = side, final = true)
             if (old >= 0) state.cards[old] = card else addCard(card)
+            // the other side's final translation, read to me when «Озвучка» is on (16.12)
+            if (state.speakRu && s.kind == "call")
+                ruVoice.say(line.id, line.ru, ruVoice.voiceFor(MacLink.otherGender, state.voiceF, state.voiceM), inCall = true)
             if (menu.update(card.id, card.hebrew, card.russian, card.at, null)) {
                 state.menu.clear()
                 state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
@@ -418,6 +432,10 @@ class Core(private val app: Application) : AppActions {
         if (at >= 0) state.cards.add(at, card) else state.cards.add(card)
         while (state.cards.size > 200) state.cards.removeAt(0)
     }
+
+    override fun ruVoices(): List<String> = ruVoice.choices()
+
+    override fun hearVoice(gender: String) = ruVoice.hear(ruVoice.voiceFor(gender, state.voiceF, state.voiceM))
 
     /** The 👩/👨 button (0.39.0): "f", "m" or "" (the Mac guesses). Goes to the Mac at once; a call keeps it in its history. */
     override fun setOtherGender(gender: String) {
@@ -487,6 +505,7 @@ class Core(private val app: Application) : AppActions {
     override fun stopSession() {
         val s = session ?: return
         session = null
+        ruVoice.stop()
         if (s.sim) Sim.stop("закончен")
         val r = recorder
         recorder = null
