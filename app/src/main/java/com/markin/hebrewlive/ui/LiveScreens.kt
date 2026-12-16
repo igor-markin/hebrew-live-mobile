@@ -42,6 +42,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import com.markin.hebrewlive.CallText
 import com.markin.hebrewlive.History
 import com.markin.hebrewlive.MacLink
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- one card
 
@@ -187,9 +193,24 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     val ended = s == null && state.lastCall != null
     val call = s?.kind == "call" || ended
     val other = (s?.title ?: state.lastTitle).takeIf { call && it != "Звонок" && it != "Пробный звонок" }
-    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, MacLink.partial.isBlank(), MacLink.partialRu.isBlank()) {
-        val last = cards.size - 1 + if (s != null && MacLink.partial.isNotBlank()) 1 else 0
-        if (last >= 0) list.animateScrollToItem(last)
+    // Igor 16.12: the text scrolled by itself and could not be read back during a call. Scrolling up by hand stops
+    // following the last phrase; «↓ К последней фразе», or scrolling down to the end, follows it again.
+    var follow by remember { mutableStateOf(true) }
+    val byHand = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) follow = false
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, more) -> if (!moving && !more) follow = true }
+    }
+    val last = cards.size - 1 + if (s != null && MacLink.partial.isNotBlank()) 1 else 0
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(follow, cards.size, cards.lastOrNull()?.russian, MacLink.partial.isBlank(), MacLink.partialRu.isBlank()) {
+        if (follow && last >= 0) list.animateScrollToItem(last)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         val title = s?.title ?: if (ended) state.lastTitle else "Перевод"
@@ -231,7 +252,8 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
         }
         // 0.37.0: the Mac hears and translates; whether it is there is said first (a word and a sign, not a colour alone)
         if (s != null) MacStatus(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), compact = true)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
             if (cards.isEmpty() && MacLink.partial.isBlank()) item {
                 T(when {
@@ -248,6 +270,12 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             if (s != null && MacLink.partial.isNotBlank()) item(key = "partial") {
                 MacPartial(Modifier.fillMaxWidth().padding(horizontal = 4.dp), big = true)
             }
+        }
+        // an arrow and words, not a colour alone
+        if (!follow && last >= 0) Btn("К последней фразе", Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).shadow(6.dp, RoundedCornerShape(24.dp)),
+            icon = Icons.Down, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 15.sp) {
+            follow = true; scope.launch { list.animateScrollToItem(last) }
+        }
         }
         // the «Перевёл на русский» line under a call is gone (10.12); a microphone session keeps its notes
         if (!call) state.note?.let { note ->
