@@ -156,6 +156,8 @@ class AppState {
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
 interface AppActions {
     fun startMic() {}
+    /** A call translated without autostart: «Звонок» on «Перевод на Маке» while a call is on. */
+    fun startCall() {}
     fun stopSession() {}
     /** «Пробный звонок» (0.26.0): the sources to choose from, read again. */
     fun refreshSim() {}

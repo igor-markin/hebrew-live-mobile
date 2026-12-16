@@ -95,7 +95,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 top == "home" -> HomeScreen(state, actions, ::go)
                 top == "live" -> LiveScreen(state, actions, ::go, ::back)
                 top == "menu" -> MenuScreen(state, actions, ::back)
-                top == "mac" -> MacScreen(::back)
+                top == "mac" -> MacScreen(state, actions, ::go, ::back)
                 top == "history" -> HistoryScreen(state, actions, ::go)
                 top.startsWith("call:") -> CallScreen(state, actions, top.removePrefix("call:"), ::back)
                 top == "settings" -> SettingsScreen(state, actions, ::go)
@@ -171,8 +171,7 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
             }
             if (s == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Переводить с микрофона", Modifier.fillMaxWidth(), icon = Icons.Mic,
-                        enabled = state.asrReady) { if (state.micAllowed) actions.startMic() else actions.requestMic() }
+                    Btn("Переводить с микрофона", Modifier.fillMaxWidth(), icon = Icons.Mic) { if (state.micAllowed) actions.startMic() else actions.requestMic() }
                     T("Для разговора рядом: врач, магазин, собрание", 13.sp, p.muted, line = 18.sp, align = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth())
                 }
@@ -204,8 +203,6 @@ fun missing(state: AppState): List<String> = buildList {
         CallAccessUi.READY -> {}
     }
     if (!state.overlayAllowed) add("Нет разрешения «Поверх других приложений»")
-    if (!state.asrReady) add("Распознавание загружается")
-    if (!state.translatorReady) add(state.model.line)
 }
 
 fun duration(seconds: Long): String = "%02d:%02d".format(seconds / 60, seconds % 60)

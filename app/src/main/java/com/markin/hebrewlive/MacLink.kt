@@ -28,6 +28,10 @@ import java.util.concurrent.TimeUnit
  * Tirgum core on the Mac (stage 1, T-737): the phone sends the call's or the microphone's audio to the Mac over
  * Tailscale (WebSocket, PCM 16 kHz mono) and shows the Hebrew and the Russian the Mac sends back.
  *
+ * Every session of the app goes through here (0.37.0): a call (by autostart or by a press) and the microphone. [Core]
+ * owns the session and gives a [Sink]: the Mac's phrases go to the call's screen and its history, every block of
+ * audio read goes to the recording (whether the Mac is reachable or not).
+ *
  * The Mac says it is alive once a second; 3 s without a word from it is «Мак недоступен»: audio read meanwhile is
  * thrown away (never queued), and the link tries again every 2 s by itself.
  */
@@ -35,6 +39,16 @@ object MacLink {
     enum class Conn { OFF, CONNECTING, ONLINE, OFFLINE, BUSY }
     enum class Source { CALL, MIC }
     data class Line(val id: Int, val he: String, val ru: String, val latencyS: Double?)
+
+    /** Who owns the session (the [Core]): told on the main thread, except [audio], on the audio thread. */
+    interface Sink {
+        /** A phrase from the Mac; the same id again replaces it. */
+        fun final(line: Line) {}
+        /** What is heard now, or null while nothing is open. */
+        fun input(label: String?) {}
+        /** Every block of audio read, before the gain: the recording. */
+        fun audio(block: ShortArray, n: Int) {}
+    }
 
     var conn by mutableStateOf(Conn.OFF); private set
     /** Why the Mac is not reachable, or the server's refusal; "" when all is well. */
@@ -47,6 +61,9 @@ object MacLink {
     /** Audio seconds thrown away while the Mac was unreachable, this session. */
     var droppedS by mutableStateOf(0.0); private set
     val lines = mutableStateListOf<Line>()
+    /** «Пауза» of a microphone session: the audio is read (and recorded) but not sent. */
+    @Volatile var paused = false
+    @Volatile private var sink: Sink? = null
 
     private const val SILENT_MS = 3000L
     private const val RETRY_MS = 2000L
@@ -70,11 +87,12 @@ object MacLink {
 
     private fun ui(block: () -> Unit) = main.post(block)
 
-    fun start(context: Context, src: Source) {
+    fun start(context: Context, src: Source, sink: Sink? = null) {
         if (running) stop()
         appContext = context.applicationContext
         val g = ++gen
-        running = true; source = src; droppedS = 0.0; partial = ""; detail = ""; lines.clear()
+        this.sink = sink
+        running = true; source = src; droppedS = 0.0; partial = ""; detail = ""; paused = false; lines.clear()
         Trace.event("mac_start", "source" to src.name, "url_set" to url(appContext).isNotBlank())
         audioThread = Thread({ loop(g) }, "mac-audio").apply { start() }
     }
@@ -85,6 +103,7 @@ object MacLink {
         running = false
         ws?.close(1000, "stop"); ws = null; online = false
         audioThread?.join(2000); audioThread = null
+        sink = null; paused = false
         conn = Conn.OFF; input = null; partial = ""; rttMs = null
         Trace.event("mac_stop", "dropped_s" to droppedS)
     }
@@ -115,7 +134,12 @@ object MacLink {
                     "final" -> {
                         val line = Line(d.optInt("id"), d.optString("he"), d.optString("ru"),
                             if (d.has("t_ru") && d.has("t_voice_end")) d.optDouble("t_ru") - d.optDouble("t_voice_end") else null)
-                        ui { lines.add(line); if (lines.size > 200) lines.removeAt(0) }
+                        ui {
+                            if (g != gen) return@ui
+                            val at = lines.indexOfFirst { it.id == line.id }
+                            if (at >= 0) lines[at] = line else { lines.add(line); if (lines.size > 200) lines.removeAt(0) }
+                            sink?.final(line)
+                        }
                     }
                     "busy" -> { online = false; val m = d.optString("msg"); ui { conn = Conn.BUSY; detail = m }; Trace.event("mac_busy", "msg" to m) }
                     "err" -> { val m = d.optString("msg"); ui { detail = m }; Trace.event("mac_err", "msg" to m) }
@@ -143,7 +167,9 @@ object MacLink {
 
     @SuppressLint("MissingPermission")
     private fun open(): AudioInput? = when (source) {
-        Source.CALL -> App.core.calls.open().also { if (it == null) ui { detail = "Звук звонка не открылся: ${App.core.calls.lastError}" } }
+        // «Пробный звонок»: the other side is a file
+        Source.CALL -> if (Sim.on) Sim.input()
+            else App.core.calls.open().also { if (it == null) ui { detail = "Звук звонка не открылся: ${App.core.calls.lastError}" } }
         Source.MIC -> MicInput(appContext.getSystemService(AudioManager::class.java)).takeIf { it.ok }
     }
 
@@ -167,12 +193,15 @@ object MacLink {
                 }
                 if (inp == null) {
                     inp = open()
-                    ui { input = inp?.label }
+                    val label = inp?.label
+                    ui { if (g == gen) { input = label; sink?.input(label) } }
                     if (inp == null) { Thread.sleep(1000); continue }
                 }
                 val n = inp.read(chunk)
-                if (n < 0) { inp.close(); inp = null; ui { input = null }; continue }
+                if (n < 0) { inp.close(); inp = null; ui { if (g == gen) { input = null; sink?.input(null) } }; continue }
                 if (n == 0) continue
+                sink?.audio(chunk, n)
+                if (paused) continue
                 if (!online) { val s = n.toDouble() / LiveEngine.RATE; ui { droppedS += s }; continue }   // thrown away, never queued
                 if (source == Source.MIC && LiveSettings.micGain) {
                     for (i in 0 until n) floats[i] = chunk[i] / 32768f
