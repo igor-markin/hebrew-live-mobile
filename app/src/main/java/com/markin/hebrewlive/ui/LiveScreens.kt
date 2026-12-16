@@ -456,10 +456,15 @@ private fun CallStatusRow(state: AppState, actions: AppActions, openMenu: () -> 
         }
         Chip(sign, word, modifier = cell)
         var choosing by remember { mutableStateOf(false) }
-        val genders = listOf(Triple("f", "👩", "Женщина"), Triple("m", "👨", "Мужчина"), Triple("", "❔", "Авто"))
+        val genders = listOf(Triple("", "❔", "Авто"), Triple("f", "👩", "Женщина"), Triple("m", "👨", "Мужчина"))
         val now = genders.firstOrNull { it.first == MacLink.otherGender } ?: genders[0]
+        // on auto (the default since 16.12) the sign shows whom the Mac hears, and the word says it is a guess
+        val heard = MacLink.heardGender.takeIf { MacLink.otherGender.isEmpty() }
+        val gSign = when (heard) { "f" -> "👩"; "m" -> "👨"; else -> now.second }
+        val gWord = when (heard) { "f" -> "Авто: жен."; "m" -> "Авто: муж."; else -> now.third }
+        val said = when (heard) { "f" -> "авто, слышу женщину"; "m" -> "авто, слышу мужчину"; else -> now.third.lowercase() }
         Box(cell) {
-            Chip(now.second + "▾", now.third, said = "Собеседник: " + now.third.lowercase() + ". Изменить", modifier = Modifier.fillMaxSize()) { choosing = true }
+            Chip(gSign + "▾", gWord, said = "Собеседник: $said. Изменить", modifier = Modifier.fillMaxSize()) { choosing = true }
             DropdownMenu(choosing, { choosing = false }) {
                 for ((value, sign2, word2) in genders) {
                     val on = value == MacLink.otherGender

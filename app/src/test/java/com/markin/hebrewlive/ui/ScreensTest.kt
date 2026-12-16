@@ -125,7 +125,7 @@ class ScreensTest {
         rule.onNodeWithText("МАККАБИ ДЕНТ · 0:16", substring = true).assertExists()
         rule.onNodeWithText("Запись").assertExists()
         rule.onNodeWithText("Мак выкл.").assertExists()
-        rule.onNodeWithText("Женщина").assertExists()
+        rule.onNodeWithText("Авто").assertExists()
         rule.onNodeWithText("Меню 5").assertExists()
         rule.onNodeWithText("Без озвучки").assertExists()
         rule.onNodeWithText("запись и расшифровка").assertDoesNotExist()
@@ -168,23 +168,32 @@ class ScreensTest {
         rule.waitForIdle()
         rule.onNodeWithText("К последней фразе").assertDoesNotExist()   // back at the end by hand: following again
     }
-    /** 0.39.0: the other side's gender for the Mac, a sign and a word; a call starts as 👩, a tap goes to the actions. */
+    /**
+     * The other side's gender for the Mac, a sign and a word: a call starts on auto (16.12), the sign shows whom the Mac
+     * hears, a tap goes to the actions.
+     */
     @Test fun otherGender() {
         val got = mutableListOf<String>()
         val acts = object : AppActions by actions { override fun setOtherGender(gender: String) { got += gender } }
+        com.markin.hebrewlive.MacLink.heardGender = ""
         rule.setContent { Frame(false, 1f) { HebrewLiveApp(inCall(), acts, "live") } }
         rule.waitForIdle()
+        rule.onNodeWithContentDescription("Собеседник: авто. Изменить").assertExists()
+        com.markin.hebrewlive.MacLink.heardGender = "m"
+        rule.waitForIdle()
         save("live-gender")
-        rule.onNodeWithContentDescription("Собеседник: женщина. Изменить").performClick()
+        rule.onNodeWithText("Авто: муж.").assertExists()
+        rule.onNodeWithContentDescription("Собеседник: авто, слышу мужчину. Изменить").performClick()
         rule.waitForIdle()
         save("live-gender-menu")
-        rule.onNodeWithContentDescription("Собеседник: женщина, выбрано").assertExists()
+        rule.onNodeWithContentDescription("Собеседник: определять по речи, выбрано").assertExists()
+        rule.onNodeWithContentDescription("Собеседник: женщина").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Собеседник: авто, слышу мужчину. Изменить").performClick()
+        rule.waitForIdle()
         rule.onNodeWithContentDescription("Собеседник: мужчина").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription("Собеседник: женщина. Изменить").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription("Собеседник: определять по речи").performClick()
-        assertEquals(listOf("m", ""), got)
+        assertEquals(listOf("f", "m"), got)
+        com.markin.hebrewlive.MacLink.heardGender = ""
     }
     /** 16.12: «🔇 Без звука» in the call's row turns the Russian voice on. */
     @Test fun voiceChip() {

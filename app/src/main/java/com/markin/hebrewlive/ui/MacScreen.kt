@@ -72,7 +72,7 @@ fun MacStatus(modifier: Modifier = Modifier, compact: Boolean = false) {
 /**
  * The other side's gender for the Mac (0.39.0; the 👩/👨 of 0.24.6–0.35.0 with «авто» added): one choice of three in one
  * frame, each a sign and a word; the chosen one is filled, framed and ticked ✓, the others dimmed — not a colour alone.
- * A tap goes to the Mac at once and stays for the call (its history keeps it); the next call starts as 👩 again.
+ * A tap goes to the Mac at once and stays for the call (its history keeps it); the next call starts on auto again.
  */
 @Composable
 fun OtherGenderPicker(actions: AppActions, modifier: Modifier = Modifier) {
