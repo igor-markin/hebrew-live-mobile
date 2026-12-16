@@ -208,8 +208,10 @@ class Core(private val app: Application) : AppActions {
             "voice_m" -> { prefs.edit().putString(name, value).apply(); state.voiceM = value }
             "relay_out" -> {
                 prefs.edit().putString(name, value).apply(); state.relayOut = value
-                // off in the middle of a call: the shell ends it now; another output: the next session
-                if (value == "off") thread { calls.redirect(false, 0) }
+                // at once, also in the middle of a call (16.12 15:27: Igor switched it during the call and nothing
+                // happened, as it began only with a session); the old output ends first
+                val s = session
+                if (s != null && s.kind == "call" && !s.sim) relay(s, value) else if (value == "off") thread { calls.redirect(false, 0) }
                 mixVoice()
             }
             "relay_gain" -> {
@@ -403,7 +405,7 @@ class Core(private val app: Application) : AppActions {
         // 0.37.0 (T-737, the call to *3555 of 16.12): the Mac hears and translates every session; the phone's own
         // recognizer no longer takes the call's audio, so the call's screen shows what the Mac sends
         ruVoice.reset()
-        if (kind == "call" && !s.sim && state.relayOut != "off") relay(s, state.relayOut.toInt())
+        if (kind == "call" && !s.sim && state.relayOut != "off") relay(s, state.relayOut)
         MacLink.start(app, if (kind == "call") MacLink.Source.CALL else MacLink.Source.MIC, macSink(s))
         Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record, "on" to "mac")
         changed()
@@ -413,12 +415,29 @@ class Core(private val app: Application) : AppActions {
      * Trial 16.12 (T-737): the call through the app while session `s` lasts. The shell needs a «yes» each 2 s; the state
      * and both sides' levels go to the log each 2 s.
      */
-    private fun relay(s: History.Session, out: Int) = thread(name = "relay") {
+    @Volatile private var relayThread: Thread? = null
+
+    private fun relay(s: History.Session, choice: String) {
+        val before = relayThread
+        relayThread = thread(name = "relay") {
+            // the previous output's loop ends (its choice changed) and turns the redirect off; then this one starts
+            before?.join(3000)
+            if (choice == "off") { Trace.event("relay", "result" to calls.redirect(false, 0), "why" to "off"); return@thread }
+            relayLoop(s, choice.toInt())
+        }
+    }
+
+    private fun relayLoop(s: History.Session, out: Int) {
         var on = false
         var tries = 0
         while (session === s && state.relayOut == out.toString()) {
             val r = calls.redirect(true, out)
             if (!on || !r.startsWith("уже")) Trace.event("relay", "out" to out, "result" to r)
+            if (!on) main.post {
+                // what happened, in words on the call's screen (the trial is otherwise silent when it fails)
+                state.note = if (r.startsWith("вкл")) "Собеседник через приложение: ${r.substringAfter("(").substringBefore(")")}"
+                    else "Через приложение не вышло: ${r.take(80)}"
+            }
             if (r.startsWith("вкл") && !on) {
                 on = true
                 Trace.event("relay_volume", "result" to calls.relayVolume(state.relayGain.toFloatOrNull() ?: 1f))
@@ -427,7 +446,10 @@ class Core(private val app: Application) : AppActions {
             Thread.sleep(2000)
             Trace.event("relay_info", "line" to calls.relayInfo())
         }
-        if (on) Trace.event("relay", "out" to out, "result" to calls.redirect(false, out))
+        if (on) {
+            Trace.event("relay", "out" to out, "result" to calls.redirect(false, out))
+            if (session === s) main.post { state.note = "Звонок снова как обычно" }
+        }
     }
 
     /** The Mac's side of session `s`: its phrases become the screen's cards and the history's lines. */
