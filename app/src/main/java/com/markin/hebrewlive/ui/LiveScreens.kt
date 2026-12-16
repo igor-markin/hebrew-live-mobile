@@ -187,7 +187,7 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
     val ended = s == null && state.lastCall != null
     val call = s?.kind == "call" || ended
     val other = (s?.title ?: state.lastTitle).takeIf { call && it != "Звонок" && it != "Пробный звонок" }
-    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, MacLink.partial.isBlank()) {
+    LaunchedEffect(cards.size, cards.lastOrNull()?.russian, MacLink.partial.isBlank(), MacLink.partialRu.isBlank()) {
         val last = cards.size - 1 + if (s != null && MacLink.partial.isNotBlank()) 1 else 0
         if (last >= 0) list.animateScrollToItem(last)
     }
@@ -246,7 +246,7 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
             }
             // the Hebrew the Mac hears now, before its phrase is translated
             if (s != null && MacLink.partial.isNotBlank()) item(key = "partial") {
-                T(MacLink.partial + " …", 15.sp, p.muted, line = 22.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+                MacPartial(Modifier.fillMaxWidth().padding(horizontal = 4.dp), big = true)
             }
         }
         // the «Перевёл на русский» line under a call is gone (10.12); a microphone session keeps its notes
@@ -278,9 +278,9 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
 }
 
 /**
- * The call's buttons (10.12, Igor's mockup «дизайн ок»): my microphone 🎙️ (on, framed with ✓; off: 🔇; a long press
- * says what it does) and «🔢 Звонилка». The other side's language and gender went with the phone's own translator
- * (0.38.0): the Mac does not take them.
+ * The call's buttons (10.12, Igor's mockup «дизайн ок»): the other side's gender 👩/👨/❔ for the Mac (0.39.0,
+ * [OtherGenderPicker]), my microphone 🎙️ (on, framed with ✓; off: 🔇; a long press says what it does) and «🔢 Звонилка».
+ * The other side's language went with the phone's own translator (0.38.0): the Mac does not take it.
  */
 @Composable
 fun CallControls(state: AppState, actions: AppActions) {
@@ -296,6 +296,7 @@ fun CallControls(state: AppState, actions: AppActions) {
                     .padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
+        OtherGenderPicker(actions)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val off = state.micOff
             Box(Modifier.width(88.dp).height(68.dp).clip(RoundedCornerShape(22.dp)).border(1.5.dp, p.outline, RoundedCornerShape(22.dp))) {

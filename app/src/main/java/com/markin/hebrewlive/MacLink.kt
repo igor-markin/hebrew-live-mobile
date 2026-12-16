@@ -32,18 +32,30 @@ import java.util.concurrent.TimeUnit
  * owns the session and gives a [Sink]: the Mac's phrases go to the call's screen and its history, every block of
  * audio read goes to the recording (whether the Mac is reachable or not).
  *
+ * The Mac's drafts (0.39.0): `partial` carries the open phrase's Hebrew and its draft Russian; a `card` event of a
+ * closed phrase still waiting for its final pass shows as a draft line ([Line.final] false) that its `final` replaces in
+ * place. A server that sends only `final` works as before.
+ *
+ * The other side's gender (0.39.0, the 👩/👨 button): [otherGender] goes to the Mac in every `hello` (so after each
+ * reconnect) and in a `gender` frame when it changes; the Mac translates the next phrases with it.
+ *
  * The Mac says it is alive once a second; 3 s without a word from it is «Мак недоступен»: audio read meanwhile is
  * thrown away (never queued), and the link tries again every 2 s by itself.
  */
 object MacLink {
     enum class Conn { OFF, CONNECTING, ONLINE, OFFLINE, BUSY }
     enum class Source { CALL, MIC }
-    data class Line(val id: Int, val he: String, val ru: String, val latencyS: Double?)
+    /** A phrase from the Mac: `final` false is a draft (closed, its final pass still to come). */
+    data class Line(val id: Int, val he: String, val ru: String, val latencyS: Double?, val final: Boolean = true)
 
     /** Who owns the session (the [Core]): told on the main thread, except [audio], on the audio thread. */
     interface Sink {
         /** A phrase from the Mac; the same id again replaces it. */
         fun final(line: Line) {}
+        /** A closed phrase's draft (0.39.0); its [final] replaces it. */
+        fun draft(line: Line) {}
+        /** The draft `id` will not be followed by a final of its own (the Mac took it for noise), unless one comes next. */
+        fun settled(id: Int) {}
         /** What is heard now, or null while nothing is open. */
         fun input(label: String?) {}
         /** Every block of audio read, before the gain: the recording. */
@@ -56,6 +68,15 @@ object MacLink {
     var rttMs by mutableStateOf<Long?>(null); private set
     var input by mutableStateOf<String?>(null); private set
     var partial by mutableStateOf(""); private set
+    /** The draft Russian of the open phrase ([partial]); "" from a server that does not send it. */
+    var partialRu by mutableStateOf(""); private set
+    /**
+     * The other side's gender as the owner set it: "f", "m" or "" (the Mac guesses it from the Hebrew). Every call starts
+     * as [NEW_CALL_GENDER] (0.24.6, Igor 06.12: «a woman until switched»); the owner may set it before the call, on
+     * «Перевод на Маке», and [Core] sets it back after the call.
+     */
+    var otherGender by mutableStateOf(NEW_CALL_GENDER); private set
+    const val NEW_CALL_GENDER = "f"
     var running by mutableStateOf(false); private set
     var source by mutableStateOf(Source.MIC); private set
     /** Audio seconds thrown away while the Mac was unreachable, this session. */
@@ -92,7 +113,7 @@ object MacLink {
         appContext = context.applicationContext
         val g = ++gen
         this.sink = sink
-        running = true; source = src; droppedS = 0.0; partial = ""; detail = ""; paused = false; lines.clear()
+        running = true; source = src; droppedS = 0.0; partial = ""; partialRu = ""; detail = ""; paused = false; lines.clear()
         Trace.event("mac_start", "source" to src.name, "url_set" to url(appContext).isNotBlank())
         audioThread = Thread({ loop(g) }, "mac-audio").apply { start() }
     }
@@ -104,8 +125,16 @@ object MacLink {
         ws?.close(1000, "stop"); ws = null; online = false
         audioThread?.join(2000); audioThread = null
         sink = null; paused = false
-        conn = Conn.OFF; input = null; partial = ""; rttMs = null
+        conn = Conn.OFF; input = null; partial = ""; partialRu = ""; rttMs = null
         Trace.event("mac_stop", "dropped_s" to droppedS)
+    }
+
+    /** The 👩/👨 button: "f", "m" or "" (auto). Sent at once when the Mac is connected, and in every hello. */
+    fun chooseOtherGender(g: String) {
+        val v = g.takeIf { it == "f" || it == "m" } ?: ""
+        if (v == otherGender) return
+        otherGender = v
+        ws?.send(JSONObject().put("t", "gender").put("other", v.ifEmpty { JSONObject.NULL }).toString())
     }
 
     private fun connect(g: Int) {
@@ -119,7 +148,8 @@ object MacLink {
                 if (g != gen) return webSocket.cancel()
                 lastHeard = SystemClock.elapsedRealtime()
                 webSocket.send(JSONObject().put("t", "hello").put("device", Build.MODEL)
-                    .put("mode", if (source == Source.CALL) "call" else "meeting").toString())
+                    .put("mode", if (source == Source.CALL) "call" else "meeting")
+                    .put("other_gender", otherGender.ifEmpty { JSONObject.NULL }).toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -130,14 +160,32 @@ object MacLink {
                     "ready" -> { online = true; ui { conn = Conn.ONLINE; detail = "" }; Trace.event("mac_online", "mt" to d.optString("mt_device")) }
                     "loading" -> ui { detail = "Мак загружает модели" }
                     "pong" -> { val c = d.optLong("c"); ui { rttMs = System.currentTimeMillis() - c } }
-                    "partial" -> { val he = d.optString("he"); ui { partial = he } }
+                    "partial" -> { val he = d.optString("he"); val ru = d.optString("ru"); ui { partial = he; partialRu = if (he.isBlank()) "" else ru } }
+                    "card" -> {
+                        // only a closed phrase waiting for its final pass: the open one is `partial`
+                        val id = d.optInt("id")
+                        if (d.optBoolean("final")) ui {
+                            if (g != gen) return@ui
+                            val at = lines.indexOfFirst { it.id == id }
+                            if (at >= 0 && !lines[at].final) lines.removeAt(at)
+                            sink?.settled(id)
+                        } else if (d.optBoolean("closed")) {
+                            val line = Line(id, d.optString("he"), d.optString("ru"), null, final = false)
+                            ui {
+                                if (g != gen) return@ui
+                                val at = lines.indexOfFirst { it.id == line.id }
+                                if (at >= 0) { if (!lines[at].final) lines[at] = line } else insert(line)
+                                sink?.draft(line)
+                            }
+                        }
+                    }
                     "final" -> {
                         val line = Line(d.optInt("id"), d.optString("he"), d.optString("ru"),
                             if (d.has("t_ru") && d.has("t_voice_end")) d.optDouble("t_ru") - d.optDouble("t_voice_end") else null)
                         ui {
                             if (g != gen) return@ui
                             val at = lines.indexOfFirst { it.id == line.id }
-                            if (at >= 0) lines[at] = line else { lines.add(line); if (lines.size > 200) lines.removeAt(0) }
+                            if (at >= 0) lines[at] = line else insert(line)
                             sink?.final(line)
                         }
                     }
@@ -157,12 +205,19 @@ object MacLink {
         })
     }
 
+    /** A new line in the order of the phrases (a final can come after a later phrase's draft). */
+    private fun insert(line: Line) {
+        val at = lines.indexOfFirst { it.id > line.id }
+        if (at >= 0) lines.add(at, line) else lines.add(line)
+        if (lines.size > 200) lines.removeAt(0)
+    }
+
     private fun lost(g: Int, socket: WebSocket, why: String) {
         if (g != gen || socket !== ws) return
         ws = null; online = false
         nextTry = SystemClock.elapsedRealtime() + RETRY_MS
         Trace.event("mac_lost", "why" to why)
-        ui { if (conn != Conn.BUSY) { conn = Conn.OFFLINE; detail = why }; partial = ""; rttMs = null }
+        ui { if (conn != Conn.BUSY) { conn = Conn.OFFLINE; detail = why }; partial = ""; partialRu = ""; rttMs = null }
     }
 
     @SuppressLint("MissingPermission")

@@ -129,6 +129,23 @@ class ScreensTest {
         rule.onNodeWithText("черновик").assertExists()
         rule.onNodeWithText("перевожу").assertDoesNotExist()
     }
+    /** 0.39.0: the other side's gender for the Mac, a sign and a word; a call starts as 👩, a tap goes to the actions. */
+    @Test fun otherGender() {
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions { override fun setOtherGender(gender: String) { got += gender } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(inCall(), acts, "live") } }
+        rule.waitForIdle()
+        save("live-gender")
+        rule.onNodeWithContentDescription("Собеседник: женщина, выбрано").assertExists()
+        rule.onNodeWithContentDescription("Собеседник: мужчина").performClick()
+        rule.onNodeWithContentDescription("Собеседник: определять по речи").performClick()
+        assertEquals(listOf("m", ""), got)
+    }
+    @Test fun macScreen() {
+        shot("mac", ready(), "mac")
+        rule.onNodeWithText("Мужчина").assertExists()
+        rule.onNodeWithText("Авто").assertExists()
+    }
     /** 🎙️ on by default, framed; a tap turns it off and the picture is 🔇. */
     @Test fun micToggles() {
         val got = mutableListOf<String>()
