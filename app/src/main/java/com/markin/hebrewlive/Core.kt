@@ -166,7 +166,17 @@ class Core(private val app: Application) : AppActions {
         state.speakRu = prefs.getBoolean("speak_ru", false)
         state.voiceF = prefs.getString("voice_f", "") ?: ""
         state.voiceM = prefs.getString("voice_m", "") ?: ""
+        state.voiceRate = prefs.getString("voice_rate", "1.5") ?: "1.5"
+        state.voiceVolume = prefs.getString("voice_volume", "1.0") ?: "1.0"
+        state.voiceDuck = prefs.getString("voice_duck", "1.0") ?: "1.0"
+        state.voiceRoute = prefs.getString("voice_route", "call") ?: "call"
+        mixVoice()
         state.textSize = prefs.getString("text_size", "large") ?: "large"
+    }
+
+    private fun mixVoice() {
+        ruVoice.mix = Mix(state.voiceRate.toFloatOrNull() ?: 1.5f, state.voiceVolume.toFloatOrNull() ?: 1f,
+            state.voiceDuck.toFloatOrNull() ?: 1f, state.voiceRoute)
     }
 
     val autostart: Boolean get() = state.autostart
@@ -191,6 +201,16 @@ class Core(private val app: Application) : AppActions {
             }
             "voice_f" -> { prefs.edit().putString(name, value).apply(); state.voiceF = value }
             "voice_m" -> { prefs.edit().putString(name, value).apply(); state.voiceM = value }
+            "voice_rate", "voice_volume", "voice_duck", "voice_route" -> {
+                prefs.edit().putString(name, value).apply()
+                when (name) {
+                    "voice_rate" -> state.voiceRate = value
+                    "voice_volume" -> state.voiceVolume = value
+                    "voice_duck" -> state.voiceDuck = value
+                    else -> state.voiceRoute = value
+                }
+                mixVoice()
+            }
             "me_chosen" -> prefs.edit().putBoolean(name, value.toBoolean()).apply()
         }
         state.tick++
