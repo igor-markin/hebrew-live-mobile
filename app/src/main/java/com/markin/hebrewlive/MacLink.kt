@@ -29,8 +29,8 @@ import java.util.concurrent.TimeUnit
  * Tailscale (WebSocket, PCM 16 kHz mono) and shows the Hebrew and the Russian the Mac sends back.
  *
  * Every session of the app goes through here (0.37.0): a call (by autostart or by a press) and the microphone. [Core]
- * owns the session and gives a [Sink]: the Mac's phrases go to the call's screen and its history, every block of
- * audio read goes to the recording (whether the Mac is reachable or not).
+ * owns the session and gives a [Sink]: the Mac's phrases go to the call's screen and its history. The Mac records
+ * the call; the phone keeps no sound.
  *
  * The Mac's drafts (0.39.0): `partial` carries the open phrase's Hebrew and its draft Russian; a `card` event of a
  * closed phrase still waiting for its final pass shows as a draft line ([Line.final] false) that its `final` replaces in
@@ -58,8 +58,6 @@ object MacLink {
         fun settled(id: Int) {}
         /** What is heard now, or null while nothing is open. */
         fun input(label: String?) {}
-        /** Every block of audio read, before the gain: the recording. */
-        fun audio(block: ShortArray, n: Int) {}
     }
 
     var conn by mutableStateOf(Conn.OFF); private set
@@ -233,9 +231,7 @@ object MacLink {
 
     @SuppressLint("MissingPermission")
     private fun open(): AudioInput? = when (source) {
-        // «Пробный звонок»: the other side is a file
-        Source.CALL -> if (Sim.on) Sim.input()
-            else App.core.calls.open().also { if (it == null) ui { detail = "Звук звонка не открылся: ${App.core.calls.lastError}" } }
+        Source.CALL -> App.core.calls.open().also { if (it == null) ui { detail = "Звук звонка не открылся: ${App.core.calls.lastError}" } }
         Source.MIC -> MicInput(appContext.getSystemService(AudioManager::class.java)).takeIf { it.ok }
     }
 
@@ -266,7 +262,6 @@ object MacLink {
                 val n = inp.read(chunk)
                 if (n < 0) { inp.close(); inp = null; ui { if (g == gen) { input = null; sink?.input(null) } }; continue }
                 if (n == 0) continue
-                sink?.audio(chunk, n)
                 if (paused) continue
                 if (!online) { val s = n.toDouble() / AudioInput.RATE; ui { droppedS += s }; continue }   // thrown away, never queued
                 if (source == Source.MIC && LiveSettings.micGain) {

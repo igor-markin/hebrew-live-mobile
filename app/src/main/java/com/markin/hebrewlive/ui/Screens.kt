@@ -99,7 +99,6 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 top.startsWith("settings/") -> SettingsPage(state, actions, top.removePrefix("settings/"), ::go, ::back)
                 top == "setup" -> SetupScreen(state, actions, ::back)
                 top == "debug" -> DebugScreen(state, actions, ::back)
-                top == "sim" -> SimScreen(state, actions, ::back)
             }
         }
     }
@@ -111,7 +110,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
 fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header("Hebrew Live")
+        Header("Tirgum")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.height(4.dp))
@@ -141,7 +140,6 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
                     }
                     Column(Modifier.weight(1f)) {
                         T(if (state.autostart) "Готов к звонку" else "Автозапуск выключен", 16.sp, p.onPrimaryBox, FontWeight.Medium, 22.sp)
-                        if (!state.record) T("Запись звонков выключена", 13.sp, p.onPrimaryBox, line = 18.sp)
                     }
                     OnOff(state.autostart, "Автозапуск на звонке: ${if (state.autostart) "включено" else "выключено"}") {
                         actions.setPref("autostart", it.toString())
@@ -194,8 +192,8 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 fun missing(state: AppState): List<String> = buildList {
     if (!state.micAllowed) add("Нет доступа к микрофону")
     when (state.callAccess) {
-        CallAccessUi.NOT_PAIRED -> add("Звук звонка: нужно один раз связать с отладкой по Wi-Fi")
-        CallAccessUi.OFF -> add("Звук звонка выключен: нужна отладка по Wi-Fi")
+        CallAccessUi.NO_SHIZUKU -> add("Звук звонка: запусти Shizuku")
+        CallAccessUi.NO_PERMISSION -> add("Звук звонка: разреши Tirgum в Shizuku")
         CallAccessUi.STARTING -> add("Звук звонка запускается")
         CallAccessUi.READY -> {}
     }
@@ -214,7 +212,7 @@ fun minutes(seconds: Long): String = when {
 @Composable
 fun HistoryRow(h: History.Session, actions: AppActions, short: Boolean, onClick: () -> Unit) {
     val p = LocalPalette.current
-    val name = if (h.sim) "Пробный звонок" else actions.nameOf(h) ?: if (h.kind == "call") "Звонок" else "Микрофон"
+    val name = actions.nameOf(h) ?: if (h.kind == "call") "Звонок" else "Микрофон"
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
         .padding(horizontal = 4.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -229,8 +227,6 @@ fun HistoryRow(h: History.Session, actions: AppActions, short: Boolean, onClick:
                 }
             }
             T(h.summary.ifEmpty { "Без перевода" }, 14.sp, p.muted, line = 20.sp, maxLines = 1)
-            if (!short && h.recording == null) T(if (h.kind == "mic") "Без записи, только текст" else "Запись удалена, текст остался",
-                12.sp, p.muted, line = 16.sp)
         }
         if (short) T("${day(h.startMs, true)}\n${minutes(h.seconds)}", 12.sp, p.muted, align = TextAlign.Right)
     }
@@ -300,11 +296,7 @@ fun HistoryScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
                 }
                 item(key = h.id) { HistoryRow(h, actions, short = false) { go("call:${h.id}") } }
             }
-            item {
-                T(if (state.keepDays > 0) "Записи хранятся ${state.keepDays} дней, потом удаляются. Текст перевода остаётся."
-                else "Записи хранятся, пока ты их не удалишь.", 13.sp, p.muted, line = 18.sp, align = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp))
-            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
         BottomNav("history", go)
     }
@@ -316,7 +308,6 @@ fun HistoryScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 private val SECTIONS = listOf(
     Triple("calls", Icons.Phone, "Звонки"),
     Triple("translation", Icons.Translate, "Перевод"),
-    Triple("records", Icons.Mic, "Записи"),
     Triple("log", Icons.Doc, "Журнал"),
 )
 
@@ -341,12 +332,10 @@ private fun sectionHint(state: AppState, route: String): String = when (route) {
     "calls" -> (if (state.autostart) "Автозапуск" else "Запуск вручную") + " · звук звонка: " + when (state.callAccess) {
         CallAccessUi.READY -> "работает"
         CallAccessUi.STARTING -> "запускается"
-        CallAccessUi.NOT_PAIRED -> "не настроен"
-        CallAccessUi.OFF -> "выключен"
+        CallAccessUi.NO_SHIZUKU -> "Shizuku не запущен"
+        CallAccessUi.NO_PERMISSION -> "нет разрешения Shizuku"
     }
     "translation" -> "Иврит, размер текста, микрофон"
-    "records" -> if (state.record) "Записываются, " + (if (state.keepDays > 0) "хранятся ${state.keepDays} дней" else "хранятся всегда")
-        else "Не записываются"
     else -> "Сохранить, отправить или очистить журнал"
 }
 
@@ -360,7 +349,6 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
             when (route) {
                 "calls" -> CallsBlock(state, actions, go)
                 "translation" -> TranslationBlock(state, actions)
-                "records" -> RecordsBlock(state, actions)
                 "log" -> LogBlock(state, actions)
             }
             Spacer(Modifier.height(24.dp))
@@ -380,36 +368,9 @@ private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Uni
     SettingRow("Звук звонка", when (state.callAccess) {
         CallAccessUi.READY -> "Работает"
         CallAccessUi.STARTING -> "Запускается…"
-        CallAccessUi.NOT_PAIRED -> "Не настроен: нужно один раз связать с отладкой по Wi-Fi"
-        CallAccessUi.OFF -> "Выключен: нужно запустить"
+        CallAccessUi.NO_SHIZUKU -> "Не работает: запусти Shizuku"
+        CallAccessUi.NO_PERMISSION -> "Не работает: разреши Tirgum в Shizuku"
     }, onClick = { go("setup") }) { Ico(Icons.Chevron, p.muted, 20.dp) }
-    SettingRow("Пробный звонок", "Проверить перевод без настоящего звонка: собеседник — запись или фразы", onClick = { go("sim") }) {
-        Ico(Icons.Chevron, p.muted, 20.dp)
-    }
-}
-
-/**
- * «Пробный звонок» (0.26.0, Igor 07.12: «функция имитации звонка, чтобы я мог тестировать без реальных звонков»): the
- * other side is a file, everything else works as in a call.
- */
-@Composable
-fun SimScreen(state: AppState, actions: AppActions, back: () -> Unit) {
-    val p = LocalPalette.current
-    LaunchedEffect(Unit) { actions.refreshSim() }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header("Пробный звонок", back = back)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            T("Собеседник — запись или файл, всё остальное как в звонке: перевод на Маке, меню, запись.", 13.sp, p.muted, line = 18.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            if (state.simNote.isNotEmpty()) T(state.simNote, 14.sp, p.text, line = 20.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            if (state.session != null) T("Сейчас идёт перевод: пробный звонок начнётся после него", 14.sp, p.text, line = 20.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            for (src in state.simSources) SettingRow(src.title, src.hint, onClick = if (state.session == null) ({ actions.startSim(src.id) }) else null) {
-                Ico(Icons.Play, p.muted, 20.dp)
-            }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
 }
 
 @Composable
@@ -462,13 +423,6 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     }
 }
 
-@Composable
-private fun RecordsBlock(state: AppState, actions: AppActions) {
-    SwitchRow("Записывать звонки", "Обе стороны, файл Opus, около 1 МБ в 10 минут", state.record) { actions.setPref("record", it.toString()) }
-    ChoiceRow("Хранить записи", "Текст перевода остаётся навсегда", state.keepDays,
-        listOf(7 to "7 дней", 30 to "30 дней", 90 to "90 дней", 0 to "Всегда")) { actions.setPref("keep_days", it.toString()) }
-}
-
 /**
  * Reads the tick inside the caller, so the caller is drawn again each second and after each switch and the values it
  * reads through actions.knob() are fresh. Before 0.19.1.1 the rows were wrapped in key(tick), which built them anew each
@@ -478,14 +432,14 @@ private fun RecordsBlock(state: AppState, actions: AppActions) {
 @Composable
 private inline fun watch(state: AppState) { state.tick }
 
-/** «Сохранить журнал»: straight to Downloads/Hebrew Live; «Отправить» adds the share sheet. */
+/** «Сохранить журнал»: straight to Downloads/Tirgum; «Отправить» adds the share sheet. */
 @Composable
 private fun LogBlock(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     var clearing by remember { mutableStateOf(false) }
     if (clearing) AlertDialog(onDismissRequest = { clearing = false },
         title = { Text("Очистить журнал?") },
-        text = { Text("Удалятся журналы прошлых запусков и звук сессий для отладки (WAV). Записи звонков, их текст и прошлые замеры останутся.") },
+        text = { Text("Удалятся журналы прошлых запусков. Тексты звонков останутся.") },
         confirmButton = { TextButton({ clearing = false; actions.clearLog() }) { Text("Очистить") } },
         dismissButton = { TextButton({ clearing = false }) { Text("Оставить") } })
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -499,39 +453,34 @@ private fun LogBlock(state: AppState, actions: AppActions) {
             Btn("Очистить", b, minHeight = 48.dp, size = 15.sp, sidePadding = 6.dp, enabled = !state.sharing,
                 container = p.secondaryBox, content = p.onSecondaryBox) { clearing = true }
         }
-        T(state.logLine.ifEmpty { "«Сохранить» кладёт файл в «Загрузки/Hebrew Live». Ещё быстрее: «Сохранить журнал» в уведомлении Hebrew Live." },
+        T(state.logLine.ifEmpty { "«Сохранить» кладёт файл в «Загрузки/Tirgum». Ещё быстрее: «Сохранить журнал» в уведомлении Tirgum." },
             13.sp, p.muted, line = 18.sp)
     }
 }
 
 // ---------------------------------------------------------------- Первый запуск
 
-/** «Звук звонка»: the app's own shell process, paired once with Wireless debugging. */
+/** «Звук звонка»: through Shizuku (Shizuku Next), which runs the call-audio service as the shell user. */
 @Composable
 fun CallAccessStep(state: AppState, actions: AppActions) {
     val error = state.callAccessError.takeIf { it.isNotBlank() }?.let { "\nПоследняя ошибка: $it" }.orEmpty()
     when (state.callAccess) {
-        CallAccessUi.READY -> Step(StepState.DONE, "Звук звонка", "Работает")
-        CallAccessUi.STARTING -> Step(StepState.LOADING, "Звук звонка", "Запускаю…")
-        CallAccessUi.NOT_PAIRED -> Step(StepState.WARN, "Звук звонка", "Нужно один раз связать") {
-            Notice("Android не даёт приложениям слышать звонок. Hebrew Live получит доступ через отладку по Wi-Fi, " +
-                "без компьютера и без других приложений:\n" +
-                "1. Нажми «Связать»: откроется «Отладка по Wi-Fi». Включи её.\n" +
-                "2. Нажми «Подключить устройство с кодом».\n" +
-                "3. Опусти шторку и введи шесть цифр в уведомление Hebrew Live.$error") {
+        CallAccessUi.READY -> Step(StepState.DONE, "Звук звонка", "Работает через Shizuku")
+        CallAccessUi.STARTING -> Step(StepState.LOADING, "Звук звонка", "Запускаю через Shizuku…") {
+            if (error.isNotEmpty()) LinkBtn("Запустить ещё раз") { actions.startCallAccess() }
+        }
+        CallAccessUi.NO_SHIZUKU -> Step(StepState.WARN, "Звук звонка", "Shizuku не запущен") {
+            Notice("Android не даёт приложениям слышать звонок. Tirgum слышит его через Shizuku. " +
+                "Открой Shizuku и запусти его (после перезагрузки телефона — снова).$error") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Связать", true, onWarn = true) { actions.pairCallAccess() }
+                    Pill("Открыть Shizuku", true, onWarn = true) { actions.openShizuku() }
                 }
             }
         }
-        CallAccessUi.OFF -> Step(StepState.WARN, "Звук звонка", "Нужно запустить") {
-            Notice((if (state.canSwitchWireless) "После перезагрузки Hebrew Live запускает звук звонка сам, когда телефон в Wi-Fi. " +
-                "Сейчас не получилось: проверь, что Wi-Fi включён, и нажми «Запустить»."
-            else "Включи «Отладку по Wi-Fi» и нажми «Запустить». Потом отладку можно выключить: звук звонка работает до перезагрузки телефона.") + error) {
+        CallAccessUi.NO_PERMISSION -> Step(StepState.WARN, "Звук звонка", "Нужно разрешение Shizuku") {
+            Notice("Shizuku работает. Разреши ему Tirgum: нажми «Разрешить» и выбери «Разрешать всегда».$error") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Запустить", true, onWarn = true) { actions.startCallAccess() }
-                    Pill("Отладка по Wi-Fi", false, onWarn = true) { actions.openWirelessDebugging() }
-                    Pill("Связать заново", false, onWarn = true) { actions.pairCallAccess() }
+                    Pill("Разрешить", true, onWarn = true) { actions.startCallAccess() }
                 }
             }
         }

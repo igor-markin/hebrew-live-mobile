@@ -18,11 +18,9 @@ translation, no account, no analytics and no crash reporting.
 | What | Where | When |
 | --- | --- | --- |
 | The history: transcripts and translations of each call or microphone session | the app's private folder (`files/history`) | every session with text |
-| Call recordings (Opus, the other side and me) | `Recordings/HebrewLive` in shared storage, or the app's folder if that fails | when recording is on |
 | The journal (events, no audio) | the app's folder (`files/logs`) | always |
 
-Call recordings in shared storage can be read by other apps that have access to your audio files. These records can
-contain very sensitive conversations even though the app sends them nowhere.
+Since 0.46.0 the phone records no sound: the Mac keeps the recordings.
 
 Nothing is backed up by Android (`allowBackup=false`).
 
@@ -39,8 +37,8 @@ sheet, and only what you pick there leaves the phone.
 ## Deleting
 
 Delete a call from the history in the app, or clear the app's storage in Android settings. Uninstalling removes the
-app's folder; recordings in `Recordings/HebrewLive` stay until you delete them. The Mac's recordings are deleted on the
-Mac.
+app's folder. Recordings made by versions before 0.46.0 in `Recordings/HebrewLive` stay until you delete them. The
+Mac's recordings are deleted on the Mac.
 
 ## Recording calls is your responsibility
 

@@ -49,11 +49,7 @@ class ScreensTest {
         lines += History.Line(2, "other", 20.0, "מועדי פעילות המוקד הינם בימים א' עד ה'", "Центр работает с воскресенья по четверг с 8:00 до 20:00.", true)
         lines += History.Line(100_001, "me", 80.0, "שלום, אני רוצה לקבוע תור לרופא שיניים", "Здравствуйте, я хочу записаться к стоматологу.", true)
         presses += History.Press('5', "Получить ссылку на приложение", 58.0)
-        recording = "file:///x.ogg"
-        sides = "both"
         meDone = true
-        peaksOther = ByteArray(536) { ((it * 37) % 90).toByte() }
-        peaksMe = ByteArray(536) { if (it in 300..360) 70 else 5 }
     }
     private val mic = History.Session("20261127-114000", "mic", now - 86_400_000L * 2, now - 86_400_000L * 2 + 180_000).apply {
         lines += History.Line(1, "mic", 3.0, "קחו מספר וחכו, יקראו לכם", "Возьмите талон и подождите, вас вызовут.", true)
@@ -74,7 +70,7 @@ class ScreensTest {
     }
 
     private fun inCall() = ready().apply {
-        session = SessionUi("call", "Маккаби Дент", now - 72_000, "звонок, голос собеседника", recording = true, bothSides = true)
+        session = SessionUi("call", "Маккаби Дент", now - 72_000, "звонок, голос собеседника")
         elapsed = 72
         cards += CardUi(1, "מכבי דנט שלום, המרפאות והמוקד סגורים כעת".split(' '), 7, "«Маккаби Дент», здравствуйте. Клиники и центр сейчас закрыты.", at = 16.0, final = true)
         cards += CardUi(2, "מועדי פעילות המוקד הינם בימים א' עד ה'".split(' '), 8, "Центр работает с воскресенья по четверг с 8:00 до 20:00.", at = 20.0, final = true)
@@ -87,7 +83,7 @@ class ScreensTest {
     }
 
     private fun firstRun() = AppState().apply {
-        micAllowed = true; callAccess = CallAccessUi.NOT_PAIRED
+        micAllowed = true; callAccess = CallAccessUi.NO_SHIZUKU
     }
 
     private fun shot(name: String, state: AppState, start: String, dark: Boolean = false, font: Float = 1f) {
@@ -118,12 +114,12 @@ class ScreensTest {
     @Test fun home() { shot("home", ready(), "home"); rule.onNodeWithText("Готов к звонку").assertExists() }
     @Test fun homeDark() = shot("home-dark", ready(), "home", dark = true)
     @Test fun homeNotReady() { shot("home-notready", firstRun(), "home"); rule.onNodeWithText("Не всё готово к звонку").assertExists() }
-    /** 16.12: one row of signs and words (recording, Mac, other side, menu); the last phrase big; two buttons below. */
+    /** 16.12: one row of signs and words (Mac, other side, menu); the last phrase big; two buttons below. */
     @Test fun live() {
         shot("live", inCall(), "live")
         rule.onNodeWithText("Маккаби Дент · ", substring = true).assertExists()
         rule.onNodeWithText("МАККАБИ ДЕНТ · 0:16", substring = true).assertExists()
-        rule.onNodeWithText("Запись").assertExists()
+        rule.onNodeWithText("Запись").assertDoesNotExist()
         rule.onNodeWithText("Мак выкл.").assertExists()
         rule.onNodeWithText("Авто").assertExists()
         rule.onNodeWithText("Меню 5").assertExists()
@@ -246,7 +242,7 @@ class ScreensTest {
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)
     /** 0.13: a menu with Russian and English in it, and a card in Russian. */
     private fun languages() = ready().apply {
-        session = SessionUi("call", "Маккаби", System.currentTimeMillis() - 95_000, input = "звонок, голос собеседника", recording = true)
+        session = SessionUi("call", "Маккаби", System.currentTimeMillis() - 95_000, input = "звонок, голос собеседника")
         cards += CardUi(1, "וברוכים הבאים למוקד מכבי ללא הפסקה.".split(' '), 6, "Добро пожаловать в центр «Маккаби» без перерыва.", at = 0.7, final = true)
         cards += CardUi(2, "ללכד מאה בלורת אל-ערבייה".split(' '), 4, "Для обслуживания на русском языке, пожалуйста, нажмите три.", at = 6.2,
             final = true, lang = "ru", speech = listOf(SpeechUi("ru", "Для обслуживания на русском языке, пожалуйста, нажмите три.", null)))
@@ -273,30 +269,12 @@ class ScreensTest {
         rule.onNodeWithText("Расшифровка: есть · во время звонка").assertExists()
         rule.onNodeWithText("Перевод: есть · на русский").assertExists()
     }
-    /** 0.19.3 (Igor 01.12: «скачивание wav записи»): «Ещё» has the recording and the recognizer's sound as WAV. */
-    @Test fun callWavMenu() {
-        val got = mutableListOf<String>()
-        val st = ready().apply { history.clear(); history += call }
-        val acts = object : AppActions {
-            override fun wavKinds(id: String) = listOf("call", "asr")
-            override fun saveWav(id: String, kind: String) { got += "$id $kind" }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "call:${call.id}") } }
-        rule.onNodeWithContentDescription("Ещё").performClick()
-        rule.waitForIdle()
-        save("call-menu-wav")
-        rule.onNodeWithText("Сохранить звук распознавания (.wav)").assertExists()
-        rule.onNodeWithText("Сохранить запись (.wav)").performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("${call.id} call"), got)
-    }
     /** After «Расшифровать» in Russian: the labels say so, the Russian is shown as said, with no translation. */
     @Test fun callTranscribedInRussian() {
         val ru = History.Session("20261128-134900", "call", now - 3_600_000, now - 3_600_000 + 75_000).apply {
             lines += History.Line(1, "other", 2.0, "", "", true, "ru", "Привет, это я, звоню насчёт субботы.")
             lines += History.Line(2, "other", 6.0, "", "", true, "ru", "Вот и всё.")
-            recording = "file:///x.ogg"; lang = "ru"; transcript = "recording"; target = ""
-            peaksOther = ByteArray(300) { ((it * 37) % 90).toByte() }
+            lang = "ru"; transcript = "recording"; target = ""
         }
         val st = ready().apply { history.clear(); history += ru }
         shot("call-russian", st, "call:${ru.id}")
@@ -309,7 +287,8 @@ class ScreensTest {
     /** 0.19.1.1: the first page is a list of sections with icons; a tap opens the section. */
     @Test fun settings() {
         shot("settings", ready(), "settings")
-        for (t in listOf("Звонки", "Перевод", "Записи", "Журнал")) rule.onNodeWithText(t).assertExists()
+        for (t in listOf("Звонки", "Перевод", "Журнал")) rule.onNodeWithText(t).assertExists()
+        rule.onNodeWithText("Записи").assertDoesNotExist()
         for (t in listOf("Голоса", "Языки", "Скорость", "Модели перевода", "О моделях")) rule.onNodeWithText(t).assertDoesNotExist()
     }
     @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
@@ -321,23 +300,7 @@ class ScreensTest {
         // 0.38.0: the Mac translates, the phone's gender of address went with the phone's translator
         rule.onNodeWithText("Ко мне обращаются как").assertDoesNotExist()
     }
-    /** 10.12 (Igor: «невозможно остановить пробный звонок»): a sim call ends from its own screen. */
-    @Test fun simEnds() {
-        val got = mutableListOf<String>()
-        val st = inCall().apply { session = session!!.copy(sim = true) }
-        val acts = object : AppActions by actions {
-            override fun stopSession() { got += "stop" }
-            override fun toDialer() { got += "dialer" }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
-        rule.waitForIdle()
-        rule.onNodeWithText("Звонилка").assertDoesNotExist()
-        rule.onNodeWithText("Закончить").performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("stop"), got)
-    }
     @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
-    @Test fun settingsRecords() = shot("settings-records", ready(), "settings/records")
 
     /** The journal: one tap to Downloads. */
     @Test fun settingsJournal() {
@@ -365,7 +328,7 @@ class ScreensTest {
         rule.onNodeWithText("Сохранить").assertDoesNotExist()
     }
     @Test fun settingsXl() = shot("settings-xl", ready(), "settings", font = 2f)
-    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Ты говоришь как").assertDoesNotExist(); rule.onNodeWithText("Связать").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
+    @Test fun setup() { shot("setup", firstRun(), "setup"); rule.onNodeWithText("Ты говоришь как").assertDoesNotExist(); rule.onNodeWithText("Открыть Shizuku").assertExists(); rule.onNodeWithText("Пробный звонок", substring = true).assertDoesNotExist() }
     /** 0.20.2 (Igor 06.12): the first run opens on setup alone; back and «Готово» go home instead of nowhere. */
     @Test fun firstSetupGoesBack() {
         val got = mutableListOf<String>()
@@ -390,7 +353,7 @@ class ScreensTest {
     @Test fun bubble() {
         rule.setContent { Frame(false, 1f) { Box(Modifier.fillMaxSize().background(Color(0xFF1B1C20))) { ReturnBubble(inCall(), {}, {}) } } }
         rule.waitForIdle()
-        rule.onNodeWithContentDescription("Hebrew Live: вернуться к переводу звонка").assertExists()
+        rule.onNodeWithContentDescription("Tirgum: вернуться к переводу звонка").assertExists()
         save("bubble")
     }
 }

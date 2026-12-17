@@ -1,9 +1,13 @@
 package com.markin.hebrewlive
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import com.markin.hebrewlive.shell.ShellLink
+import rikka.shizuku.Shizuku
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -11,59 +15,116 @@ import java.util.concurrent.TimeUnit
 fun inCall(mode: Int): Boolean = mode == android.media.AudioManager.MODE_IN_CALL || mode == 5
 
 /**
- * App side of call audio: the app's own shell process ([ShellLink], started over Wireless debugging) and its
- * [ICallAudio] binder. No Shizuku.
+ * App side of call audio: Shizuku (Shizuku Next on the phone), its permission, and [CallAudioService], which Shizuku
+ * runs as the shell user and which hands back its [ICallAudio] binder.
  */
 class CallAudio(private val context: Context) {
-    enum class State { NOT_PAIRED, OFF, STARTING, READY }
+    enum class State { NO_SHIZUKU, NO_PERMISSION, STARTING, READY }
 
     @Volatile var lastError: String = ""
         private set
-    @Volatile private var allowedFor: ICallAudio? = null
+    @Volatile private var service: ICallAudio? = null
+    @Volatile private var connected = CountDownLatch(1)
+    @Volatile private var binding = false
+    @Volatile private var lastBind = 0L
 
-    init {
-        ShellLink.listeners += {
-            val s = ShellLink.service
-            if (s != null && allowedFor?.asBinder() != s.asBinder()) {
-                allowedFor = s
-                Thread { allowCallControl(s) }.start()
-            }
+    private val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, CallAudioService::class.java.name))
+        .daemon(false)
+        .processNameSuffix("callaudio")
+        .debuggable(false)
+        .version(BuildConfig.VERSION_CODE)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            binding = false
+            val s = if (binder != null && binder.pingBinder()) ICallAudio.Stub.asInterface(binder) else null
+            service = s
+            connected.countDown()
+            Trace.event("call_access", "event" to "connected", "ok" to (s != null))
+            s?.let { Thread { allowCallControl(it) }.start() }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            binding = false
+            service = null
+            connected = CountDownLatch(1)
+            Trace.event("call_access", "event" to "disconnected")
         }
     }
 
-    private val service: ICallAudio? get() = ShellLink.service?.takeIf { it.asBinder().pingBinder() }
+    private val alive: ICallAudio? get() = service?.takeIf { it.asBinder().pingBinder() }
 
-    fun state(): State = when (ShellLink.state(context)) {
-        ShellLink.State.READY -> State.READY
-        ShellLink.State.STARTING -> State.STARTING
-        ShellLink.State.NOT_PAIRED -> State.NOT_PAIRED
-        ShellLink.State.OFF -> State.OFF
+    /** Shizuku itself: running and new enough, and this app allowed. */
+    private fun shizuku(): State = try {
+        when {
+            !Shizuku.pingBinder() || Shizuku.isPreV11() -> State.NO_SHIZUKU
+            Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> State.NO_PERMISSION
+            else -> State.READY
+        }
+    } catch (e: Throwable) {
+        lastError = e.toString()
+        State.NO_SHIZUKU
+    }
+
+    fun state(): State {
+        val s = shizuku()
+        if (s != State.READY) return s
+        return if (alive != null) State.READY else State.STARTING
     }
 
     /** Why the last start failed, for the setup screen. */
-    val startError: String get() = ShellLink.lastError
+    val startError: String get() = lastError
 
-    /** Starts the shell process if it should run and does not (at most once a minute; [force]: now). */
-    fun bind(force: Boolean = false) = ShellLink.kick(context, force)
+    /** Shows Shizuku's own dialog; the answer comes to [onResult] (main thread). */
+    fun requestPermission(onResult: (Boolean) -> Unit) {
+        try {
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) { onResult(true); return }
+            val listener = object : Shizuku.OnRequestPermissionResultListener {
+                override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
+                    if (requestCode != REQUEST) return
+                    Shizuku.removeRequestPermissionResultListener(this)
+                    onResult(grantResult == PackageManager.PERMISSION_GRANTED)
+                }
+            }
+            Shizuku.addRequestPermissionResultListener(listener)
+            Shizuku.requestPermission(REQUEST)
+        } catch (e: Throwable) {
+            lastError = e.toString()
+            onResult(false)
+        }
+    }
+
+    /** Starts the shell process if Shizuku allows it and it does not run (at most every 10 s; [force]: now). Main thread. */
+    fun bind(force: Boolean = false) {
+        if (alive != null || shizuku() != State.READY) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && (binding || now - lastBind < 10_000)) return
+        lastBind = now
+        binding = true
+        try {
+            Shizuku.bindUserService(args, connection)
+        } catch (e: Throwable) {
+            binding = false
+            lastError = e.toString()
+            Trace.error("call_access_bind", e)
+        }
+    }
 
     /**
      * Opens the other side's voice of the current call (VOICE_DOWNLINK, as the desktop's phone mode),
      * falling back to both sides (VOICE_CALL). Any thread except main; waits up to 5 s for the service.
      */
     fun open(): CallStream? {
-        val s = service ?: run {
-            val came = CountDownLatch(1)
-            val listener: () -> Unit = { if (service != null) came.countDown() }
-            ShellLink.listeners += listener
-            try {
-                ShellLink.kick(context)
-                came.await(5, TimeUnit.SECONDS)
-            } finally {
-                ShellLink.listeners -= listener
-            }
-            service
+        val s = alive ?: run {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { bind(force = true) }
+            connected.await(5, TimeUnit.SECONDS)
+            alive
         } ?: run {
-            lastError = "звук звонка не подключён: ${ShellLink.lastError.ifEmpty { "процесс не запущен" }}"
+            lastError = "звук звонка не подключён: ${when (shizuku()) {
+                State.NO_SHIZUKU -> "Shizuku не запущен"
+                State.NO_PERMISSION -> "нет разрешения Shizuku"
+                else -> lastError.ifEmpty { "служба не ответила" }
+            }}"
             return null
         }
         return try {
@@ -79,24 +140,6 @@ class CallAudio(private val context: Context) {
         }
     }
 
-    /**
-     * My own voice in the current call (VOICE_UPLINK) beside the other side's, for the call recording; null when
-     * Android does not give a second call recording. Any thread except main.
-     */
-    fun openSecond(): CallStream? {
-        val s = service ?: return null
-        return try {
-            val fd = s.startSecond(MediaRecorder.AudioSource.VOICE_UPLINK)
-            if (fd == null) {
-                lastError = s.info()
-                null
-            } else CallStream(s, fd, MediaRecorder.AudioSource.VOICE_UPLINK, slot = 1)
-        } catch (e: Throwable) {
-            lastError = e.toString()
-            null
-        }
-    }
-
     /** Presses one digit in the call through the dialer in front: true when the key went out (not that it was heard). */
     fun key(digit: Char): Boolean {
         val code = when (digit) {
@@ -105,7 +148,7 @@ class CallAudio(private val context: Context) {
             '#' -> android.view.KeyEvent.KEYCODE_POUND
             else -> return false
         }
-        val s = service ?: return false
+        val s = alive ?: return false
         return try {
             s.key(code) == 0
         } catch (e: Throwable) {
@@ -116,25 +159,25 @@ class CallAudio(private val context: Context) {
 
     /** Mutes or unmutes the phone's microphone in the shell process (without Telecom): the state after, or why not. */
     fun micMute(on: Boolean): String {
-        val s = service ?: return "нет служебного процесса"
+        val s = alive ?: return "нет служебного процесса"
         val out = runCatching { s.micMute(on) }.getOrElse { "binder: ${it.message}" }
         Trace.event("call_mic_mute", "on" to on, "result" to out)
         return out
     }
 
-    val isConnected: Boolean get() = service != null
+    val isConnected: Boolean get() = alive != null
 
     /** Trial 16.12 (T-737): the call through the app; `out` 0 as a call, 1 headphones or loudspeaker, 2 earpiece as media. */
     fun redirect(on: Boolean, out: Int): String =
-        service?.let { s -> runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
+        alive?.let { s -> runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
 
     fun relayVolume(gain: Float): String =
-        service?.let { s -> runCatching { s.relayVolume(gain) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
+        alive?.let { s -> runCatching { s.relayVolume(gain) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
 
-    fun relayInfo(): String = runCatching { service?.relayInfo() }.getOrNull().orEmpty()
+    fun relayInfo(): String = runCatching { alive?.relayInfo() }.getOrNull().orEmpty()
 
     /** `getevent` of `ms` in the shell process (0.26.0), or null without one (an older one has no such call). */
-    fun captureProbe(ms: Int): String? = runCatching { service?.captureProbe(ms) }.getOrElse { "error: $it" }
+    fun captureProbe(ms: Int): String? = runCatching { alive?.captureProbe(ms) }.getOrElse { "error: $it" }
 
     /** Asks the shell to let [CallWatch] follow calls: Telecom binds it from the next call on. */
     private fun allowCallControl(s: ICallAudio) {
@@ -142,10 +185,13 @@ class CallAudio(private val context: Context) {
         Trace.event("call_control", "result" to out)
     }
 
+    companion object {
+        private const val REQUEST = 7371
+    }
 }
 
 /** PCM from the shell process; read() fills whole 100 ms blocks. */
-class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int, private val slot: Int = 0) : AudioInput {
+class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val source: Int) : AudioInput {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(fd)
     private val bytes = ByteArray(AudioInput.RATE / 10 * 2)
     private var checked = 0L
@@ -196,7 +242,7 @@ class CallStream(private val service: ICallAudio, fd: ParcelFileDescriptor, val 
             closed = true
         }
         try {
-            if (slot == 1) service.stopSecond() else service.stop()
+            service.stop()
         } catch (_: Throwable) {
         }
         try {

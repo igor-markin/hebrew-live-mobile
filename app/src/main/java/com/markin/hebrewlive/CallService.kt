@@ -17,7 +17,7 @@ import android.provider.Settings
 /**
  * Waits for phone calls while autostart is on, and keeps the process alive during a
  * session. A call is seen by the audio mode (MODE_IN_CALL), which needs no permission; its audio comes through
- * the app's own shell process (shell/ShellLink), so the app itself does not record during a call. The panel over the dialer ([Overlay]) lives here.
+ * the shell process Shizuku starts for the app (CallAudioService), so the app itself does not record during a call. The panel over the dialer ([Overlay]) lives here.
  */
 class CallService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -90,7 +90,7 @@ class CallService : Service() {
     private fun channel() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Перевод звонков", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Hebrew Live ждёт звонка или переводит"
+            description = "Tirgum ждёт звонка или переводит"
             setShowBadge(false)
         })
     }
@@ -102,7 +102,7 @@ class CallService : Service() {
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val s = core.state.session
         val text = when {
-            s?.kind == "call" -> if (s.recording) "Перевожу звонок · запись идёт" else "Перевожу звонок"
+            s?.kind == "call" -> "Перевожу звонок"
             s?.kind == "mic" -> "Перевожу с микрофона"
             else -> "Жду звонка: перевод включится сам"
         }
@@ -110,11 +110,11 @@ class CallService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Hebrew Live")
+            .setContentTitle("Tirgum")
             .setContentText(text)
             .setContentIntent(open)
             .apply {
-                // not during a session: the journal is packed once its recording is closed
+                // not during a session
                 if (s == null) addAction(Notification.Action.Builder(null, "Сохранить журнал", saveLog).build())
             }
             .setOngoing(true)

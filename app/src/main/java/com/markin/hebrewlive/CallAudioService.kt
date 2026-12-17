@@ -22,11 +22,19 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * The call-audio service of the app's own shell process ([com.markin.hebrewlive.shell.ShellMain]), started as the
- * shell user over Wireless debugging, the same way scrcpy and call recorders get call audio without root. An ordinary app is silenced by Android
- * during a phone call; the shell user is not. The audio goes to the app through a pipe.
+ * The call-audio service, run by Shizuku as the shell user (a Shizuku user service), the same way scrcpy and call
+ * recorders get call audio without root. An ordinary app is silenced by Android during a phone call; the shell user
+ * is not. The audio goes to the app through a pipe.
  */
 class CallAudioService() : ICallAudio.Stub() {
+    /** Shizuku 13+ prefers the constructor with a Context; it calls it on the process's main thread. */
+    constructor(@Suppress("UNUSED_PARAMETER") context: Context) : this()
+
+    init {
+        // AudioRecord needs an ActivityThread with a system context, made on the main thread (see ShellEnv)
+        runCatching { ShellEnv.prepare() }.onFailure { Log.w("HebrewLiveCall", "shell environment", it) }
+    }
+
     /** One AudioRecord and the thread that pumps it into a pipe. */
     private inner class Slot(val record: AudioRecord, val pump: Thread) {
         @Volatile var running = true
@@ -43,7 +51,6 @@ class CallAudioService() : ICallAudio.Stub() {
     }
 
     private var first: Slot? = null
-    private var second: Slot? = null
     @Volatile private var info = "не запускалась"
 
     override fun start(source: Int): ParcelFileDescriptor? = withShellIdentity {
@@ -53,24 +60,6 @@ class CallAudioService() : ICallAudio.Stub() {
             val (slot, fd) = begin(source) ?: return@withShellIdentity null
             first = slot
             fd
-        }
-    }
-
-    override fun startSecond(source: Int): ParcelFileDescriptor? = withShellIdentity {
-        synchronized(this) {
-            second?.stop()
-            second = null
-            ShellEnv.prepare()
-            val (slot, fd) = begin(source, "второй ") ?: return@withShellIdentity null
-            second = slot
-            fd
-        }
-    }
-
-    override fun stopSecond() = withShellIdentity {
-        synchronized(this) {
-            second?.stop()
-            second = null
         }
     }
 
@@ -139,14 +128,6 @@ class CallAudioService() : ICallAudio.Stub() {
             }
         }
         out.toString().trim()
-    }
-
-    override fun relaunch(apk: String, version: Int): String = withShellIdentity {
-        try {
-            com.markin.hebrewlive.shell.ShellMain.relaunch(apk, version)
-        } catch (e: Throwable) {
-            "error: ${describe(e)}"
-        }
     }
 
     private val audio: AudioManager get() = ShellContext.instance.getSystemService(AudioManager::class.java)
@@ -397,8 +378,6 @@ class CallAudioService() : ICallAudio.Stub() {
     private fun stopLocked() {
         first?.stop()
         first = null
-        second?.stop()
-        second = null
     }
 
     @SuppressLint("MissingPermission")
@@ -522,7 +501,7 @@ internal object ShellEnv {
     }
     @Volatile private var prepared = false
 
-    /** Creates the ActivityThread (on the main thread: see ShellMain) and the workarounds; once. */
+    /** Creates the ActivityThread (on the main thread: the service's constructor) and the workarounds; once. */
     @Synchronized
     fun prepare() {
         if (prepared) return
