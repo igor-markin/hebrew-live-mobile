@@ -124,6 +124,15 @@ class CallAudio(private val context: Context) {
 
     val isConnected: Boolean get() = service != null
 
+    /** Trial 16.12 (T-737): the call through the app; `out` 0 as a call, 1 headphones or loudspeaker, 2 earpiece as media. */
+    fun redirect(on: Boolean, out: Int): String =
+        service?.let { s -> runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
+
+    fun relayVolume(gain: Float): String =
+        service?.let { s -> runCatching { s.relayVolume(gain) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
+
+    fun relayInfo(): String = runCatching { service?.relayInfo() }.getOrNull().orEmpty()
+
     /** `getevent` of `ms` in the shell process (0.26.0), or null without one (an older one has no such call). */
     fun captureProbe(ms: Int): String? = runCatching { service?.captureProbe(ms) }.getOrElse { "error: $it" }
 

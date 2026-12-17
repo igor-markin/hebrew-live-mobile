@@ -171,13 +171,17 @@ class Core(private val app: Application) : AppActions {
         state.voiceVolume = prefs.getString("voice_volume", "1.0") ?: "1.0"
         state.voiceDuck = prefs.getString("voice_duck", "1.0") ?: "1.0"
         state.voiceRoute = prefs.getString("voice_route", "call") ?: "call"
+        state.relayOut = prefs.getString("relay_out", "off") ?: "off"
+        state.relayGain = prefs.getString("relay_gain", "1.0") ?: "1.0"
         mixVoice()
         state.textSize = prefs.getString("text_size", "large") ?: "large"
     }
 
     private fun mixVoice() {
         ruVoice.mix = Mix(state.voiceRate.toFloatOrNull() ?: 1.5f, state.voiceVolume.toFloatOrNull() ?: 1f,
-            state.voiceDuck.toFloatOrNull() ?: 1f, state.voiceRoute)
+            state.voiceDuck.toFloatOrNull() ?: 1f, state.voiceRoute,
+            // while the call goes through the app the voice goes where the other side does
+            relay = state.relayOut.takeIf { it != "off" } ?: "")
     }
 
     val autostart: Boolean get() = state.autostart
@@ -202,6 +206,18 @@ class Core(private val app: Application) : AppActions {
             }
             "voice_f" -> { prefs.edit().putString(name, value).apply(); state.voiceF = value }
             "voice_m" -> { prefs.edit().putString(name, value).apply(); state.voiceM = value }
+            "relay_out" -> {
+                prefs.edit().putString(name, value).apply(); state.relayOut = value
+                // at once, also in the middle of a call (16.12 15:27: Igor switched it during the call and nothing
+                // happened, as it began only with a session); the old output ends first
+                val s = session
+                if (s != null && s.kind == "call" && !s.sim) relay(s, value) else if (value == "off") thread { calls.redirect(false, 0) }
+                mixVoice()
+            }
+            "relay_gain" -> {
+                prefs.edit().putString(name, value).apply(); state.relayGain = value
+                thread { Trace.event("relay_volume", "result" to calls.relayVolume(value.toFloatOrNull() ?: 1f)) }
+            }
             "voice_rate", "voice_volume", "voice_duck", "voice_route" -> {
                 prefs.edit().putString(name, value).apply()
                 when (name) {
@@ -389,9 +405,51 @@ class Core(private val app: Application) : AppActions {
         // 0.37.0 (T-737, the call to *3555 of 16.12): the Mac hears and translates every session; the phone's own
         // recognizer no longer takes the call's audio, so the call's screen shows what the Mac sends
         ruVoice.reset()
+        if (kind == "call" && !s.sim && state.relayOut != "off") relay(s, state.relayOut)
         MacLink.start(app, if (kind == "call") MacLink.Source.CALL else MacLink.Source.MIC, macSink(s))
         Trace.event("session_begin", "id" to id, "kind" to kind, "record" to record, "on" to "mac")
         changed()
+    }
+
+    /**
+     * Trial 16.12 (T-737): the call through the app while session `s` lasts. The shell needs a «yes» each 2 s; the state
+     * and both sides' levels go to the log each 2 s.
+     */
+    @Volatile private var relayThread: Thread? = null
+
+    private fun relay(s: History.Session, choice: String) {
+        val before = relayThread
+        relayThread = thread(name = "relay") {
+            // the previous output's loop ends (its choice changed) and turns the redirect off; then this one starts
+            before?.join(3000)
+            if (choice == "off") { Trace.event("relay", "result" to calls.redirect(false, 0), "why" to "off"); return@thread }
+            relayLoop(s, choice.toInt())
+        }
+    }
+
+    private fun relayLoop(s: History.Session, out: Int) {
+        var on = false
+        var tries = 0
+        while (session === s && state.relayOut == out.toString()) {
+            val r = calls.redirect(true, out)
+            if (!on || !r.startsWith("уже")) Trace.event("relay", "out" to out, "result" to r)
+            if (!on) main.post {
+                // what happened, in words on the call's screen (the trial is otherwise silent when it fails)
+                state.note = if (r.startsWith("вкл")) "Собеседник через приложение: ${r.substringAfter("(").substringBefore(")")}"
+                    else "Через приложение не вышло: ${r.take(80)}"
+            }
+            if (r.startsWith("вкл") && !on) {
+                on = true
+                Trace.event("relay_volume", "result" to calls.relayVolume(state.relayGain.toFloatOrNull() ?: 1f))
+            }
+            if (!r.startsWith("вкл") && !r.startsWith("уже") && ++tries >= 5) break
+            Thread.sleep(2000)
+            Trace.event("relay_info", "line" to calls.relayInfo())
+        }
+        if (on) {
+            Trace.event("relay", "out" to out, "result" to calls.redirect(false, out))
+            if (session === s) main.post { state.note = "Звонок снова как обычно" }
+        }
     }
 
     /** The Mac's side of session `s`: its phrases become the screen's cards and the history's lines. */
@@ -527,6 +585,7 @@ class Core(private val app: Application) : AppActions {
         val s = session ?: return
         session = null
         ruVoice.stop()
+        if (state.relayOut != "off") thread { Trace.event("relay", "result" to calls.redirect(false, 0), "why" to "session end") }
         if (s.sim) Sim.stop("закончен")
         val r = recorder
         recorder = null

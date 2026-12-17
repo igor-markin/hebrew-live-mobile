@@ -445,6 +445,17 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
         listOf("call" to "1 · Как звонок", "a11y" to "2 · Как спец. возможности", "guide" to "3 · Как навигатор")) {
         actions.setPref("voice_route", it)
     }
+    SectionTitle("Проба: звонок через приложение")
+    T("Приложение само играет собеседника, а твой микрофон само передаёт в звонок. Тогда громкость собеседника — своя. " +
+        "Включается со следующего звонка", 13.sp, LocalPalette.current.muted, line = 18.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    ChoiceRow("Собеседник через приложение", null, state.relayOut,
+        listOf("off" to "Выкл — звонок как обычно", "2" to "Трубка (как медиа)", "0" to "Трубка (как звонок)",
+            "1" to "Наушники, без них динамик")) { actions.setPref("relay_out", it) }
+    ChoiceRow("Громкость собеседника", "Только когда он идёт через приложение", state.relayGain,
+        listOf("1.0" to "100 % громко", "0.7" to "70 %", "0.5" to "50 %", "0.3" to "30 %", "0.15" to "15 % тихо")) {
+        actions.setPref("relay_gain", it)
+    }
     SectionTitle("Микрофон")
     SwitchRow("Усиливать микрофон", "+20 дБ для тихого зала, громкое не искажается", actions.knob("mic_gain") == "true") {
         actions.setKnob("mic_gain", it.toString())
