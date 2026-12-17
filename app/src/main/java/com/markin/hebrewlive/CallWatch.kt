@@ -7,7 +7,8 @@ import android.telecom.InCallService
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Follows phone calls without any screen of its own, so that «Нажать» sends a real DTMF tone into the call.
+ * Follows phone calls without any screen of its own, so that the app's keypad and «Нажать» send a real DTMF tone into the
+ * call and «Завершить» ends it.
  * Telecom binds it only while the app holds the MANAGE_ONGOING_CALLS app op, which the app's own shell process grants
  * ([CallAudio.allowCallControl]). Without it [dtmf] answers false and the key goes to the dialer as before.
  */
@@ -109,6 +110,13 @@ class CallWatch : InCallService() {
             return d.contactDisplayName?.takeIf { it.isNotBlank() }
                 ?: d.callerDisplayName?.takeIf { it.isNotBlank() }
                 ?: d.handle?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+        }
+
+        /** Ends the phone call (the app's own «Завершить», 17.12); false when Telecom has given us none. */
+        fun hangUp(): Boolean {
+            val c = followed.firstOrNull { stateOf(it) != Call.STATE_DISCONNECTED } ?: return false
+            c.disconnect()
+            return true
         }
 
         /** Plays `digit` into the active call for a quarter second; false when there is no call to play it into. */

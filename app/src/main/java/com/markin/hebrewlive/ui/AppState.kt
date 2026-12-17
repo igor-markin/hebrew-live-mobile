@@ -124,6 +124,7 @@ interface AppActions {
     fun setOtherGender(gender: String) {}
     fun togglePause() {}
     fun toDialer() {}
+    fun hangUp() {}
     fun press(digit: Char, fromApp: Boolean) {}
     fun requestMic() {}
     /** Asks Shizuku for its permission if needed, then starts the call-audio process now. */

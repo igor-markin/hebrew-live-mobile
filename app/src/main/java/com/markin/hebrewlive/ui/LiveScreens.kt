@@ -146,9 +146,16 @@ fun LiveCard(card: CardUi, partial: String?, showHebrew: Boolean, now: Boolean, 
         }
         val waiting = !card.final && card.lang == "he" && card.russian.isBlank()
         val ru = card.russian.ifBlank { if (open || waiting) "…" else "" }
-        val (size, line) = when (look) { CardLook.LAST -> 28 to 36; CardLook.EARLIER -> 17 to 24; CardLook.FULL -> 20 to 28 }
-        if (ru.isNotEmpty()) T(ru, (size * scale).sp, if (open && card.lang == "he") p.muted else p.text,
-            if (look == CardLook.LAST) FontWeight.Medium else FontWeight.Normal, line = (line * scale).sp)
+        // a draft is as big as the other phrases and half as bright (17.12, Igor: «не делай для черновика гигантский шрифт»);
+        // the «✎ черновик» word above it says which it is, not the colour alone
+        val draft = !card.final && card.lang == "he"
+        val (size, line) = when {
+            look == CardLook.LAST && !draft -> 28 to 36
+            look == CardLook.FULL -> 20 to 28
+            else -> 17 to 24
+        }
+        if (ru.isNotEmpty()) T(ru, (size * scale).sp, if (draft || open) p.text.copy(alpha = .5f) else p.text,
+            if (look == CardLook.LAST && !draft) FontWeight.Medium else FontWeight.Normal, line = (line * scale).sp)
         if (card.lang == "en") {
             // the English as heard, under its translation
             T(card.speech.joinToString(" ") { it.text }, (15 * scale).sp, p.muted, line = (22 * scale).sp)
@@ -325,15 +332,16 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
 }
 
 /**
- * The call's buttons (10.12, Igor's mockup «дизайн ок»): the other side's gender 👩/👨/❔ for the Mac (0.39.0,
- * [OtherGenderPicker]), my microphone 🎙️ (on, framed with ✓; off: 🔇; a long press says what it does) and «🔢 Звонилка».
- * The other side's language went with the phone's own translator (0.38.0): the Mac does not take it.
+ * The call's buttons: my microphone 🎙️ (on, framed with ✓; off: 🔇; a long press says what it does), «🔢 Клавиши» (the
+ * app's own keypad: the tones go straight into the call, no jump to the dialer, 17.12) and «📞 Завершить» (ends the call
+ * here, 17.12). Each is a sign and a word, never a colour alone.
  */
 @Composable
 fun CallControls(state: AppState, actions: AppActions) {
     val p = LocalPalette.current
     state.tick   // drawn again after a tap
     var tip by remember { mutableStateOf<String?>(null) }
+    var keypad by remember { mutableStateOf(false) }
     LaunchedEffect(tip) { if (tip != null) { kotlinx.coroutines.delay(1800); tip = null } }
     Column(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -343,17 +351,49 @@ fun CallControls(state: AppState, actions: AppActions) {
                     .padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
+        state.note?.let { T(it, 14.sp, p.text, line = 20.sp) }
+        if (keypad) Keypad { actions.press(it, fromApp = true) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val off = state.micOff
-            Box(Modifier.width(88.dp).height(68.dp).clip(RoundedCornerShape(22.dp)).border(1.5.dp, p.outline, RoundedCornerShape(22.dp))) {
+            Box(Modifier.width(76.dp).height(64.dp).clip(RoundedCornerShape(22.dp)).border(1.5.dp, p.outline, RoundedCornerShape(22.dp))) {
                 Cell(if (off) "🔇" else "🎙️", !off, if (off) "Включить микрофон" else "Выключить микрофон", { tip = it }, role = Role.Switch,
                     said = if (off) "Микрофон выключен" else "Микрофон включён") { actions.micToggle() }
             }
-            Row(Modifier.weight(1f).height(68.dp).clip(RoundedCornerShape(22.dp)).background(p.secondaryBox)
-                .clickable(role = Role.Button, onClickLabel = "Открыть звонилку") { actions.toDialer() },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                T("🔢", 22.sp)
-                T("Звонилка", 17.sp, p.onSecondaryBox, FontWeight.SemiBold, maxLines = 1)
+            Row(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(22.dp)).background(if (keypad) p.primaryBox else p.secondaryBox)
+                .then(if (keypad) Modifier.border(2.dp, p.primary, RoundedCornerShape(22.dp)) else Modifier)
+                .clickable(role = Role.Switch, onClickLabel = if (keypad) "Скрыть клавиши" else "Показать клавиши") { keypad = !keypad },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                T(if (keypad) "✕" else "🔢", 20.sp, if (keypad) p.onPrimaryBox else p.onSecondaryBox)
+                T(if (keypad) "Скрыть" else "Клавиши", 16.sp, if (keypad) p.onPrimaryBox else p.onSecondaryBox, FontWeight.SemiBold, maxLines = 1)
+            }
+            Row(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(22.dp)).background(END_CALL)
+                .clickable(role = Role.Button, onClickLabel = "Завершить звонок") { actions.hangUp() },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                T("📞", 20.sp)
+                T("Завершить", 16.sp, Color.White, FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Dark red, white words: «Завершить» says itself; the colour only repeats it. */
+private val END_CALL = Color(0xFFB3261E)
+
+/** The app's own keypad, as a phone's: 1–9, *, 0, #, each with its letters. */
+@Composable
+private fun Keypad(press: (Char) -> Unit) {
+    val p = LocalPalette.current
+    val rows = listOf(listOf('1' to "", '2' to "ABC", '3' to "DEF"), listOf('4' to "GHI", '5' to "JKL", '6' to "MNO"),
+        listOf('7' to "PQRS", '8' to "TUV", '9' to "WXYZ"), listOf('*' to "", '0' to "+", '#' to ""))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((d, letters) in row) Column(Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp)).background(p.surface)
+                .border(1.dp, p.outlineSoft, RoundedCornerShape(16.dp))
+                .clickable(role = Role.Button, onClickLabel = "Нажать $d") { press(d) }
+                .semantics(mergeDescendants = true) { contentDescription = "Клавиша $d" },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                T(d.toString(), 24.sp, p.text, FontWeight.Medium, line = 26.sp)
+                if (letters.isNotEmpty()) T(letters, 10.sp, p.muted, line = 12.sp)
             }
         }
     }
@@ -380,20 +420,15 @@ private fun CellBox(modifier: Modifier, emoji: String, on: Boolean, hint: String
     }
 }
 
-/** After the call (10.12): «💾 Сохранить» marks it kept, «📤 Отправить» the share sheet, «✅ Готово». */
+/** After a call with nothing heard: one «✅ Готово»; a call with words opens its transcript by itself (17.12). */
 @Composable
 private fun AfterCall(state: AppState, actions: AppActions, back: () -> Unit) {
     val p = LocalPalette.current
-    val id = state.lastCall ?: return
-    val kept = state.history.firstOrNull { it.id == id }?.kept == true
+    state.lastCall ?: return
     Column(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         state.note?.let { T(it, 13.sp, p.muted, line = 18.sp) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Wide(if (kept) "✓" else "💾", if (kept) "Сохранено" else "Сохранить", Modifier.weight(1f), p.secondaryBox, p.onSecondaryBox) { actions.keepCall(id) }
-            Wide("📤", "Отправить", Modifier.weight(1f), p.secondaryBox, p.onSecondaryBox) { actions.shareCall(id) }
-            Wide("✅", "Готово", Modifier.weight(1f), p.primaryBox, p.onPrimaryBox, framed = true) { state.lastCall = null; back() }
-        }
+        Wide("✅", "Готово", Modifier.fillMaxWidth(), p.primaryBox, p.onPrimaryBox, framed = true) { state.lastCall = null; back() }
     }
 }
 
@@ -486,7 +521,8 @@ private fun Chip(sign: String, word: String, said: String? = null, modifier: Mod
     }
 }
 
-/** The phrase being said on a call: its draft Russian big, «✎ черновик» in words, the Hebrew small under it (16.12). */
+/** The phrase being said on a call: its draft Russian at the phrases' size, half as bright (17.12), «✎ черновик» in words,
+ *  the Hebrew small under it. */
 @Composable
 private fun CallDraft() {
     val p = LocalPalette.current
@@ -497,7 +533,7 @@ private fun CallDraft() {
             Ico(Icons.Pencil, p.muted, 14.dp); Spacer(Modifier.width(4.dp))
             T("черновик", 12.sp, p.muted, FontWeight.Medium, spacing = .4.sp)
         }
-        T(MacLink.partialRu.ifBlank { "…" }, (28 * scale).sp, p.muted, FontWeight.Medium, line = (36 * scale).sp)
+        T(MacLink.partialRu.ifBlank { "…" }, (17 * scale).sp, p.text.copy(alpha = .5f), line = (24 * scale).sp)
         Text(MacLink.partial + " …", Modifier.fillMaxWidth(), color = p.muted, fontSize = (15 * scale).sp, lineHeight = (22 * scale).sp, style = HebrewStyle)
     }
 }

@@ -493,6 +493,8 @@ class Core(private val app: Application) : AppActions {
         if (at >= 0) state.history[at] = s else state.history.add(0, s)
         // the same object set again is no change to the list: the call's screen would keep the old lines
         state.historyVersion++
+        // a call's transcript opens by itself when it ends (17.12, Igor: no «Сохранить · Отправить · Готово» first)
+        if (s.kind == "call" && state.lastCall == s.id) { state.lastCall = null; state.route = "call:${s.id}" }
     }
 
     override fun togglePause() {
@@ -504,27 +506,29 @@ class Core(private val app: Application) : AppActions {
         sendToBack?.invoke()
     }
 
+    override fun hangUp() {
+        val ok = runCatching { CallWatch.hangUp() }.onFailure { Trace.error("hang_up", it) }.getOrDefault(false)
+        Trace.event("hang_up", "ok" to ok, "watch_bound" to CallWatch.bound)
+        if (!ok) { state.note = "Не получилось завершить звонок отсюда. Заверши его на звонилке"; changed() }
+    }
+
     override fun press(digit: Char, fromApp: Boolean) {
         val s = session ?: return
         val item = state.menu.firstOrNull { it.digit == digit }
-        // A tone straight into the call when Telecom gave us the call (CallWatch); otherwise a key to the dialer in
-        // front, which the dialer may ignore (Pixel 28.11: «ok», but the answering machine said «לא הוקש מספר»).
-        val direct = CallWatch.active != null
-        if (fromApp && !direct) sendToBack?.invoke()
+        // A tone straight into the call (CallWatch, Telecom's call); the app no longer jumps to the dialer (17.12, Igor:
+        // «свою клаву, чтобы не прыгать»). Without Telecom's call (CallWatch not bound): a key to the window in front.
         thread(name = "dtmf") {
-            val tone = direct && runCatching { CallWatch.dtmf(digit) }.onFailure { Trace.error("dtmf_tone", it) }.getOrDefault(false)
-            if (!tone && fromApp && !direct) Thread.sleep(700)   // the dialer comes to the front first: the key goes to the window in front
-            val ok = tone || (calls.isConnected && calls.key(digit))
+            val tone = runCatching { CallWatch.dtmf(digit) }.onFailure { Trace.error("dtmf_tone", it) }.getOrDefault(false)
+            val ok = tone || (!fromApp && calls.isConnected && calls.key(digit))
             Trace.event("dtmf", "digit" to digit.toString(), "ok" to ok, "how" to (if (tone) "tone" else "key"),
                 "watch_bound" to CallWatch.bound, "error" to calls.lastError.ifEmpty { null })
             main.post {
                 val at = (SystemClock.elapsedRealtime() - startedAt) / 1000.0
-                s.presses += History.Press(digit, item?.label ?: "", at)
-                state.note = if (ok) "Нажал $digit. Если меню не ответило, нажми $digit на звонилке"
-                else "Не получилось нажать $digit. Нажми $digit на звонилке"
-                menu.reset()
-                state.menu.clear()
-                main.postDelayed({ if (state.note?.contains(digit) == true) state.note = null }, 6000)
+                if (ok) s.presses += History.Press(digit, item?.label ?: "", at)
+                state.note = if (ok) null else "Не получилось нажать $digit: нет доступа к звонку. Нажми $digit на звонилке"
+                if (ok && item != null) { menu.reset(); state.menu.clear() }
+                if (!ok) main.postDelayed({ if (state.note?.contains(digit) == true) state.note = null }, 6000)
+                changed()
             }
         }
     }

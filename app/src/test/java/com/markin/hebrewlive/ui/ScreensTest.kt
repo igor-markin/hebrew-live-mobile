@@ -131,7 +131,9 @@ class ScreensTest {
         rule.onNodeWithText("Центр работает с воскресенья по четверг с 8:00 до 20:00.").performClick()
         rule.onNodeWithText("מועדי פעילות המוקד הינם בימים א' עד ה'").assertExists()
         rule.onNodeWithText("Сказать").assertDoesNotExist()
-        rule.onNodeWithText("Звонилка").assertExists()
+        rule.onNodeWithText("Клавиши").assertExists()
+        rule.onNodeWithText("Завершить").assertExists()
+        rule.onNodeWithText("Звонилка").assertDoesNotExist()
         rule.onNodeWithText("Пауза перевода").assertDoesNotExist()
         rule.onNodeWithText("Говорю сам").assertDoesNotExist()
         rule.onNodeWithText("Собеседник говорит:").assertDoesNotExist()
@@ -221,22 +223,45 @@ class ScreensTest {
         save("live-mic-off")
     }
     /** After the call: 💾 Сохранить, 📤 Отправить, ✅ Готово. */
+    /** 17.12: a call with nothing heard ends on one «Готово»; no «Сохранить · Отправить» (a call with words opens its transcript). */
     @Test fun afterCall() {
-        val got = mutableListOf<String>()
         val st = inCall().apply { session = null; lastCall = call.id; lastTitle = "Маккаби Дент" }
-        val acts = object : AppActions by actions {
-            override fun keepCall(id: String) { got += "keep $id" }
-            override fun shareCall(id: String) { got += "share $id" }
-        }
-        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, acts, "live") } }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "live") } }
         rule.waitForIdle()
         save("live-after")
-        rule.onNodeWithText("Сохранить").performClick()
-        rule.onNodeWithText("Отправить").performClick()
-        rule.waitForIdle()
-        assertEquals(listOf("keep ${call.id}", "share ${call.id}"), got)
+        rule.onNodeWithText("Сохранить").assertDoesNotExist()
+        rule.onNodeWithText("Отправить").assertDoesNotExist()
         rule.onNodeWithText("Готово").assertExists()
         rule.onNodeWithText("Сказать").assertDoesNotExist()
+    }
+
+    /** 17.12: a call's transcript at its end takes the live screen's place. */
+    @Test fun transcriptAtEnd() {
+        val st = inCall().apply { session = null; history += call; route = "call:${call.id}" }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(st, actions, "live") } }
+        rule.waitForIdle()
+        save("call-at-end")
+        rule.onNodeWithText("Готово").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Поделиться текстом").assertExists()
+    }
+
+    /** 17.12: the app's own keypad sends the tone, no jump to the dialer. */
+    @Test fun keypad() {
+        val got = mutableListOf<String>()
+        val acts = object : AppActions by actions {
+            override fun press(digit: Char, fromApp: Boolean) { got += "press $digit" }
+            override fun hangUp() { got += "hang up" }
+            override fun toDialer() { got += "dialer" }
+        }
+        rule.setContent { Frame(false, 1f) { HebrewLiveApp(inCall(), acts, "live") } }
+        rule.onNodeWithText("Клавиши").performClick()
+        rule.waitForIdle()
+        save("live-keypad")
+        rule.onNodeWithText("5").performClick()
+        rule.onNodeWithText("#").performClick()
+        rule.onNodeWithText("Завершить").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("press 5", "press #", "hang up"), got)
     }
     @Test fun liveDark() = shot("live-dark", inCall(), "live", dark = true)
     @Test fun liveXl() = shot("live-xl", inCall(), "live", font = 2f)

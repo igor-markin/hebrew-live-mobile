@@ -67,7 +67,10 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
         fun go(route: String) {
             stack = when (route) {
                 "home", "history", "settings" -> listOf(route)
-                else -> if (stack.last() == route) stack else stack + route
+                // a call's transcript at its end takes the live screen's place: back goes where the call began
+                else -> if (route.startsWith("call:") && (stack.last() == "live" || stack.last() == "menu"))
+                    stack.dropLastWhile { it == "live" || it == "menu" }.ifEmpty { listOf("home") } + route
+                else if (stack.last() == route) stack else stack + route
             }
         }
         // the first run opens on «setup» alone: back goes home, not out of the app (Igor 06.12)
