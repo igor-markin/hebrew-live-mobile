@@ -1,6 +1,5 @@
 package com.markin.hebrewlive
 
-import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -29,22 +28,8 @@ class History(private val dir: File) {
         var endMs: Long = startMs,
         val lines: MutableList<Line> = mutableListOf(),
         val presses: MutableList<Press> = mutableListOf(),
-        /** content:// or file:// of the recording; null when there is none (any more). */
-        var recording: String? = null,
-        /**
-         * The second recording of calls of 0.24.4 to 0.31 (my microphone on the left, the Russian said to me on the
-         * right): kept so that it is deleted with its call. Null when there is none.
-         */
-        var recordingMe: String? = null,
-        /** "both": left the other side, right me; "other": only the other side. */
-        var sides: String = "other",
-        /** Loudness of every quarter second, 0..100, per side, for the lanes on the call's screen. */
-        var peaksOther: ByteArray = ByteArray(0),
-        var peaksMe: ByteArray = ByteArray(0),
         /** My side was recognized and translated after the call. */
         var meDone: Boolean = false,
-        /** The other side heard at all (loudest quarter second, dBFS), for the test call. */
-        var loudestDb: Double = -90.0,
         /** The other side's gender (0.20.0): "m", "f" as the owner set it or the Hebrew showed it; "" not known. */
         var otherGender: String = "",
         /** The language of the talk: "auto" (Hebrew, with Russian and English found), or "he", "ru", "en" as the owner set it. */
@@ -62,9 +47,7 @@ class History(private val dir: File) {
         /** The second translation's speed and seconds, when it was done in one go. */
         var secondSpeed: Speed? = null,
         var secondSeconds: Double = 0.0,
-        /** «Пробный звонок» (0.26.0): a call simulated from a file. */
-        var sim: Boolean = false,
-        /** «💾 Сохранить» after the call (10.12): the recording is kept past «Хранить записи», until deleted. */
+        /** «💾 Сохранить» after the call (10.12): marked as kept. */
         var kept: Boolean = false,
     ) {
         val seconds: Long get() = maxOf(0L, (endMs - startMs) / 1000)
@@ -77,13 +60,8 @@ class History(private val dir: File) {
             put("kind", kind)
             put("start_ms", startMs)
             put("end_ms", endMs)
-            put("recording", recording ?: JSONObject.NULL)
-            recordingMe?.let { put("recording_me", it) }
-            put("sides", sides)
             put("me_done", meDone)
-            put("loudest_db", loudestDb)
             put("lang", lang)
-            if (sim) put("sim", true)
             if (kept) put("kept", true)
             if (otherGender.isNotEmpty()) put("other_gender", otherGender)
             put("transcript", transcript)
@@ -91,8 +69,6 @@ class History(private val dir: File) {
             speed?.let { put("speed", it.toJson()) }
             if (second.isNotEmpty()) { put("second", second); put("second_done", secondDone); put("second_seconds", secondSeconds) }
             secondSpeed?.let { put("second_speed", it.toJson()) }
-            put("peaks_other", Base64.getEncoder().encodeToString(peaksOther))
-            put("peaks_me", Base64.getEncoder().encodeToString(peaksMe))
             put("lines", JSONArray().apply {
                 for (l in lines) put(JSONObject().apply {
                     put("id", l.id); put("side", l.side); put("at", l.at); put("he", l.he); put("ru", l.ru); put("final", l.final)
@@ -109,13 +85,8 @@ class History(private val dir: File) {
         companion object {
             fun fromJson(o: JSONObject): Session {
                 val s = Session(o.getString("id"), o.optString("kind", "call"), o.getLong("start_ms"), o.optLong("end_ms"))
-                s.recording = if (o.isNull("recording")) null else o.optString("recording")
-                s.recordingMe = o.optString("recording_me").ifEmpty { null }
-                s.sides = o.optString("sides", "other")
                 s.meDone = o.optBoolean("me_done")
-                s.loudestDb = o.optDouble("loudest_db", -90.0)
                 s.lang = o.optString("lang", "auto")
-                s.sim = o.optBoolean("sim")
                 s.kept = o.optBoolean("kept")
                 s.otherGender = o.optString("other_gender")
                 s.transcript = o.optString("transcript", "live")
@@ -125,8 +96,6 @@ class History(private val dir: File) {
                 s.secondDone = o.optBoolean("second_done")
                 s.secondSeconds = o.optDouble("second_seconds", 0.0)
                 s.secondSpeed = Speed.fromJson(o.optJSONObject("second_speed"))
-                s.peaksOther = decode(o.optString("peaks_other"))
-                s.peaksMe = decode(o.optString("peaks_me"))
                 o.optJSONArray("lines")?.let { a ->
                     for (i in 0 until a.length()) a.getJSONObject(i).let {
                         s.lines += Line(it.getInt("id"), it.getString("side"), it.getDouble("at"), it.getString("he"), it.getString("ru"),
@@ -139,12 +108,6 @@ class History(private val dir: File) {
                     }
                 }
                 return s
-            }
-
-            private fun decode(text: String): ByteArray = try {
-                if (text.isEmpty()) ByteArray(0) else Base64.getDecoder().decode(text)
-            } catch (_: Throwable) {
-                ByteArray(0)
             }
         }
     }
@@ -179,9 +142,4 @@ class History(private val dir: File) {
         sessions.removeAll { it.id == id }
         File(dir, "$id.json").delete()
     }
-
-    /** Sessions whose recording is older than `days`: the recording goes, the text stays. */
-    @Synchronized
-    fun expired(days: Int, now: Long = System.currentTimeMillis()): List<Session> =
-        if (days <= 0) emptyList() else sessions.filter { it.recording != null && !it.kept && now - it.startMs > days * 86_400_000L }
 }

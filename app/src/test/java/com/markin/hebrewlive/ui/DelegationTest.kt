@@ -9,13 +9,13 @@ class DelegationTest {
         val got = mutableListOf<String>()
         val core = object : AppActions {
             override fun keepCall(id: String) { got += "keep $id" }
-            override fun saveWav(id: String, kind: String) { got += "wav $id $kind" }
+            override fun shareCall(id: String) { got += "share $id" }
             override fun setPref(name: String, value: String) { got += "pref $name" }
         }
         val activity = object : AppActions by core { override fun toDialer() {} }
         activity.keepCall("a")
-        activity.saveWav("b", "mix")
+        activity.shareCall("b")
         activity.setPref("x", "y")
-        assertEquals(listOf("keep a", "wav b mix", "pref x"), got)
+        assertEquals(listOf("keep a", "share b", "pref x"), got)
     }
 }

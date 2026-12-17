@@ -34,9 +34,6 @@ data class SpeechUi(val lang: String, val text: String, val ru: String?)
 /** One button of the answering machine's menu. */
 data class MenuItemUi(val digit: Char, val label: String, val hebrew: String, val now: Boolean)
 
-/** One «other side» for «Пробный звонок» (0.26.0). */
-data class SimSourceUi(val id: String, val title: String, val hint: String)
-
 /** A session going on now. */
 data class SessionUi(
     val kind: String,              // "call" or "mic"
@@ -44,16 +41,11 @@ data class SessionUi(
     val startMs: Long,
     /** What is heard now («звонок, голос собеседника», «микрофон»), null while nothing is open. */
     val input: String? = null,
-    val recording: Boolean = false,
-    /** The recording has my side too. */
-    val bothSides: Boolean = false,
     val paused: Boolean = false,
-    /** «Пробный звонок» (0.26.0). */
-    val sim: Boolean = false,
 )
 
-/** The app's own shell process for call audio (started over Wireless debugging, no Shizuku). */
-enum class CallAccessUi { NOT_PAIRED, OFF, STARTING, READY }
+/** Call audio through Shizuku: not running, not allowed for the app, its process starting, ready. */
+enum class CallAccessUi { NO_SHIZUKU, NO_PERMISSION, STARTING, READY }
 
 /** Everything the screens show; written on the main thread only. */
 class AppState {
@@ -63,11 +55,9 @@ class AppState {
 
     // readiness
     var micAllowed by mutableStateOf(false)
-    var callAccess by mutableStateOf(CallAccessUi.NOT_PAIRED)
+    var callAccess by mutableStateOf(CallAccessUi.NO_SHIZUKU)
     /** Why the last start of the call-audio process failed, empty when it did not. */
     var callAccessError by mutableStateOf("")
-    /** The app may switch Wireless debugging on by itself (after a reboot too). */
-    var canSwitchWireless by mutableStateOf(false)
     var callLogAllowed by mutableStateOf(false)
     var overlayAllowed by mutableStateOf(false)
     var notificationsAllowed by mutableStateOf(false)
@@ -87,14 +77,10 @@ class AppState {
     val history = mutableStateListOf<History.Session>()
     /** Goes up when a call of the history changed inside (its lines): the screens read it to show the change. */
     var historyVersion by mutableIntStateOf(0)
-    var playing by mutableStateOf<String?>(null)
-    var playPosition by mutableStateOf(0.0)
 
     // settings mirrored from AppPrefs / LiveSettings
     var autostart by mutableStateOf(true)
     var overlayOn by mutableStateOf(true)
-    var record by mutableStateOf(true)
-    var keepDays by mutableIntStateOf(30)
     var showHebrew by mutableStateOf(true)
     /** The other side's translation read to me in Russian (T-737, 16.12); the female and the male voice by name. */
     var speakRu by mutableStateOf(false)
@@ -108,17 +94,12 @@ class AppState {
     var relayOut by mutableStateOf("off")
     var relayGain by mutableStateOf("1.0")
     var textSize by mutableStateOf("large")
-    /** «Пробный звонок» (0.26.0): the files to play as the other side, and what is being prepared. */
-    var simSources by mutableStateOf(emptyList<SimSourceUi>())
-    var simNote by mutableStateOf("")
 
     // debug
     var status by mutableStateOf("")
     var metrics by mutableStateOf("")
     /** «Память» in «Для отладки»: what runs now, and the memory of the app and of the phone. */
     var memLine by mutableStateOf("")
-    /** The call whose WAV is being saved now. */
-    var savingWav by mutableStateOf<String?>(null)
     var sharing by mutableStateOf(false)
     /** The last journal save: where it went, or why not. */
     var logLine by mutableStateOf("")
@@ -141,24 +122,19 @@ interface AppActions {
     fun stopSession() {}
     /** The other side's gender for the Mac: "f", "m" or "" (auto). */
     fun setOtherGender(gender: String) {}
-    /** «Пробный звонок» (0.26.0): the sources to choose from, read again. */
-    fun refreshSim() {}
-    /** Starts a sim call with the source `id` ([SimSourceUi.id]). */
-    fun startSim(id: String) {}
     fun togglePause() {}
     fun toDialer() {}
     fun press(digit: Char, fromApp: Boolean) {}
     fun requestMic() {}
-    /** Opens Wireless debugging and waits for the pairing code in a notification. */
-    fun pairCallAccess() {}
-    /** Starts the call-audio process now. */
+    /** Asks Shizuku for its permission if needed, then starts the call-audio process now. */
     fun startCallAccess() {}
-    fun openWirelessDebugging() {}
+    /** Opens Shizuku (to start it). */
+    fun openShizuku() {}
     fun requestCallLog() {}
     fun requestOverlay() {}
     fun requestNotifications() {}
     fun armTest() {}
-    /** «💾 Сохранить» after a call: its recording is kept past «Хранить записи». */
+    /** «💾 Сохранить» after a call: marks it as kept. */
     fun keepCall(id: String) {}
     /** «Микрофон» on or off in the call (0.24.5). */
     fun micToggle() {}
@@ -172,19 +148,12 @@ interface AppActions {
     fun share() {}
     /** Saves the journal to Downloads, no share sheet. */
     fun saveLog() {}
-    /** «Очистить журнал»: the journals and debug WAVs go, a new journal begins (asked first on the screen). */
+    /** «Очистить журнал»: the journals go, a new journal begins (asked first on the screen). */
     fun clearLog() {}
     fun nameOf(s: History.Session): String? = null
-    fun play(id: String, at: Double?) {}
-    fun seek(id: String, delta: Double) {}
     fun shareCall(id: String) {}
     /** The call as a file to share: "txt" or "srt". */
     fun exportCall(id: String, format: String) {}
-    /** What sound call `id` has to save as WAV: "call" (the recording), "asr" (the recognizer's debug WAV). */
-    fun wavKinds(id: String): List<String> = emptyList()
-    /** Saves call `id`'s sound as WAV to Downloads/Hebrew Live: `kind` "call" or "asr". */
-    fun saveWav(id: String, kind: String) {}
     fun deleteCall(id: String) {}
     fun setupDone() {}
-    fun leaveCall() {}
 }
