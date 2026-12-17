@@ -85,6 +85,8 @@ class AppState {
     /** The other side's translation read to me in Russian (T-737, 16.12); the female and the male voice by name. */
     var speakRu by mutableStateOf(false)
     var voiceF by mutableStateOf("")
+    /** «google»: the phone's voice; «blue»: BlueTTS on the Mac, the microphone only (17.12). */
+    var voiceEngine by mutableStateOf("google")
     var voiceM by mutableStateOf("")
     var voiceRate by mutableStateOf("1.5")
     var voiceVolume by mutableStateOf("1.0")

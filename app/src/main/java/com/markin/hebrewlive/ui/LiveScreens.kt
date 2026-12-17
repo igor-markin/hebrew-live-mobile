@@ -318,9 +318,14 @@ fun LiveScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back:
                 val big = bigFont()
                 FlowRow(Modifier.fillMaxWidth().background(p.bar).navigationBarsPadding().heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                     itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (big) 1 else 2) {
+                    verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (big) 1 else 3) {
                     if (s == null) Btn("Готово", Modifier.weight(1f), minHeight = 56.dp) { back() }
                     else {
+                        // the Russian voice into headphones (17.12); the sign and the word say which
+                        Btn(if (state.speakRu) "🔊 Озвучка" else "🔈 Без озвучки", Modifier.weight(1f), container = p.secondaryBox,
+                            content = p.onSecondaryBox, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) {
+                            actions.setPref("speak_ru", (!state.speakRu).toString())
+                        }
                         Btn(if (s.paused) "Продолжить" else "Пауза", Modifier.weight(1f), icon = if (s.paused) Icons.Play else Icons.Pause,
                             container = p.secondaryBox, content = p.onSecondaryBox, shape = RoundedCornerShape(24.dp), minHeight = 48.dp, size = 14.sp) { actions.togglePause() }
                         Btn("Закончить", Modifier.weight(1.4f), icon = Icons.Stop, container = p.primaryBox, content = p.onPrimaryBox, size = 15.sp) { actions.stopSession() }

@@ -42,6 +42,7 @@ class Core(private val app: Application) : AppActions {
     private val ruVoice = RuVoice(app).also { v -> v.start { main.post { state.tick++ } } }
     init { CallWatch.ended = { main.post { ruVoice.hangUp() } } }
     val history = History(File(app.filesDir, "history"))
+    private val bluePlayer = BluePlayer()
     private var lastCallAccess: CallAudio.State? = null
 
     // the session
@@ -154,6 +155,8 @@ class Core(private val app: Application) : AppActions {
         state.showHebrew = prefs.getBoolean("show_hebrew", true)
         state.speakRu = prefs.getBoolean("speak_ru", false)
         state.voiceF = prefs.getString("voice_f", "") ?: ""
+        state.voiceEngine = prefs.getString("voice_engine", "google") ?: "google"
+        MacLink.setBlueVoice(state.voiceEngine == "blue")
         state.voiceM = prefs.getString("voice_m", "") ?: ""
         state.voiceRate = prefs.getString("voice_rate", "1.5") ?: "1.5"
         state.voiceVolume = prefs.getString("voice_volume", "1.0") ?: "1.0"
@@ -191,6 +194,10 @@ class Core(private val app: Application) : AppActions {
                 if (!state.speakRu) ruVoice.stop()
             }
             "voice_f" -> { prefs.edit().putString(name, value).apply(); state.voiceF = value }
+            "voice_engine" -> {
+                prefs.edit().putString(name, value).apply(); state.voiceEngine = value
+                MacLink.setBlueVoice(value == "blue")
+            }
             "voice_m" -> { prefs.edit().putString(name, value).apply(); state.voiceM = value }
             "relay_out" -> {
                 prefs.edit().putString(name, value).apply(); state.relayOut = value
@@ -380,6 +387,12 @@ class Core(private val app: Application) : AppActions {
             // the other side's final translation, read to me when «Озвучка» is on (16.12)
             if (state.speakRu && s.kind == "call")
                 ruVoice.say(line.id, line.ru, ruVoice.voiceFor(MacLink.gender, state.voiceF, state.voiceM), inCall = true)
+            // the microphone (17.12, Igor: «озвучку для режима диктофона, слушать в наушниках»): only into headphones,
+            // never the loudspeaker, which the same microphone would hear again
+            if (state.speakRu && s.kind != "call" && state.voiceEngine != "blue") {
+                if (headphones()) ruVoice.say(line.id, line.ru, ruVoice.voiceFor(MacLink.gender, state.voiceF, state.voiceM), inCall = false)
+                else if (state.note == null) { state.note = "Озвучка играет только в наушники: подключи их"; changed() }
+            }
             if (menu.update(card.id, card.hebrew, card.russian, card.at, null)) {
                 state.menu.clear()
                 state.menu.addAll(menu.list.map { MenuItemUi(it.digit, it.label, it.hebrew, it.card == menu.lastCard) })
@@ -389,6 +402,12 @@ class Core(private val app: Application) : AppActions {
                 val i = s.lines.indexOfFirst { it.id == line.id && it.side == side }
                 if (i >= 0) s.lines[i] = h else s.lines += h
             }
+        }
+
+        override fun voice(id: Int, pcm: ByteArray, rate: Int) {
+            // BlueTTS's reading (17.12): the microphone only, into headphones only
+            if (session !== s || !state.speakRu || state.voiceEngine != "blue" || s.kind == "call") return
+            if (headphones()) bluePlayer.play(pcm, rate)
         }
 
         override fun draft(line: MacLink.Line) {
@@ -504,6 +523,15 @@ class Core(private val app: Application) : AppActions {
 
     override fun toDialer() {
         sendToBack?.invoke()
+    }
+
+    /** Wired, USB or Bluetooth headphones are connected. */
+    private fun headphones(): Boolean {
+        val audio = app.getSystemService(android.media.AudioManager::class.java) ?: return false
+        val kinds = setOf(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_USB_HEADSET, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+        return audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.type in kinds }
     }
 
     override fun hangUp() {

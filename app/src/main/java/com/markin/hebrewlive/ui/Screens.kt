@@ -386,6 +386,8 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     SectionTitle("Озвучка")
     SwitchRow("Читать перевод вслух", "По-русски, слышишь только ты: в трубке или наушниках. Включается и на экране звонка",
         state.speakRu) { actions.setPref("speak_ru", it.toString()) }
+    ChoiceRow("Чей голос", "BlueTTS читает на Маке и только в режиме микрофона; в звонке — голос телефона",
+        state.voiceEngine, listOf("google" to "Голос телефона (Google)", "blue" to "BlueTTS (Мак)")) { actions.setPref("voice_engine", it) }
     val voices = remember(state.tick) { actions.ruVoices() }
     if (voices.isEmpty()) T("Русских голосов без интернета на телефоне нет: Настройки Android → Синтез речи → Google → русский",
         13.sp, LocalPalette.current.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))

@@ -58,6 +58,8 @@ object MacLink {
         fun settled(id: Int) {}
         /** What is heard now, or null while nothing is open. */
         fun input(label: String?) {}
+        /** The phrase `id` read in Russian by BlueTTS on the Mac: PCM 16-bit mono at `rate` (17.12). */
+        fun voice(id: Int, pcm: ByteArray, rate: Int) {}
     }
 
     var conn by mutableStateOf(Conn.OFF); private set
@@ -141,6 +143,22 @@ object MacLink {
         ws?.send(JSONObject().put("t", "gender").put("other", v.ifEmpty { JSONObject.NULL }).toString())
     }
 
+    /** BlueTTS reads the translation on the Mac (17.12): its stock voices for a woman and for a man. */
+    @Volatile var blueVoice = false
+        private set
+
+    fun setBlueVoice(on: Boolean) {
+        if (on == blueVoice) return
+        blueVoice = on
+        ws?.send(hello())
+    }
+
+    private fun hello(): String = JSONObject().put("t", "hello").put("device", Build.MODEL)
+        .put("mode", if (source == Source.CALL) "call" else "meeting")
+        .put("other_gender", otherGender.ifEmpty { JSONObject.NULL })
+        .put("voice", if (blueVoice) JSONObject().put("f", "emma").put("m", "adam") else JSONObject())
+        .toString()
+
     private fun connect(g: Int) {
         val u = url(appContext)
         if (u.isBlank()) { ui { conn = Conn.OFFLINE; detail = "Не задан адрес Мака" }; nextTry = SystemClock.elapsedRealtime() + RETRY_MS; return }
@@ -151,9 +169,7 @@ object MacLink {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (g != gen) return webSocket.cancel()
                 lastHeard = SystemClock.elapsedRealtime()
-                webSocket.send(JSONObject().put("t", "hello").put("device", Build.MODEL)
-                    .put("mode", if (source == Source.CALL) "call" else "meeting")
-                    .put("other_gender", otherGender.ifEmpty { JSONObject.NULL }).toString())
+                webSocket.send(hello())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -192,6 +208,10 @@ object MacLink {
                             if (at >= 0) lines[at] = line else insert(line)
                             sink?.final(line)
                         }
+                    }
+                    "voice" -> {
+                        val pcm = runCatching { android.util.Base64.decode(d.optString("pcm"), android.util.Base64.DEFAULT) }.getOrNull()
+                        if (pcm != null) sink?.voice(d.optInt("id"), pcm, d.optInt("sr", 16000))
                     }
                     "gender" -> if (d.optBoolean("auto")) {
                         val v = d.optString("other").takeIf { it == "f" || it == "m" } ?: ""
