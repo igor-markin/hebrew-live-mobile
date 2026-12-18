@@ -19,7 +19,8 @@ import android.speech.tts.UtteranceProgressListener
  * Speed (Igor 16.12, call 15:01: the voice read 11 characters a second and fell 17.7 s behind by the 10th phrase): the
  * phrases wait in our own queue; each is read at the chosen rate, faster when it waited [CATCH_S], and skipped when it
  * waited [SKIP_S] and a newer one is waiting. In a call it plays as accessibility speech (0.53.1, Igor 18.12 13:33:
- * «собеседник не глушится, я слышу его громче озвучки»): a stream of its own, not the call's volume.
+ * «собеседник не глушится, я слышу его громче озвучки»): a stream of its own, not the call's volume. While it
+ * speaks the call is [DUCK] as loud (0.53.2, Igor 13:38: «не стало тише у собеседника»), back after the last phrase.
  */
 class RuVoice(private val context: Context) {
     @Volatile private var tts: TextToSpeech? = null
@@ -43,6 +44,8 @@ class RuVoice(private val context: Context) {
         }
     }
     @Volatile private var speakingInCall = false
+    /** The call's volume before the voice made it quieter; null while it is not. */
+    private var callVolume: Int? = null
     /** Telecom said the call is gone; until the next session nothing more is read to it. */
     @Volatile private var callGone = false
 
@@ -114,7 +117,7 @@ class RuVoice(private val context: Context) {
     private fun next() {
         val t = tts ?: return
         while (true) {
-            val item = queue.removeFirstOrNull() ?: run { busy = false; return }
+            val item = queue.removeFirstOrNull() ?: run { busy = false; louder(); return }
             val waited = (SystemClock.elapsedRealtime() - item.at) / 1000.0
             val m = mix
             val (skip, rate) = plan(waited, queue.size, m.rate)
@@ -124,6 +127,7 @@ class RuVoice(private val context: Context) {
             }
             speakingInCall = item.inCall
             busy = true
+            if (item.inCall) quieter()
             item.voice?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
             t.setAudioAttributes(attributes(item.inCall))
             t.setSpeechRate(rate)
@@ -133,6 +137,27 @@ class RuVoice(private val context: Context) {
             t.speak(item.text, TextToSpeech.QUEUE_ADD, params, "card-${item.id}")
             return
         }
+    }
+
+    /** The call [DUCK] as loud while the voice speaks; never below the lowest step. */
+    private fun quieter() {
+        if (callVolume != null) return
+        runCatching {
+            val was = audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+            val to = (was * DUCK).toInt().coerceAtLeast(1)
+            if (to < was) {
+                audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, to, 0)
+                callVolume = was
+                Trace.event("ru_voice_duck", "from" to was, "to" to to, "now" to audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL))
+            }
+        }.onFailure { Trace.event("ru_voice_duck", "error" to it.toString()) }
+    }
+
+    private fun louder() {
+        val was = callVolume ?: return
+        callVolume = null
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, was, 0) }
+        Trace.event("ru_voice_duck", "back" to was, "now" to runCatching { audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL) }.getOrNull())
     }
 
     /** Where Android sends the voice now (the journal: the earpiece, a headset or the loudspeaker). */
@@ -152,7 +177,7 @@ class RuVoice(private val context: Context) {
     }
 
     fun stop() {
-        synchronized(queue) { queue.clear(); busy = false }
+        synchronized(queue) { queue.clear(); busy = false; louder() }
         tts?.stop()
     }
 
@@ -160,6 +185,8 @@ class RuVoice(private val context: Context) {
 
     companion object {
         const val SAMPLE = "Здравствуйте. Вас слушают, говорите, пожалуйста."
+        /** How loud the call is while the voice speaks. */
+        const val DUCK = 0.5f
         private const val OTHER = "[другой язык]"
 
         /** A phone or VoIP call holds the audio: the voice may speak to its earpiece. */
