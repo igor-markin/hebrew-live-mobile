@@ -18,7 +18,8 @@ import android.speech.tts.UtteranceProgressListener
  *
  * Speed (Igor 16.12, call 15:01: the voice read 11 characters a second and fell 17.7 s behind by the 10th phrase): the
  * phrases wait in our own queue; each is read at the chosen rate, faster when it waited [CATCH_S], and skipped when it
- * waited [SKIP_S] and a newer one is waiting. In a call it plays as the call's own sound, at the chosen volume.
+ * waited [SKIP_S] and a newer one is waiting. In a call it plays as accessibility speech (0.53.1, Igor 18.12 13:33:
+ * «собеседник не глушится, я слышу его громче озвучки»): a stream of its own, not the call's volume.
  */
 class RuVoice(private val context: Context) {
     @Volatile private var tts: TextToSpeech? = null
@@ -127,12 +128,18 @@ class RuVoice(private val context: Context) {
             t.setAudioAttributes(attributes(item.inCall))
             t.setSpeechRate(rate)
             Trace.event("ru_voice_plan", "id" to item.id, "waited_s" to waited, "rate" to rate, "volume" to m.volume,
-                "newer" to queue.size)
+                "newer" to queue.size, "to" to devices(item.inCall))
             val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, m.volume) }
             t.speak(item.text, TextToSpeech.QUEUE_ADD, params, "card-${item.id}")
             return
         }
     }
+
+    /** Where Android sends the voice now (the journal: the earpiece, a headset or the loudspeaker). */
+    private fun devices(inCall: Boolean): String = runCatching {
+        audio.getAudioDevicesForAttributes(attributes(inCall)).joinToString(",") { it.type.toString() } +
+            " · vol ${audio.getStreamVolume(AudioManager.STREAM_ACCESSIBILITY)}/${audio.getStreamMaxVolume(AudioManager.STREAM_ACCESSIBILITY)}"
+    }.getOrElse { "? $it" }
 
     /** Plays a sample in `voice` now (▶ in the settings). */
     fun hear(voice: String?) {
@@ -172,9 +179,12 @@ class RuVoice(private val context: Context) {
             else -> false to rate
         }
 
-        /** In a call the voice plays as the call's own sound (to the earpiece or headset), outside a call as media. */
+        /**
+         * In a call the voice plays as accessibility speech, with a volume of its own (0.53.1; the call's own sound
+         * shared the call's volume and was drowned by the other side), outside a call as media.
+         */
         fun attributes(inCall: Boolean): AudioAttributes = AudioAttributes.Builder()
-            .setUsage(if (inCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
+            .setUsage(if (inCall) AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY else AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
         /** What is read of a translation: without «[другой язык]»; null when nothing is left to say. */

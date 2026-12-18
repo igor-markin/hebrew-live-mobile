@@ -17,7 +17,7 @@ class RuVoiceTest {
     }
 
     @Test fun inACallTheVoiceGoesWhereTheCallIsHeard() {
-        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, RuVoice.attributes(true).usage)
+        assertEquals(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY, RuVoice.attributes(true).usage)
         assertEquals(AudioAttributes.USAGE_MEDIA, RuVoice.attributes(false).usage)
     }
 
