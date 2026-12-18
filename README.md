@@ -1,7 +1,10 @@
-# Hebrew Live for Android (trial build)
+# Tirgum Live for Android (trial build)
 
-Hebrew Live translates Hebrew speech into Russian text. It handles phone calls and conversations nearby. Everything
-runs on the owner's own devices, a phone and a Mac, with no cloud. Since 0.37.0 the phone is only a client:
+The phone app of [Tirgum Live](https://github.com/igor-markin/tirgum-live): live Hebrew-to-Russian text for phone calls and conversations nearby. Everything runs on the owner's own devices, a phone and a Mac, with no cloud. Inside the app it is still called Hebrew Live.
+
+<!-- DEMO: put the 60–90 s live call video here when it is recorded -->
+
+Up to 0.37.0 the phone recognized and translated by itself, with Mozilla's compact Bergamot as the translator: 0.13–0.46 s per phrase, and the final phrase on screen 0.7–2.1 s after the speaker stopped, measured on real calls. Bergamot got the meaning right in 65 of 100 Common Voice phrases. Since 0.37.0 the phone is only a client, and the Mac's larger models do the work (87 of 100 for the 1.8B model, see Tirgum Live):
 
 - it captures the audio (the other side of a phone call, or the microphone);
 - it sends the audio to the Tirgum core server on the owner's Mac over Tailscale;
