@@ -172,7 +172,7 @@ private fun Meters(on: Boolean) {
 private fun Bar(title: String, level: Double, peak: Double, clip: Double) {
     val p = LocalPalette.current
     val (word, color) = when {
-        clip > 0.05 || peak > -0.5 -> "⛔ перегруз" to BAD
+        clip > 0.05 || peak > -0.1 -> "⛔ перегруз" to BAD     // the gain's limiter stops at 0.97 (-0.26 dB): that is not overload
         level < -50 -> "▿ тихо" to WARN
         level > -12 -> "▵ громко" to WARN
         else -> "✓ норма" to GOOD

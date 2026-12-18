@@ -86,7 +86,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
         var seenStart by rememberSaveable { mutableStateOf(state.session?.startMs) }
         LaunchedEffect(state.session?.startMs) {
             val at = state.session?.startMs
-            if (at != null && at != seenStart && top != "live" && top != "menu") go("live")
+            if (at != null && at != seenStart && top != "live" && top != "menu" && top != "lab") go("live")   // the sound lab keeps its own screen
             seenStart = at
         }
         val p = LocalPalette.current
