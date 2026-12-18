@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Only for downloading the translation model once (ModelStore). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- the sound lab: a Bluetooth headset's microphone (AudioManager.setCommunicationDevice) -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The service that waits for calls and keeps a session going with the app closed. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />

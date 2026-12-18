@@ -18,8 +18,8 @@ android {
         applicationId = "com.markin.hebrewlive"
         minSdk = 33
         targetSdk = 36
-        versionCode = 149
-        versionName = "0.49.0-pixel"
+        versionCode = 152
+        versionName = "0.52.0-pixel"
         // the phone is arm64
         ndk { abiFilters += listOf("arm64-v8a") }
         manifestPlaceholders["appLabel"] = "Tirgum"
