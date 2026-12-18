@@ -31,14 +31,19 @@ class RuVoice(private val context: Context) {
     @Volatile var mix = Mix()
     private class Item(val id: Int, val text: String, val voice: String?, val inCall: Boolean, val at: Long)
     private val queue = ArrayDeque<Item>()
-    private var busy = false
+    /**
+     * Phrases handed to the engine and not yet read. Up to [AHEAD]: the next phrase waits inside the engine while this
+     * one is read, so it follows with no gap (0.53.6, Igor 18.12 13:49: «не делай паузы после чтения блока, если
+     * следующий блок уже готов»; the call of 13:46 had 0.31 s between a phrase's end and the next one's start).
+     */
+    private var inEngine = 0
     private val audio = context.getSystemService(AudioManager::class.java)
     /**
      * The call ended: silence at once. On 16.12 (15:11) the call was dropped and a phrase that came 3.7 s later was
      * read on the loudspeaker, because the session ends only when Android's audio mode leaves the call.
      */
     private val onMode = AudioManager.OnModeChangedListener { mode ->
-        if (!inCall(mode) && synchronized(queue) { busy || queue.isNotEmpty() } && speakingInCall) {
+        if (!inCall(mode) && synchronized(queue) { inEngine > 0 || queue.isNotEmpty() } && speakingInCall) {
             Trace.event("ru_voice_hangup", "mode" to mode); stop()
         }
     }
@@ -106,19 +111,19 @@ class RuVoice(private val context: Context) {
         synchronized(said) { if (!said.add(id)) return }
         synchronized(queue) {
             queue.addLast(Item(id, text, voice, inCall, SystemClock.elapsedRealtime()))
-            if (!busy) next()
+            next()
         }
     }
 
     private fun ended(id: String) {
-        if (id.startsWith("card-")) synchronized(queue) { busy = false; next() }
+        if (id.startsWith("card-")) synchronized(queue) { inEngine = (inEngine - 1).coerceAtLeast(0); next() }
     }
 
     /** Reads the next phrase that is still worth reading; the call's volume comes back when none is left. */
     private fun next() {
         val t = tts ?: return
-        while (true) {
-            val item = queue.removeFirstOrNull() ?: run { busy = false; speaking(false); return }
+        while (inEngine < AHEAD) {
+            val item = queue.removeFirstOrNull() ?: run { if (inEngine == 0) speaking(false); return }
             val waited = (SystemClock.elapsedRealtime() - item.at) / 1000.0
             val m = mix
             val (skip, rate) = plan(waited, queue.size, m.rate)
@@ -127,18 +132,19 @@ class RuVoice(private val context: Context) {
                 Trace.event("ru_voice_skip", "id" to item.id, "why" to "no call", "mode" to audio.mode); continue
             }
             speakingInCall = item.inCall
-            busy = true
             speaking(item.inCall)
-            item.voice?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
-            t.setAudioAttributes(attributes(item.inCall))
+            // the voice and the route only when they change: each set costs the engine time
+            item.voice?.takeIf { it != t.voice?.name }?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
+            if (lastInCall != item.inCall) { t.setAudioAttributes(attributes(item.inCall)); lastInCall = item.inCall }
             t.setSpeechRate(rate)
             Trace.event("ru_voice_plan", "id" to item.id, "waited_s" to waited, "rate" to rate, "volume" to m.volume,
                 "newer" to queue.size, "to" to devices(item.inCall))
             val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, m.volume) }
             t.speak(item.text, TextToSpeech.QUEUE_ADD, params, "card-${item.id}")
-            return
+            inEngine++
         }
     }
+    private var lastInCall: Boolean? = null
 
     /** Where Android sends the voice now (the journal: the earpiece, a headset or the loudspeaker). */
     private fun devices(inCall: Boolean): String = runCatching {
@@ -150,14 +156,14 @@ class RuVoice(private val context: Context) {
     fun hear(voice: String?) {
         val t = tts ?: return
         voice?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
-        t.setAudioAttributes(attributes(false))
+        t.setAudioAttributes(attributes(false)); lastInCall = false
         t.setSpeechRate(mix.rate)
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, mix.volume) }
         t.speak(SAMPLE, TextToSpeech.QUEUE_FLUSH, params, "sample")
     }
 
     fun stop() {
-        synchronized(queue) { queue.clear(); busy = false; speaking(false) }
+        synchronized(queue) { queue.clear(); inEngine = 0; speaking(false) }
         tts?.stop()
     }
 
@@ -165,6 +171,8 @@ class RuVoice(private val context: Context) {
 
     companion object {
         const val SAMPLE = "Здравствуйте. Вас слушают, говорите, пожалуйста."
+        /** Phrases in the engine at once: the one read now and the next. */
+        const val AHEAD = 2
         private const val OTHER = "[другой язык]"
 
         /** A phone or VoIP call holds the audio: the voice may speak to its earpiece. */

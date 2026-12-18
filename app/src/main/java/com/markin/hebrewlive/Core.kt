@@ -49,7 +49,9 @@ class Core(private val app: Application) : AppActions {
         } }
     }
     init {
-        CallWatch.ended = { main.post { ruVoice.hangUp() } }
+        // Telecom has no call left: the session ends too (0.53.5, 18.12 13:47: with the other side through the app the audio
+        // mode stayed MODE_CALL_REDIRECT after the call, so the mode alone never said the call was over)
+        CallWatch.ended = { main.post { ruVoice.hangUp(); if (session?.kind == "call") callEnded() } }
         CallWatch.changed = { main.post { callsChanged() } }
     }
     val history = History(File(app.filesDir, "history"))
@@ -571,7 +573,9 @@ class Core(private val app: Application) : AppActions {
 
     override fun hangUp() {
         val ok = runCatching { CallWatch.hangUp() }.onFailure { Trace.error("hang_up", it) }.getOrDefault(false)
-        Trace.event("hang_up", "ok" to ok, "watch_bound" to CallWatch.bound)
+        Trace.event("hang_up", "ok" to ok, "watch_bound" to CallWatch.bound, "audio_mode" to audio.mode)
+        // no call left to end, only our session (the call ended already): end the session, no error
+        if (!ok && session?.kind == "call" && !CallWatch.live) { stopSession(); return }
         if (!ok) { state.note = "Не получилось завершить звонок отсюда. Заверши его на звонилке"; changed() }
     }
 
@@ -725,7 +729,7 @@ class Core(private val app: Application) : AppActions {
         /** Switches kept in the app's preferences, not in LiveSettings. */
         val PREF_KNOBS = setOf("me_chosen")
         /** How loud the other side through the app is while the voice reads. */
-        const val RELAY_DUCK = 0.3f
+        const val RELAY_DUCK = 0.2f   // 0.3 until 0.53.5 (Igor 18.12 13:48: «тише на 30 % ещё»)
         fun mb(bytes: Long) = String.format(Locale("ru"), "%.0f МБ", bytes / 1e6)
         fun clock(seconds: Double): String {
             val s = seconds.toLong().coerceAtLeast(0)
