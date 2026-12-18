@@ -153,6 +153,9 @@ object MacLink {
         ws?.send(hello())
     }
 
+    /** A frame from the sound lab ([SoundLab]); dropped while the Mac is not connected (the next hello sends it again). */
+    fun send(d: JSONObject) { ws?.send(d.toString()) }
+
     private fun hello(): String = JSONObject().put("t", "hello").put("device", Build.MODEL)
         .put("mode", if (source == Source.CALL) "call" else "meeting")
         .put("other_gender", otherGender.ifEmpty { JSONObject.NULL })
@@ -170,12 +173,14 @@ object MacLink {
                 if (g != gen) return webSocket.cancel()
                 lastHeard = SystemClock.elapsedRealtime()
                 webSocket.send(hello())
+                if (SoundLab.active && source == Source.MIC) webSocket.send(SoundLab.config.macFrame().toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (g != gen) return
                 lastHeard = SystemClock.elapsedRealtime()
                 val d = runCatching { JSONObject(text) }.getOrNull() ?: return
+                if (SoundLab.active) when (d.optString("t")) { "lab", "card", "final" -> ui { SoundLab.onMac(d) } }
                 when (d.optString("t")) {
                     "ready" -> { online = true; ui { conn = Conn.ONLINE; detail = "" }; Trace.event("mac_online", "mt" to d.optString("mt_device")) }
                     "loading" -> ui { detail = "Мак загружает модели" }
@@ -252,7 +257,10 @@ object MacLink {
     @SuppressLint("MissingPermission")
     private fun open(): AudioInput? = when (source) {
         Source.CALL -> App.core.calls.open().also { if (it == null) ui { detail = "Звук звонка не открылся: ${App.core.calls.lastError}" } }
-        Source.MIC -> MicInput(appContext.getSystemService(AudioManager::class.java)).takeIf { it.ok }
+        Source.MIC -> appContext.getSystemService(AudioManager::class.java).let { am ->
+            if (SoundLab.active) SoundLab.open(appContext, am)
+            else (if (LiveSettings.micArray) MultiMicInput.open(appContext, am) else null) ?: MicInput(am).takeIf { it.ok }
+        }
     }
 
     private fun loop(g: Int) {
@@ -273,6 +281,9 @@ object MacLink {
                 if (online && now - lastPing > 2000) {
                     lastPing = now; ws?.send(JSONObject().put("t", "ping").put("c", System.currentTimeMillis()).toString())
                 }
+                if (inp != null && SoundLab.active && SoundLab.takeReopen()) {
+                    inp.close(); inp = null
+                }
                 if (inp == null) {
                     inp = open()
                     val label = inp?.label
@@ -282,13 +293,17 @@ object MacLink {
                 val n = inp.read(chunk)
                 if (n < 0) { inp.close(); inp = null; ui { if (g == gen) { input = null; sink?.input(null) } }; continue }
                 if (n == 0) continue
+                val lab = SoundLab.active && source == Source.MIC
+                if (lab) SoundLab.meter(chunk, n)
                 if (paused) continue
                 if (!online) { val s = n.toDouble() / AudioInput.RATE; ui { droppedS += s }; continue }   // thrown away, never queued
-                if (source == Source.MIC && LiveSettings.micGain) {
+                val g = if (lab) SoundLab.gain() else if (source == Source.MIC && LiveSettings.micGain) gain else null
+                if (g != null) {
                     for (i in 0 until n) floats[i] = chunk[i] / 32768f
-                    gain.process(floats, n)
+                    g.process(floats, n)
                     for (i in 0 until n) chunk[i] = (floats[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
                 }
+                if (lab) SoundLab.tap(chunk, n)
                 bytes.clear(); for (i in 0 until n) bytes.putShort(chunk[i])
                 ws?.send(bytes.array().toByteString(0, n * 2))
             }

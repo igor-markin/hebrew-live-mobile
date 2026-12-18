@@ -151,6 +151,8 @@ fun MacScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back: 
                     }
                 }
                 T("На звонке перевод включается сам, если включён автозапуск.", 13.sp, p.muted, line = 18.sp)
+                Btn("🎚 Звуковая лаборатория", Modifier.fillMaxWidth(), minHeight = 48.dp, container = p.secondaryBox,
+                    content = p.onSecondaryBox) { MacLink.setUrl(context, url); go("lab") }
                 OtherGenderPicker(actions)
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

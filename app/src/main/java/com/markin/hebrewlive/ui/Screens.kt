@@ -96,6 +96,7 @@ fun HebrewLiveApp(state: AppState, actions: AppActions, start: String = "home") 
                 top == "live" -> LiveScreen(state, actions, ::go, ::back)
                 top == "menu" -> MenuScreen(state, actions, ::back)
                 top == "mac" -> MacScreen(state, actions, ::go, ::back)
+                top == "lab" -> LabScreen(state, actions, ::back)
                 top == "history" -> HistoryScreen(state, actions, ::go)
                 top.startsWith("call:") -> CallScreen(state, actions, top.removePrefix("call:"), ::back)
                 top == "settings" -> SettingsScreen(state, actions, ::go)
@@ -425,6 +426,14 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     SectionTitle("Микрофон")
     SwitchRow("Усиливать микрофон", "+20 дБ для тихого зала, громкое не искажается", actions.knob("mic_gain") == "true") {
         actions.setKnob("mic_gain", it.toString())
+    }
+    SwitchRow("Три микрофона (проба)", "Пишет верхний, нижний и у камеры раздельно и сводит в один; включится со следующей записи",
+        actions.knob("mic_array") == "true") {
+        actions.setKnob("mic_array", it.toString())
+    }
+    SwitchRow("Направленный микрофон (проба)", "Android слушает в сторону камеры, как зум в видео; с одним микрофоном, включится со следующей записи",
+        actions.knob("mic_zoom") == "true") {
+        actions.setKnob("mic_zoom", it.toString())
     }
 }
 
