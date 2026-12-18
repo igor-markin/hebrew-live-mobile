@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Follows phone calls without any screen of its own, so that the app's keypad and «Нажать» send a real DTMF tone into the
- * call and «Завершить» ends it.
+ * call, «Завершить» ends it and «Ответить с Тиргум» answers a ringing one (0.53.0); [changed] tells Core of each step.
  * Telecom binds it only while the app holds the MANAGE_ONGOING_CALLS app op, which the app's own shell process grants
  * ([CallAudio.allowCallControl]). Without it [dtmf] answers false and the key goes to the dialer as before.
  */
@@ -53,20 +53,32 @@ class CallWatch : InCallService() {
     override fun onCallAdded(call: Call) {
         runCatching {
             followed += call
+            call.registerCallback(steps)
             Trace.event("call_watch", "added" to stateName(call))
+            changed?.invoke()
         }.onFailure { Trace.error("call_watch", it) }
     }
 
     override fun onCallRemoved(call: Call) {
         runCatching {
+            call.unregisterCallback(steps)
             followed -= call
             if (followed.isEmpty()) ended?.invoke()
+            changed?.invoke()
+        }
+    }
+
+    private val steps = object : Call.Callback() {
+        override fun onStateChanged(call: Call, state: Int) {
+            runCatching { Trace.event("call_watch", "state" to stateName(call)); changed?.invoke() }
         }
     }
 
     companion object {
         /** No phone call is left: Core silences the Russian voice at once (16.12: it went on on the loudspeaker). */
         @Volatile var ended: (() -> Unit)? = null
+        /** A call was added, changed its state or was removed (on the main thread). */
+        @Volatile var changed: (() -> Unit)? = null
         @Volatile var bound = false
             private set
         @Volatile private var instance: CallWatch? = null
@@ -98,6 +110,21 @@ class CallWatch : InCallService() {
 
         /** The call that is talking now, if Telecom has given us one. */
         val active: Call? get() = followed.firstOrNull { stateOf(it) == Call.STATE_ACTIVE }
+
+        /** An incoming call that rings now (not one waiting behind a call that is talking). */
+        val ringing: Boolean get() = followed.any { stateOf(it) == Call.STATE_RINGING } && active == null
+
+        /** A call that is dialing, connecting, talking or on hold. */
+        val live: Boolean get() = followed.any { stateOf(it) in LIVE }
+        private val LIVE = setOf(Call.STATE_ACTIVE, Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_HOLDING,
+            Call.STATE_PULLING_CALL, Call.STATE_SELECT_PHONE_ACCOUNT, Call.STATE_NEW)
+
+        /** Answers the ringing call, sound only; false when Telecom has given us none. */
+        fun answer(): Boolean {
+            val c = followed.firstOrNull { stateOf(it) == Call.STATE_RINGING } ?: return false
+            c.answer(android.telecom.VideoProfile.STATE_AUDIO_ONLY)
+            return true
+        }
 
         /**
          * The other side as the phone knows it (10.12, Igor: «вместо собеседник пиши имя из контактов если записано или

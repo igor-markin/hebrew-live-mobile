@@ -6,32 +6,19 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import java.io.BufferedOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.sqrt
 
 /**
- * Trial of 17.12 (Igor: «писать с трёх микрофонов»): the Pixel's built-in microphones as three separate channels at
- * 48 kHz (channel index mask 0x7: the phone's audio policy lists 0x80000007 for "microphones"), mixed to one 16 kHz
- * channel for the Mac. Each channel also goes to a local 3-channel WAV (files/mics, never sent anywhere) to compare
- * the microphones and a beamformer later. [open] gives null when the phone refuses three channels; the caller then
- * takes the usual [MicInput].
- *
- * The sound lab (18.12) also takes one channel alone, or the three [ALIGNED]: each later channel is shifted by its
- * delay to the first (cross-correlation over ±[MAX_LAG] frames of loud blocks), then they are averaged.
+ * The sound lab's microphones (18.12; the trial switch «Три микрофона» of 17.12 is gone since 0.53.0): the Pixel's
+ * built-in microphones as three separate channels at 48 kHz (channel index mask 0x7: the phone's audio policy lists
+ * 0x80000007 for "microphones"), to 16 kHz for the Mac: one channel alone, the plain [MIX], or the three [ALIGNED]: each
+ * later channel is shifted by its delay to the first (cross-correlation over ±[MAX_LAG] frames of loud blocks), then they
+ * are averaged. [open] gives null when the phone refuses three channels.
  */
 @SuppressLint("MissingPermission")
 class MultiMicInput private constructor(
     private val record: AudioRecord,
     val sourceName: String,
-    private val wavFile: File?,
     private val pick: Int,
     private val onLags: ((String) -> Unit)?,
 ) : AudioInput {
@@ -42,17 +29,12 @@ class MultiMicInput private constructor(
     private var hist = ShortArray(0)            // the last 2·MAX_LAG frames before this block, all channels
     private var ext = ShortArray(0)
 
-    private val wav = wavFile?.let { BufferedOutputStream(FileOutputStream(it), 1 shl 16) }
-    private var wavBytes = 0L
     private var buf = ShortArray(0)
-    private var bytes = ByteArray(0)
     private var closed = false
 
     init {
-        wav?.write(header(0))
         record.startRecording()
-        Trace.event("mic_array_open", "source" to sourceName, "channels" to record.channelCount, "rate" to record.sampleRate,
-            "wav" to wavFile?.name)
+        Trace.event("mic_array_open", "source" to sourceName, "channels" to record.channelCount, "rate" to record.sampleRate)
     }
 
     override fun read(out: ShortArray): Int {
@@ -65,7 +47,6 @@ class MultiMicInput private constructor(
             got += n
         }
         val whole = got / (CHANNELS * FACTOR)
-        save(got)
         when (pick) {
             MIX -> out.indices.forEach { if (it < whole) out[it] = mix(buf, it) }
             ALIGNED -> aligned(out, whole)
@@ -115,23 +96,12 @@ class MultiMicInput private constructor(
         if (changed) onLags?.invoke((1 until CHANNELS).joinToString(" · ") { "мик ${it + 1}: ${"%+.2f".format(lag[it] * 1000.0 / RATE)} мс" })
     }
 
-    private fun save(samples: Int) {
-        val w = wav ?: return
-        if (bytes.size != samples * 2) bytes = ByteArray(samples * 2)
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(buf, 0, samples)
-        try { w.write(bytes, 0, samples * 2); wavBytes += samples * 2 } catch (_: Throwable) {}
-    }
-
     override fun close() {
         if (closed) return
         closed = true
         try { record.stop() } catch (_: Throwable) {}
         record.release()
-        try {
-            wav?.close()
-            wavFile?.let { RandomAccessFile(it, "rw").use { f -> f.seek(0); f.write(header(wavBytes)) } }
-        } catch (_: Throwable) {}
-        Trace.event("mic_array_close", "wav_s" to wavBytes / (2.0 * CHANNELS * RATE))
+        Trace.event("mic_array_close")
     }
 
     companion object {
@@ -158,14 +128,7 @@ class MultiMicInput private constructor(
             return (s / (FACTOR * CHANNELS)).toShort()
         }
 
-        fun header(dataBytes: Long): ByteArray = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray()); putInt((36 + dataBytes).toInt()); put("WAVE".toByteArray())
-            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(CHANNELS.toShort()); putInt(RATE)
-            putInt(RATE * CHANNELS * 2); putShort((CHANNELS * 2).toShort()); putShort(16)
-            put("data".toByteArray()); putInt(dataBytes.toInt())
-        }.array()
-
-        fun open(context: Context, am: AudioManager, pick: Int = MIX, keepWav: Boolean = true,
+        fun open(context: Context, am: AudioManager, pick: Int = MIX,
                  onLags: ((String) -> Unit)? = null): MultiMicInput? {
             val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE)
                 .setChannelIndexMask(0x7).build()
@@ -187,9 +150,7 @@ class MultiMicInput private constructor(
                     Trace.event("mic_array_refused", "source" to name, "channels" to r.channelCount, "rate" to r.sampleRate)
                     r.release(); continue
                 }
-                val dir = if (keepWav) context.getExternalFilesDir("mics") else null
-                val file = dir?.let { File(it, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "-3ch.wav") }
-                return MultiMicInput(r, name, file, pick, onLags)
+                return MultiMicInput(r, name, pick, onLags)
             }
             return null
         }

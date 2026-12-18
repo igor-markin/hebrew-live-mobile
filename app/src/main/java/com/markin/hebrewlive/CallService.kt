@@ -15,9 +15,10 @@ import android.os.Looper
 import android.provider.Settings
 
 /**
- * Waits for phone calls while autostart is on, and keeps the process alive during a
- * session. A call is seen by the audio mode (MODE_IN_CALL), which needs no permission; its audio comes through
- * the shell process Shizuku starts for the app (CallAudioService), so the app itself does not record during a call. The panel over the dialer ([Overlay]) lives here.
+ * Waits for phone calls, and keeps the process alive during a session. A ringing call ([CallWatch]) gets the floating
+ * «Ответить с Тиргум», a call answered as usual or dialed gets «Перевести» ([Overlay], 0.53.0); a call is translated only
+ * through them. A call is seen by the audio mode (MODE_IN_CALL), which needs no permission; its audio comes through
+ * the shell process Shizuku starts for the app (CallAudioService), so the app itself does not record during a call.
  */
 class CallService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -27,7 +28,7 @@ class CallService : Service() {
     private var mic = false
     private val listener = AudioManager.OnModeChangedListener { mode -> onMode(mode) }
     private val refresh: () -> Unit = { refresh() }
-    private val endLater = Runnable { if (!inCall(audio.mode)) core.callEnded() }
+    private val endLater = Runnable { if (!inCall(audio.mode) && !CallWatch.ringing) core.callEnded() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,6 +43,11 @@ class CallService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // the notification's buttons, for a locked phone, where the floating one is not drawn
+        when (intent?.action) {
+            ACTION_ANSWER -> { core.answerWithTirgum(); return START_STICKY }
+            ACTION_TRANSLATE -> { core.translateCall(); return START_STICKY }
+        }
         if (intent?.action == ACTION_SAVE_LOG) {
             // from the notification: the journal goes to Downloads, the service goes on as it was
             core.saveLog()
@@ -67,12 +73,10 @@ class CallService : Service() {
     }
 
     private fun onMode(mode: Int) {
-        // 0.26.0 (T-497): a VoIP call (WhatsApp, Telegram) — what the shell can capture of it, once a call
-        if (mode == android.media.AudioManager.MODE_IN_COMMUNICATION) core.voipSeen()
         if (inCall(mode)) {
             main.removeCallbacks(endLater)
-            if (core.autostart || core.sessionKind == "call") core.callStarted()
-        } else if (core.sessionKind == "call") {
+            core.callAudio()
+        } else if (core.sessionKind == "call" || core.wanted) {
             // the mode may flicker while a call is put on hold or the route changes: a call ends after a moment
             main.removeCallbacks(endLater)
             main.postDelayed(endLater, 1500)
@@ -81,10 +85,13 @@ class CallService : Service() {
 
     private fun refresh() {
         val s = core.state.session
-        val show = s?.kind == "call" && core.state.overlayOn && Settings.canDrawOverlays(this) && !core.activityVisible
-        if (show) overlay.show() else overlay.hide()
+        val draw = Settings.canDrawOverlays(this)
+        when {
+            core.state.offer != null && draw -> overlay.show(core.state.offer)
+            s?.kind == "call" && core.state.overlayOn && draw && !core.activityVisible -> overlay.show(null)
+            else -> overlay.hide()
+        }
         getSystemService(NotificationManager::class.java).notify(ID, notification())
-        if (s == null && !core.autostart) stopSelf()
     }
 
     private fun channel() {
@@ -101,11 +108,16 @@ class CallService : Service() {
             putExtra(MainActivity.EXTRA_SCREEN, if (core.state.session != null) "live" else "home")
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val s = core.state.session
+        val offer = core.state.offer
         val text = when {
             s?.kind == "call" -> "Перевожу звонок"
             s?.kind == "mic" -> "Перевожу с микрофона"
-            else -> "Жду звонка: перевод включится сам"
+            offer == com.markin.hebrewlive.ui.Offer.ANSWER -> "Звонок: ответь с Тиргум, чтобы переводить"
+            offer == com.markin.hebrewlive.ui.Offer.START -> "Звонок без перевода"
+            else -> "Жду звонка: «Ответить с Тиргум» включит перевод"
         }
+        fun action(what: String) = PendingIntent.getService(this, what.hashCode(), Intent(this, CallService::class.java).setAction(what),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val saveLog = PendingIntent.getService(this, 1, Intent(this, CallService::class.java).setAction(ACTION_SAVE_LOG),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, CHANNEL)
@@ -114,8 +126,12 @@ class CallService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .apply {
-                // not during a session
-                if (s == null) addAction(Notification.Action.Builder(null, "Сохранить журнал", saveLog).build())
+                when (offer) {
+                    com.markin.hebrewlive.ui.Offer.ANSWER -> addAction(Notification.Action.Builder(null, "Ответить с Тиргум", action(ACTION_ANSWER)).build())
+                    com.markin.hebrewlive.ui.Offer.START -> addAction(Notification.Action.Builder(null, "Перевести", action(ACTION_TRANSLATE)).build())
+                    // not during a session
+                    null -> if (s == null) addAction(Notification.Action.Builder(null, "Сохранить журнал", saveLog).build())
+                }
             }
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -136,17 +152,17 @@ class CallService : Service() {
         private const val CHANNEL = "service"
         private const val EXTRA_MIC = "mic"
         private const val ACTION_SAVE_LOG = "save_log"
+        private const val ACTION_ANSWER = "answer"
+        private const val ACTION_TRANSLATE = "translate"
 
-        /** Runs the service when autostart is on or a session goes on, else stops it. */
+        /** Runs the service: it always waits for calls, for the floating buttons. */
         fun update(context: Context, mic: Boolean = false) {
-            val core = App.core
-            val need = core.autostart || core.sessionKind != null || mic
             val intent = Intent(context, CallService::class.java).putExtra(EXTRA_MIC, mic)
             try {
-                if (need) context.startForegroundService(intent) else context.stopService(intent)
+                context.startForegroundService(intent)
             } catch (e: Throwable) {
                 // Android refuses a service started from the background: it starts with the app next time
-                Trace.error("call_service_start", e, "need" to need)
+                Trace.error("call_service_start", e)
             }
         }
     }

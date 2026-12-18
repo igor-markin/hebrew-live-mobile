@@ -275,7 +275,7 @@ object SoundLab {
         val input: AudioInput? = when (c.src) {
             Src.CH0, Src.CH1, Src.CH2, Src.ARRAY_MIX, Src.ARRAY_ALIGNED -> MultiMicInput.open(context, am,
                 when (c.src) { Src.CH0 -> 0; Src.CH1 -> 1; Src.CH2 -> 2; Src.ARRAY_MIX -> MultiMicInput.MIX; else -> MultiMicInput.ALIGNED },
-                keepWav = false, onLags = { l -> ui { lags = l } })
+                onLags = { l -> ui { lags = l } })
                 ?.also { lastInputInfo = "${c.src.title}: ${it.sourceName}, 3 канала 48 кГц" }
             Src.BLUETOOTH -> BtInput.open(am)?.also { lastInputInfo = "Bluetooth: ${it.label}" }
             else -> LabMicInput.open(am, c)?.also { lastInputInfo = it.info }

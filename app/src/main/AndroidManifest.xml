@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Only for downloading the translation model once (ModelStore). -->
+    <!-- The link to the Mac (MacLink). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- the sound lab: a Bluetooth headset's microphone (AudioManager.setCommunicationDevice) -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- An app op granted through Shizuku: Telecom then binds CallWatch to calls, which plays real DTMF tones. -->
     <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" tools:ignore="ProtectedPermissions" />
+    <!-- «Ответить с Тиргум» when Telecom has not bound CallWatch (TelecomManager.acceptRingingCall); granted by the shell. -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
 
     <!-- 0.25.4: the version of the phone's speech engine (Google TTS) for «О моделях» -->
     <queries>

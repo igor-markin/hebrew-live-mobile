@@ -6,8 +6,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
-import android.media.MicrophoneDirection
-import com.markin.hebrewlive.live.LiveSettings
 
 /** 16 kHz mono 16-bit audio: the microphone or, during a call, the call via the app's shell process. */
 interface AudioInput {
@@ -43,11 +41,6 @@ class MicInput(private val audioManager: AudioManager) : AudioInput {
     init {
         if (ok) {
             audioManager.registerAudioRecordingCallback(watcher, null)
-            if (LiveSettings.micZoom) {     // trial of 17.12: Android's own directional pickup, toward the back camera, zoomed
-                val dir = try { record.setPreferredMicrophoneDirection(MicrophoneDirection.MIC_DIRECTION_AWAY_FROM_USER) } catch (e: Throwable) { false }
-                val zoom = try { record.setPreferredMicrophoneFieldDimension(1f) } catch (e: Throwable) { false }
-                Trace.event("mic_zoom", "direction" to dir, "field" to zoom)
-            }
             record.startRecording()
             silenced = audioManager.activeRecordingConfigurations.firstOrNull { it.clientAudioSessionId == session }?.isClientSilenced == true
         } else {

@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
  * Tirgum core on the Mac (stage 1, T-737): the phone sends the call's or the microphone's audio to the Mac over
  * Tailscale (WebSocket, PCM 16 kHz mono) and shows the Hebrew and the Russian the Mac sends back.
  *
- * Every session of the app goes through here (0.37.0): a call (by autostart or by a press) and the microphone. [Core]
+ * Every session of the app goes through here (0.37.0): a call (answered or started with the floating button, or by a press) and the microphone. [Core]
  * owns the session and gives a [Sink]: the Mac's phrases go to the call's screen and its history. The Mac records
  * the call; the phone keeps no sound.
  *
@@ -259,7 +259,7 @@ object MacLink {
         Source.CALL -> App.core.calls.open().also { if (it == null) ui { detail = "Звук звонка не открылся: ${App.core.calls.lastError}" } }
         Source.MIC -> appContext.getSystemService(AudioManager::class.java).let { am ->
             if (SoundLab.active) SoundLab.open(appContext, am)
-            else (if (LiveSettings.micArray) MultiMicInput.open(appContext, am) else null) ?: MicInput(am).takeIf { it.ok }
+            else MicInput(am).takeIf { it.ok }
         }
     }
 

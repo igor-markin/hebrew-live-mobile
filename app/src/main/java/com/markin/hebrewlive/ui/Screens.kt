@@ -133,20 +133,17 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
                     Btn("Открыть перевод", Modifier.fillMaxWidth(), minHeight = 48.dp) { go("live") }
                 }
             } else if (state.ready) {
-                // One line (Igor 28.11: the old card took half the screen): ready or not, and the autostart switch.
+                // One line (Igor 28.11: the old card took half the screen). 0.53.0 (Igor 18.12): no autostart; a call is
+                // translated when it is answered with the floating «Ответить с Тиргум» (or «Перевести» during a call)
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.primaryBox)
-                    .clickable { actions.setPref("autostart", (!state.autostart).toString()) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(28.dp).clip(CircleShape).background(if (state.autostart) p.primary else p.outline),
-                        contentAlignment = Alignment.Center) {
-                        Ico(if (state.autostart) Icons.Check else Icons.Minimize, p.onPrimary, 16.dp)
+                    Box(Modifier.size(28.dp).clip(CircleShape).background(p.primary), contentAlignment = Alignment.Center) {
+                        Ico(Icons.Check, p.onPrimary, 16.dp)
                     }
                     Column(Modifier.weight(1f)) {
-                        T(if (state.autostart) "Готов к звонку" else "Автозапуск выключен", 16.sp, p.onPrimaryBox, FontWeight.Medium, 22.sp)
-                    }
-                    OnOff(state.autostart, "Автозапуск на звонке: ${if (state.autostart) "включено" else "выключено"}") {
-                        actions.setPref("autostart", it.toString())
+                        T("Готов к звонку", 16.sp, p.onPrimaryBox, FontWeight.Medium, 22.sp)
+                        T("Перевод — если ответить кнопкой «Ответить с Тиргум»", 13.sp, p.onPrimaryBox, line = 18.sp)
                     }
                 }
             } else {
@@ -159,15 +156,6 @@ fun HomeScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
             }
             // T-737 stage 1: the Mac recognizes and translates; the phone only sends the audio
             Btn("Перевод на Маке", Modifier.fillMaxWidth(), minHeight = 48.dp) { go("mac") }
-            if (s != null || !state.ready) {
-                Row(Modifier.fillMaxWidth().clickable { actions.setPref("autostart", (!state.autostart).toString()) }.padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    T("Автозапуск на звонке", 16.sp, line = 24.sp, modifier = Modifier.weight(1f))
-                    OnOff(state.autostart, "Автозапуск: ${if (state.autostart) "включено" else "выключено"}") {
-                        actions.setPref("autostart", it.toString())
-                    }
-                }
-            }
             if (s == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Переводить с микрофона", Modifier.fillMaxWidth(), icon = Icons.Mic) { if (state.micAllowed) actions.startMic() else actions.requestMic() }
@@ -333,7 +321,7 @@ fun SettingsScreen(state: AppState, actions: AppActions, go: (String) -> Unit) {
 }
 
 private fun sectionHint(state: AppState, route: String): String = when (route) {
-    "calls" -> (if (state.autostart) "Автозапуск" else "Запуск вручную") + " · звук звонка: " + when (state.callAccess) {
+    "calls" -> "Звук звонка: " + when (state.callAccess) {
         CallAccessUi.READY -> "работает"
         CallAccessUi.STARTING -> "запускается"
         CallAccessUi.NO_SHIZUKU -> "Shizuku не запущен"
@@ -363,7 +351,9 @@ fun SettingsPage(state: AppState, actions: AppActions, route: String, go: (Strin
 @Composable
 private fun CallsBlock(state: AppState, actions: AppActions, go: (String) -> Unit) {
     val p = LocalPalette.current
-    SwitchRow("Автозапуск на звонке", "Перевод сам включается, когда начался звонок", state.autostart) { actions.setPref("autostart", it.toString()) }
+    T("Когда звонят, поверх звонилки появляется кнопка «Ответить с Тиргум»: ответишь ею — звонок переводится. " +
+        "Ответишь как обычно — без перевода; во время звонка перевод включает кнопка «Перевести».", 13.sp, p.muted, line = 18.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     SwitchRow("Кружок поверх звонилки", if (state.overlayAllowed) "Из звонилки назад к переводу одним нажатием"
     else "Нужно разрешение «Поверх других приложений»", state.overlayOn && state.overlayAllowed) {
         if (it && !state.overlayAllowed) actions.requestOverlay()
@@ -387,8 +377,8 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     SectionTitle("Озвучка")
     SwitchRow("Читать перевод вслух", "По-русски, слышишь только ты: в трубке или наушниках. Включается и на экране звонка",
         state.speakRu) { actions.setPref("speak_ru", it.toString()) }
-    ChoiceRow("Чей голос", "BlueTTS читает на Маке и только в режиме микрофона; в звонке — голос телефона",
-        state.voiceEngine, listOf("google" to "Голос телефона (Google)", "blue" to "BlueTTS (Мак)")) { actions.setPref("voice_engine", it) }
+    ChoiceRow("Чей голос", "Голос с Мака — только с микрофона и в наушники; в звонке читает голос телефона",
+        state.voiceEngine, listOf("google" to "Голос телефона", "blue" to "Голос с Мака")) { actions.setPref("voice_engine", it) }
     val voices = remember(state.tick) { actions.ruVoices() }
     if (voices.isEmpty()) T("Русских голосов без интернета на телефоне нет: Настройки Android → Синтез речи → Google → русский",
         13.sp, LocalPalette.current.muted, line = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -406,34 +396,9 @@ private fun TranslationBlock(state: AppState, actions: AppActions) {
     }
     ChoiceRow("Громкость озвучки", null, state.voiceVolume,
         listOf("1.0" to "100 % громко", "0.7" to "70 %", "0.5" to "50 %", "0.3" to "30 % тихо")) { actions.setPref("voice_volume", it) }
-    ChoiceRow("Собеседник, пока идёт озвучка", "Пробно: громкость звонка на время озвучки", state.voiceDuck,
-        listOf("1.0" to "Как есть", "0.7" to "Тише на треть", "0.5" to "Вдвое тише")) { actions.setPref("voice_duck", it) }
-    ChoiceRow("Способ вывода", "Пробно: сравни на звонке, проверь, что собеседник не слышит", state.voiceRoute,
-        listOf("call" to "1 · Как звонок", "a11y" to "2 · Как спец. возможности", "guide" to "3 · Как навигатор")) {
-        actions.setPref("voice_route", it)
-    }
-    SectionTitle("Проба: звонок через приложение")
-    T("Приложение само играет собеседника, а твой микрофон само передаёт в звонок. Тогда громкость собеседника — своя. " +
-        "Включается со следующего звонка", 13.sp, LocalPalette.current.muted, line = 18.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-    ChoiceRow("Собеседник через приложение", null, state.relayOut,
-        listOf("off" to "Выкл — звонок как обычно", "2" to "Трубка (как медиа)", "0" to "Трубка (как звонок)",
-            "1" to "Наушники, без них динамик")) { actions.setPref("relay_out", it) }
-    ChoiceRow("Громкость собеседника", "Только когда он идёт через приложение", state.relayGain,
-        listOf("1.0" to "100 % громко", "0.7" to "70 %", "0.5" to "50 %", "0.3" to "30 %", "0.15" to "15 % тихо")) {
-        actions.setPref("relay_gain", it)
-    }
     SectionTitle("Микрофон")
     SwitchRow("Усиливать микрофон", "+20 дБ для тихого зала, громкое не искажается", actions.knob("mic_gain") == "true") {
         actions.setKnob("mic_gain", it.toString())
-    }
-    SwitchRow("Три микрофона (проба)", "Пишет верхний, нижний и у камеры раздельно и сводит в один; включится со следующей записи",
-        actions.knob("mic_array") == "true") {
-        actions.setKnob("mic_array", it.toString())
-    }
-    SwitchRow("Направленный микрофон (проба)", "Android слушает в сторону камеры, как зум в видео; с одним микрофоном, включится со следующей записи",
-        actions.knob("mic_zoom") == "true") {
-        actions.setKnob("mic_zoom", it.toString())
     }
 }
 
@@ -525,7 +490,7 @@ fun SetupScreen(state: AppState, actions: AppActions, back: () -> Unit) {
                 if (state.callLogAllowed) "Разрешено: в истории видно, кто звонил" else "Чтобы в истории было имя, а не «Звонок». Номера приложение не сохраняет") {
                 if (!state.callLogAllowed) LinkBtn("Разрешить") { actions.requestCallLog() }
             }
-            Step(if (state.overlayAllowed) StepState.DONE else StepState.TODO, "Поверх других приложений", "Чтобы перевод открывался сам при звонке и был кружок над звонилкой") {
+            Step(if (state.overlayAllowed) StepState.DONE else StepState.TODO, "Поверх других приложений", "Для кнопки «Ответить с Тиргум» и кружка над звонилкой") {
                 if (!state.overlayAllowed) LinkBtn("Разрешить") { actions.requestOverlay() }
             }
             Step(if (state.notificationsAllowed) StepState.DONE else StepState.TODO, "Уведомления",

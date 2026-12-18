@@ -125,7 +125,7 @@ fun MacPartial(modifier: Modifier = Modifier, big: Boolean = false) {
 
 /**
  * «Перевод на Маке» (T-737, stage 1): the Mac's address and state. «Звонок» and «Микрофон» start the app's session
- * (the same as autostart does on a call); its translation is on the call's screen.
+ * (the same as «Перевести» over the dialer does on a call); its translation is on the call's screen.
  */
 @Composable
 fun MacScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back: () -> Unit) {
@@ -150,7 +150,7 @@ fun MacScreen(state: AppState, actions: AppActions, go: (String) -> Unit, back: 
                         MacLink.setUrl(context, url); actions.startMic()
                     }
                 }
-                T("На звонке перевод включается сам, если включён автозапуск.", 13.sp, p.muted, line = 18.sp)
+                T("На звонке перевод включают кнопки «Ответить с Тиргум» и «Перевести» поверх звонилки.", 13.sp, p.muted, line = 18.sp)
                 Btn("🎚 Звуковая лаборатория", Modifier.fillMaxWidth(), minHeight = 48.dp, container = p.secondaryBox,
                     content = p.onSecondaryBox) { MacLink.setUrl(context, url); go("lab") }
                 OtherGenderPicker(actions)
