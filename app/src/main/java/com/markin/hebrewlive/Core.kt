@@ -265,7 +265,9 @@ class Core(private val app: Application) : AppActions {
 
     /** What the floating button offers now: answer with the translation, start it, or nothing. */
     fun callsChanged() {
-        val inCallNow = CallWatch.live || inCall(audio.mode)
+        // Telecom's calls when it has bound us: the audio mode stays a call a moment after the end (18.12 14:41:27, the
+        // button flashed «Перевести» for 1.5 s after «Завершить»)
+        val inCallNow = if (CallWatch.bound) CallWatch.live else inCall(audio.mode)
         if (!CallWatch.ringing && !inCallNow) wanted = false
         val offer = when {
             session?.kind == "call" -> null
