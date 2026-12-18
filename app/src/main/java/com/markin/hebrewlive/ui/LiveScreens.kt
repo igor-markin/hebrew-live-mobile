@@ -608,6 +608,28 @@ fun ReturnBubble(state: AppState, onOpenApp: () -> Unit, onDrag: (Int) -> Unit) 
     }
 }
 
+/**
+ * The wide floating button over the dialer (0.53.0): «Ответить с Тиргум» while a call rings, «Перевести» during a call
+ * without a translation. A tap does it; it can be dragged up and down.
+ */
+@Composable
+fun OfferButton(state: AppState, offer: Offer, onPress: () -> Unit, onDrag: (Int) -> Unit) {
+    HebrewLiveTheme(state.textSize) {
+        val p = LocalPalette.current
+        val text = if (offer == Offer.ANSWER) "Ответить с Тиргум" else "Перевести"
+        Row(Modifier.padding(8.dp).shadow(8.dp, RoundedCornerShape(32.dp)).clip(RoundedCornerShape(32.dp)).background(p.primary)
+            .border(2.dp, p.onPrimary, RoundedCornerShape(32.dp))
+            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> onDrag(dy.toInt()) } }
+            .clickable(role = Role.Button, onClickLabel = text, onClick = onPress)
+            .semantics { contentDescription = if (offer == Offer.ANSWER) "Ответить на звонок с переводом Тиргум" else "Переводить этот звонок" }
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Ico(Icons.Ears, p.onPrimary, 26.dp)
+            T(text, 20.sp, p.onPrimary, FontWeight.Medium, 26.sp)
+        }
+    }
+}
+
 /** Set by the service: a chip on the panel presses its digit (the dialer is in front, so the key goes there). */
 var pressFromOverlay: ((Char) -> Unit)? = null
 

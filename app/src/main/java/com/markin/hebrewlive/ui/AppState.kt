@@ -73,28 +73,28 @@ class AppState {
     var note by mutableStateOf<String?>(null)
     var elapsed by mutableStateOf(0L)
 
+    /**
+     * The floating button over the dialer (0.53.0, Igor 18.12: «кнопка "ответить с тиргум"… если отвечаю с ней — то
+     * переводчик нужен»): [Offer.ANSWER] while a call rings, [Offer.START] during a call that is not translated.
+     */
+    var offer by mutableStateOf<Offer?>(null)
+
     // the history
     val history = mutableStateListOf<History.Session>()
     /** Goes up when a call of the history changed inside (its lines): the screens read it to show the change. */
     var historyVersion by mutableIntStateOf(0)
 
     // settings mirrored from AppPrefs / LiveSettings
-    var autostart by mutableStateOf(true)
     var overlayOn by mutableStateOf(true)
     var showHebrew by mutableStateOf(true)
     /** The other side's translation read to me in Russian (T-737, 16.12); the female and the male voice by name. */
     var speakRu by mutableStateOf(false)
     var voiceF by mutableStateOf("")
-    /** «google»: the phone's voice; «blue»: BlueTTS on the Mac, the microphone only (17.12). */
+    /** «google»: the phone's voice; «blue»: the voice from the Mac (Silero since 18.12), the microphone only. */
     var voiceEngine by mutableStateOf("google")
     var voiceM by mutableStateOf("")
     var voiceRate by mutableStateOf("1.5")
     var voiceVolume by mutableStateOf("1.0")
-    var voiceDuck by mutableStateOf("1.0")
-    var voiceRoute by mutableStateOf("call")
-    /** Trial: the other side through the app ("off", "0", "1", "2") and its loudness. */
-    var relayOut by mutableStateOf("off")
-    var relayGain by mutableStateOf("1.0")
     var textSize by mutableStateOf("large")
 
     // debug
@@ -119,7 +119,7 @@ class AppState {
 /** What the screens can ask for; the app's [com.markin.hebrewlive.Core] does it. Defaults do nothing (tests). */
 interface AppActions {
     fun startMic() {}
-    /** A call translated without autostart: «Звонок» on «Перевод на Маке» while a call is on. */
+    /** A call translated by hand: «Звонок» on «Перевод на Маке», «Перевести» over the dialer. */
     fun startCall() {}
     fun stopSession() {}
     /** The other side's gender for the Mac: "f", "m" or "" (auto). */
@@ -160,3 +160,6 @@ interface AppActions {
     fun deleteCall(id: String) {}
     fun setupDone() {}
 }
+
+/** What the floating button over the dialer offers. */
+enum class Offer { ANSWER, START }

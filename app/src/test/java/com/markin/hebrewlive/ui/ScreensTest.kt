@@ -319,13 +319,22 @@ class ScreensTest {
     @Test fun settingsDark() = shot("settings-dark", ready(), "settings", dark = true)
     @Test fun settingsCalls() {
         shot("settings-calls", ready(), "settings/calls")
-        rule.onNodeWithText("Автозапуск на звонке").assertExists()
+        // 0.53.0 (Igor 18.12): no autostart; the floating «Ответить с Тиргум» decides
+        rule.onNodeWithText("Автозапуск на звонке").assertDoesNotExist()
+        rule.onNodeWithText("Ответить с Тиргум", substring = true).assertExists()
         // 10.12 (Igor): the app is text only: nothing about my voice in a call; how the translation speaks to me stays
         for (t in listOf("Я говорю как", "Сказать себе")) rule.onNodeWithText(t).assertDoesNotExist()
         // 0.38.0: the Mac translates, the phone's gender of address went with the phone's translator
         rule.onNodeWithText("Ко мне обращаются как").assertDoesNotExist()
     }
-    @Test fun settingsTranslation() { shot("settings-translation", ready(), "settings/translation"); rule.onNodeWithText("Показывать иврит").assertExists(); rule.onNodeWithText("Второй перевод").assertDoesNotExist() }
+    @Test fun settingsTranslation() {
+        shot("settings-translation", ready(), "settings/translation")
+        rule.onNodeWithText("Показывать иврит").assertExists()
+        rule.onNodeWithText("Второй перевод").assertDoesNotExist()
+        // 0.53.0: the trials are gone
+        for (t in listOf("Три микрофона (проба)", "Направленный микрофон (проба)", "Способ вывода", "Собеседник через приложение",
+            "Собеседник, пока идёт озвучка")) rule.onNodeWithText(t).assertDoesNotExist()
+    }
 
     /** The journal: one tap to Downloads. */
     @Test fun settingsJournal() {

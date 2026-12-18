@@ -167,18 +167,6 @@ class CallAudio(private val context: Context) {
 
     val isConnected: Boolean get() = alive != null
 
-    /** Trial 16.12 (T-737): the call through the app; `out` 0 as a call, 1 headphones or loudspeaker, 2 earpiece as media. */
-    fun redirect(on: Boolean, out: Int): String =
-        alive?.let { s -> runCatching { s.redirect(on, out) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
-
-    fun relayVolume(gain: Float): String =
-        alive?.let { s -> runCatching { s.relayVolume(gain) }.getOrElse { "binder: ${it.message}" } } ?: "нет служебного процесса"
-
-    fun relayInfo(): String = runCatching { alive?.relayInfo() }.getOrNull().orEmpty()
-
-    /** `getevent` of `ms` in the shell process (0.26.0), or null without one (an older one has no such call). */
-    fun captureProbe(ms: Int): String? = runCatching { alive?.captureProbe(ms) }.getOrElse { "error: $it" }
-
     /** Asks the shell to let [CallWatch] follow calls: Telecom binds it from the next call on. */
     private fun allowCallControl(s: ICallAudio) {
         val out = try { s.allowCallControl(context.packageName) } catch (e: Throwable) { "error: $e" }

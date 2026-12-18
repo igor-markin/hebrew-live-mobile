@@ -2,17 +2,11 @@ package com.markin.hebrewlive
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioTrack
 import android.os.Bundle
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /**
  * The other side's translation read to Igor in Russian (T-737, Igor 16.12: «озвучка на русском у нас была в приложении …
@@ -24,8 +18,7 @@ import java.nio.ByteOrder
  *
  * Speed (Igor 16.12, call 15:01: the voice read 11 characters a second and fell 17.7 s behind by the 10th phrase): the
  * phrases wait in our own queue; each is read at the chosen rate, faster when it waited [CATCH_S], and skipped when it
- * waited [SKIP_S] and a newer one is waiting. Volume is a trial (16.12): the voice's own volume, the call made quieter
- * while the voice speaks, and three ways to play it, each logged so the trial call can be compared.
+ * waited [SKIP_S] and a newer one is waiting. In a call it plays as the call's own sound, at the chosen volume.
  */
 class RuVoice(private val context: Context) {
     @Volatile private var tts: TextToSpeech? = null
@@ -33,7 +26,7 @@ class RuVoice(private val context: Context) {
         private set
     /** The phrases said in this session (a final may come twice: after a reconnect). */
     private val said = HashSet<Int>()
-    /** Rate, volume, how much quieter the call gets while the voice speaks, and how it plays: from the settings. */
+    /** Rate and volume: from the settings. */
     @Volatile var mix = Mix()
     private class Item(val id: Int, val text: String, val voice: String?, val inCall: Boolean, val at: Long)
     private val queue = ArrayDeque<Item>()
@@ -59,9 +52,6 @@ class RuVoice(private val context: Context) {
         Trace.event("ru_voice_hangup", "by" to "telecom")
         stop()
     }
-    /** The call's volume before the voice made it quieter; null while it is not. */
-    private var callVolume: Int? = null
-
     fun start(done: () -> Unit = {}) {
         if (tts != null) { done(); return }
         runCatching { audio.addOnModeChangedListener(context.mainExecutor, onMode) }
@@ -72,7 +62,7 @@ class RuVoice(private val context: Context) {
                 override fun onStart(id: String) = Trace.event("ru_voice_say", "id" to id, "how" to "start")
                 override fun onDone(id: String) {
                     Trace.event("ru_voice_say", "id" to id, "how" to "done")
-                    if (id.startsWith("file-")) play(id.removePrefix("file-")) else ended(id)
+                    ended(id)
                 }
                 @Deprecated("old API") override fun onError(id: String) { Trace.event("ru_voice_say", "id" to id, "how" to "error"); ended(id) }
                 override fun onError(id: String, code: Int) { Trace.event("ru_voice_say", "id" to id, "how" to "error $code"); ended(id) }
@@ -123,7 +113,7 @@ class RuVoice(private val context: Context) {
     private fun next() {
         val t = tts ?: return
         while (true) {
-            val item = queue.removeFirstOrNull() ?: run { busy = false; louder(); return }
+            val item = queue.removeFirstOrNull() ?: run { busy = false; return }
             val waited = (SystemClock.elapsedRealtime() - item.at) / 1000.0
             val m = mix
             val (skip, rate) = plan(waited, queue.size, m.rate)
@@ -133,76 +123,15 @@ class RuVoice(private val context: Context) {
             }
             speakingInCall = item.inCall
             busy = true
-            if (item.inCall) quieter(m.duck)
             item.voice?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
-            t.setAudioAttributes(if (item.inCall && m.relay == "1") attributes(false) else attributes(item.inCall, m.route))
+            t.setAudioAttributes(attributes(item.inCall))
             t.setSpeechRate(rate)
             Trace.event("ru_voice_plan", "id" to item.id, "waited_s" to waited, "rate" to rate, "volume" to m.volume,
-                "duck" to m.duck, "route" to m.route, "relay" to m.relay, "newer" to queue.size)
+                "newer" to queue.size)
             val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, m.volume) }
-            if (item.inCall && m.relay == "2") {
-                // the other side plays on the earpiece as media: the voice too, through our own track (16.12 trial)
-                t.synthesizeToFile(item.text, Bundle(), wav("card-${item.id}"), "file-card-${item.id}")
-            } else t.speak(item.text, TextToSpeech.QUEUE_ADD, params, "card-${item.id}")
+            t.speak(item.text, TextToSpeech.QUEUE_ADD, params, "card-${item.id}")
             return
         }
-    }
-
-    private fun wav(id: String) = File(context.cacheDir, "ru-voice-$id.wav")
-    @Volatile private var track: AudioTrack? = null
-
-    /** Plays the synthesized `id` on the earpiece as media; ends the phrase when it is played. */
-    private fun play(id: String) {
-        val f = wav(id)
-        val r = runCatching {
-            val (rate, pcm) = readWav(f.readBytes())
-            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-            val t = AudioTrack.Builder().setAudioAttributes(attrs)
-                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(maxOf(pcm.size, 2)).build()
-            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-                ?.let { t.setPreferredDevice(it) }
-            t.write(pcm, 0, pcm.size)
-            t.setVolume(mix.volume)
-            t.setNotificationMarkerPosition(maxOf(pcm.size / 2 - 1, 1))
-            t.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-                override fun onMarkerReached(a: AudioTrack) {
-                    a.release(); if (track === a) track = null
-                    Trace.event("ru_voice_say", "id" to id, "how" to "played")
-                    ended(id)
-                }
-                override fun onPeriodicNotification(a: AudioTrack) {}
-            }, android.os.Handler(android.os.Looper.getMainLooper()))
-            track = t
-            t.play()
-            "${t.routedDevice?.type}"
-        }
-        f.delete()
-        r.onFailure { Trace.event("ru_voice_say", "id" to id, "how" to "play error $it"); ended(id) }
-            .onSuccess { Trace.event("ru_voice_say", "id" to id, "how" to "play", "device" to it) }
-    }
-
-    /** The call quieter by `duck` while the voice speaks (1 = as it is); never below the lowest step. */
-    private fun quieter(duck: Float) {
-        if (duck >= 1f || callVolume != null) return
-        runCatching {
-            val was = audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
-            val to = (was * duck).toInt().coerceAtLeast(1)
-            if (to < was) {
-                audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, to, 0)
-                callVolume = was
-                Trace.event("ru_voice_duck", "from" to was, "to" to to)
-            }
-        }.onFailure { Trace.event("ru_voice_duck", "error" to it.toString()) }
-    }
-
-    private fun louder() {
-        val was = callVolume ?: return
-        callVolume = null
-        runCatching { audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, was, 0) }
-        Trace.event("ru_voice_duck", "back" to was)
     }
 
     /** Plays a sample in `voice` now (▶ in the settings). */
@@ -216,8 +145,7 @@ class RuVoice(private val context: Context) {
     }
 
     fun stop() {
-        synchronized(queue) { queue.clear(); busy = false; louder() }
-        track?.let { t -> track = null; runCatching { t.stop(); t.release() } }
+        synchronized(queue) { queue.clear(); busy = false }
         tts?.stop()
     }
 
@@ -226,21 +154,6 @@ class RuVoice(private val context: Context) {
     companion object {
         const val SAMPLE = "Здравствуйте. Вас слушают, говорите, пожалуйста."
         private const val OTHER = "[другой язык]"
-
-        /** The sample rate and 16-bit mono PCM of a WAV file as TextToSpeech writes it. */
-        fun readWav(b: ByteArray): Pair<Int, ByteArray> {
-            val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
-            var rate = 22050
-            var at = 12
-            while (at + 8 <= b.size) {
-                val id = String(b, at, 4, Charsets.US_ASCII)
-                val len = bb.getInt(at + 4)
-                if (id == "fmt ") rate = bb.getInt(at + 12)
-                if (id == "data") return rate to b.copyOfRange(at + 8, minOf(b.size, at + 8 + len.coerceAtLeast(0)))
-                at += 8 + len + (len and 1)
-            }
-            error("no data in WAV")
-        }
 
         /** A phone or VoIP call holds the audio: the voice may speak to its earpiece. */
         fun inCall(mode: Int) = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
@@ -259,17 +172,9 @@ class RuVoice(private val context: Context) {
             else -> false to rate
         }
 
-        /**
-         * How the voice plays in a call, to be compared on a trial call (16.12): "call" as the call's own sound,
-         * "a11y" as accessibility speech, "guide" as navigation prompts; outside a call as media.
-         */
-        fun attributes(inCall: Boolean, route: String = "call"): AudioAttributes = AudioAttributes.Builder()
-            .setUsage(when {
-                !inCall -> AudioAttributes.USAGE_MEDIA
-                route == "a11y" -> AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
-                route == "guide" -> AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-                else -> AudioAttributes.USAGE_VOICE_COMMUNICATION
-            })
+        /** In a call the voice plays as the call's own sound (to the earpiece or headset), outside a call as media. */
+        fun attributes(inCall: Boolean): AudioAttributes = AudioAttributes.Builder()
+            .setUsage(if (inCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
         /** What is read of a translation: without «[другой язык]»; null when nothing is left to say. */
@@ -280,7 +185,5 @@ class RuVoice(private val context: Context) {
     }
 }
 
-/** The voice's settings: rate (1 = the engine's own), volume 0–1, the call's volume while it speaks (1 = as it is), route. */
-data class Mix(val rate: Float = 1.5f, val volume: Float = 1f, val duck: Float = 1f, val route: String = "call",
-    /** The call through the app (trial): "" no, "0" as a call, "1" headphones or loudspeaker, "2" earpiece as media. */
-    val relay: String = "")
+/** The voice's settings: rate (1 = the engine's own), volume 0–1. */
+data class Mix(val rate: Float = 1.5f, val volume: Float = 1f)
