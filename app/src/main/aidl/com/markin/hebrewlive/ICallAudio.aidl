@@ -18,6 +18,16 @@ interface ICallAudio {
     String allowCallControl(String pkg) = 8;
     // Mutes or unmutes the microphone (AudioManager.setMicrophoneMute); returns the state after and the audio mode.
     String micMute(boolean on) = 11;
+    // Trial 16.12 (T-737), back in 0.53.4: the call redirected (MODE_CALL_REDIRECT). The other side's voice
+    // (getCallDownlinkExtractionAudioRecord) is played to Igor by this service: `output` 0 as a voice call, 1 as media
+    // (headphones when connected, else the loudspeaker), 2 as media on the earpiece. Igor's microphone goes into the call
+    // (getCallUplinkInjectionAudioTrack). `on` true again each 2 s keeps it on; without it for 6 s it ends.
+    // The state, the steps' times, or why not.
+    String redirect(boolean on, int output) = 13;
+    // The other side's loudness in the redirect, 0..1.
+    String relayVolume(float gain) = 17;
+    // One line on the redirect: levels of both sides, seconds relayed, output device; "" when off.
+    String relayInfo() = 20;
     // Ends the shell process (Shizuku's own transaction code for a user service).
     void destroy() = 16777114;
 }

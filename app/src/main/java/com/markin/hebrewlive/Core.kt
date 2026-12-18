@@ -40,7 +40,14 @@ class Core(private val app: Application) : AppActions {
     private val knobs = app.getSharedPreferences("MainActivity", Context.MODE_PRIVATE)
     private val audio = app.getSystemService(AudioManager::class.java)
     val calls = CallAudio(app)
-    private val ruVoice = RuVoice(app).also { v -> v.start { main.post { state.tick++ } } }
+    private val ruVoice = RuVoice(app).also { v -> v.start { main.post { state.tick++ } } }.also { v ->
+        // the other side through the app is made quieter while the voice reads (0.53.4, Igor 18.12: on a Bluetooth
+        // headset the call and the voice shared one volume)
+        v.onSpeaking = { on -> if (state.relayOut != "off" && session?.kind == "call") thread(name = "relay-duck") {
+            val gain = (state.relayGain.toFloatOrNull() ?: 1f) * if (on) RELAY_DUCK else 1f
+            Trace.event("relay_duck", "speaking" to on, "result" to calls.relayVolume(gain))
+        } }
+    }
     init {
         CallWatch.ended = { main.post { ruVoice.hangUp() } }
         CallWatch.changed = { main.post { callsChanged() } }
@@ -156,6 +163,8 @@ class Core(private val app: Application) : AppActions {
         state.voiceM = prefs.getString("voice_m", "") ?: ""
         state.voiceRate = prefs.getString("voice_rate", "1.5") ?: "1.5"
         state.voiceVolume = prefs.getString("voice_volume", "1.0") ?: "1.0"
+        state.relayOut = prefs.getString("relay_out", "off") ?: "off"
+        state.relayGain = prefs.getString("relay_gain", "1.0") ?: "1.0"
         mixVoice()
         state.textSize = prefs.getString("text_size", "large") ?: "large"
     }
@@ -186,6 +195,16 @@ class Core(private val app: Application) : AppActions {
                 MacLink.setBlueVoice(value == "blue")
             }
             "voice_m" -> { prefs.edit().putString(name, value).apply(); state.voiceM = value }
+            "relay_out" -> {
+                prefs.edit().putString(name, value).apply(); state.relayOut = value
+                // at once, also in the middle of a call (16.12 15:27); the old output ends first
+                val s = session
+                if (s != null && s.kind == "call") relay(s, value) else if (value == "off") thread { calls.redirect(false, 0) }
+            }
+            "relay_gain" -> {
+                prefs.edit().putString(name, value).apply(); state.relayGain = value
+                thread { Trace.event("relay_volume", "result" to calls.relayVolume(value.toFloatOrNull() ?: 1f)) }
+            }
             "voice_rate", "voice_volume" -> {
                 prefs.edit().putString(name, value).apply()
                 if (name == "voice_rate") state.voiceRate = value else state.voiceVolume = value
@@ -361,9 +380,51 @@ class Core(private val app: Application) : AppActions {
         // 0.37.0 (T-737, the call to *3555 of 16.12): the Mac hears and translates every session; the phone's own
         // recognizer no longer takes the call's audio, so the call's screen shows what the Mac sends
         ruVoice.reset()
+        if (kind == "call" && state.relayOut != "off") relay(s, state.relayOut)
         MacLink.start(app, if (kind == "call") MacLink.Source.CALL else MacLink.Source.MIC, macSink(s))
         Trace.event("session_begin", "id" to id, "kind" to kind, "on" to "mac")
         changed()
+    }
+
+    /**
+     * The other side through the app while session `s` lasts (trial 16.12, back in 0.53.4). The shell needs a «yes» each
+     * 2 s; the state and both sides' levels go to the log each 2 s.
+     */
+    @Volatile private var relayThread: Thread? = null
+
+    private fun relay(s: History.Session, choice: String) {
+        val before = relayThread
+        relayThread = thread(name = "relay") {
+            // the previous output's loop ends (its choice changed) and turns the redirect off; then this one starts
+            before?.join(3000)
+            if (choice == "off") { Trace.event("relay", "result" to calls.redirect(false, 0), "why" to "off"); return@thread }
+            relayLoop(s, choice.toInt())
+        }
+    }
+
+    private fun relayLoop(s: History.Session, out: Int) {
+        var on = false
+        var tries = 0
+        while (session === s && state.relayOut == out.toString()) {
+            val r = calls.redirect(true, out)
+            if (!on || !r.startsWith("уже")) Trace.event("relay", "out" to out, "result" to r)
+            if (!on) main.post {
+                // what happened, in words on the call's screen (the trial is otherwise silent when it fails)
+                state.note = if (r.startsWith("вкл")) "Собеседник через приложение: ${r.substringAfter("(").substringBefore(")")}"
+                    else "Через приложение не вышло: ${r.take(80)}"
+            }
+            if (r.startsWith("вкл") && !on) {
+                on = true
+                Trace.event("relay_volume", "result" to calls.relayVolume(state.relayGain.toFloatOrNull() ?: 1f))
+            }
+            if (!r.startsWith("вкл") && !r.startsWith("уже") && ++tries >= 5) break
+            Thread.sleep(2000)
+            Trace.event("relay_info", "line" to calls.relayInfo())
+        }
+        if (on) {
+            Trace.event("relay", "out" to out, "result" to calls.redirect(false, out))
+            if (session === s) main.post { state.note = "Звонок снова как обычно" }
+        }
     }
 
     /** The Mac's side of session `s`: its phrases become the screen's cards and the history's lines. */
@@ -456,6 +517,7 @@ class Core(private val app: Application) : AppActions {
         val s = session ?: return
         session = null
         ruVoice.stop()
+        if (state.relayOut != "off") thread { Trace.event("relay", "result" to calls.redirect(false, 0), "why" to "session end") }
         state.lastCall = if (s.kind == "call") s.id else null
         state.lastTitle = state.session?.title ?: "Звонок"
         lastSession = s
@@ -662,6 +724,8 @@ class Core(private val app: Application) : AppActions {
     companion object {
         /** Switches kept in the app's preferences, not in LiveSettings. */
         val PREF_KNOBS = setOf("me_chosen")
+        /** How loud the other side through the app is while the voice reads. */
+        const val RELAY_DUCK = 0.3f
         fun mb(bytes: Long) = String.format(Locale("ru"), "%.0f МБ", bytes / 1e6)
         fun clock(seconds: Double): String {
             val s = seconds.toLong().coerceAtLeast(0)

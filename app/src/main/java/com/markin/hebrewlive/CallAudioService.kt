@@ -7,9 +7,12 @@ import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Binder
 import android.os.ParcelFileDescriptor
@@ -148,8 +151,192 @@ class CallAudioService() : ICallAudio.Stub() {
     }
 
     override fun destroy() {
+        synchronized(relayLock) { stopRelayLocked("destroy") }
         stop()
         System.exit(0)
+    }
+
+    // ---------- the call through the app (trial 16.12, T-737; back in 0.53.4: the other side at a volume of its own) ----------
+
+    private val relayLock = Any()
+    @Volatile private var relayOn = false
+    @Volatile private var relayAlive = 0L
+    @Volatile private var relayGain = 1f
+    @Volatile private var relayTrack: AudioTrack? = null
+    @Volatile private var downRecord: AudioRecord? = null
+    @Volatile private var micRecord: AudioRecord? = null
+    private var threads = emptyList<Thread>()
+    @Volatile private var downLine = ""
+    @Volatile private var micLine = ""
+    @Volatile private var relayTo = ""
+
+    @SuppressLint("MissingPermission")
+    override fun redirect(on: Boolean, output: Int): String = withShellIdentity {
+        val t0 = System.nanoTime()
+        var last = t0
+        val steps = StringBuilder()
+        fun step(name: String) {
+            val now = System.nanoTime(); steps.append(name).append(' ').append((now - last) / 1_000_000).append(" мс, "); last = now
+        }
+        ShellEnv.prepare()
+        synchronized(relayLock) {
+            if (!on) { stopRelayLocked("приложение"); step("stop"); return@withShellIdentity "выкл: mode ${audio.mode}; шаги: $steps" }
+            if (relayOn) { relayAlive = System.nanoTime(); return@withShellIdentity "уже вкл ($relayTo)" }
+            val before = audio.mode
+            if (before != AudioManager.MODE_IN_CALL && before != MODE_CALL_REDIRECT) return@withShellIdentity "нет звонка (mode $before)"
+            val ok = runCatching { AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) as Boolean }
+                .getOrElse { return@withShellIdentity "interceptable: ${describe(it)}" }
+            if (!ok) return@withShellIdentity "телефон не даёт звук звонка приложению (isPstnCallAudioInterceptable false)"
+            step("interceptable")
+            try { audio.mode = MODE_CALL_REDIRECT } catch (e: Throwable) { return@withShellIdentity "setMode: ${describe(e)}" }
+            step("setMode")
+            val rate = RATE
+            val inFormat = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+            val outFormat = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+            val down = try {
+                AudioManager::class.java.getMethod("getCallDownlinkExtractionAudioRecord", AudioFormat::class.java)
+                    .invoke(audio, inFormat) as AudioRecord
+            } catch (e: Throwable) {
+                runCatching { audio.mode = AudioManager.MODE_NORMAL }
+                return@withShellIdentity "downlink: ${describe(e)}"
+            }
+            step("downlink")
+            val track = try {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(if (output == 0) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(outFormat)
+                    .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(maxOf(min, rate / 5 * 2)).build().also { t ->
+                        val all = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        val dev = when (output) {
+                            1 -> HEADPHONES.firstNotNullOfOrNull { type -> all.firstOrNull { it.type == type } }
+                                ?: all.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                            2 -> all.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                            else -> null
+                        }
+                        dev?.let { t.setPreferredDevice(it) }
+                        relayTo = when {
+                            output == 0 -> "как звонок"
+                            dev == null -> "нет устройства"
+                            dev.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "динамик"
+                            dev.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "трубка как медиа"
+                            else -> "наушники ${dev.productName}"
+                        }
+                    }
+            } catch (e: Throwable) {
+                down.release(); runCatching { audio.mode = AudioManager.MODE_NORMAL }
+                return@withShellIdentity "output: ${describe(e)}"
+            }
+            step("track")
+            // my voice into the call: in the redirect the call does not take the microphone itself (06.12 12:26)
+            val inject = runCatching {
+                AudioManager::class.java.getMethod("getCallUplinkInjectionAudioTrack", AudioFormat::class.java)
+                    .invoke(audio, outFormat) as AudioTrack
+            }.onFailure { micLine = "uplink: ${describe(it)}" }.getOrNull()
+            val mic = inject?.let {
+                runCatching {
+                    val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    AudioRecord.Builder().setContext(ShellContext.instance).setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                        .setAudioFormat(inFormat).setBufferSizeInBytes(maxOf(min, rate / 5)).build()
+                }.onFailure { e -> micLine = "микрофон: ${describe(e)}" }.getOrNull()
+            }
+            step("mic")
+            relayOn = true
+            relayAlive = System.nanoTime()
+            downRecord = down
+            micRecord = mic
+            relayTrack = track
+            downLine = "запускается"
+            val list = mutableListOf(Thread({ pipe(down, track, "собеседник", rate) { downLine = it } }, "call-redirect"))
+            if (mic != null && inject != null) list += Thread({ pipe(mic, inject, "я", rate) { micLine = it } }, "call-mic")
+            list += Thread({ watchdog() }, "call-redirect-watch")
+            threads = list
+            list.forEach { it.start() }
+            step("start")
+            "вкл ($relayTo): mode $before → ${audio.mode}, микрофон в звонок ${mic != null}, " +
+                "громкость звонка ${audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}; шаги: $steps"
+        }
+    }
+
+    override fun relayVolume(gain: Float): String {
+        relayGain = gain.coerceIn(0f, 1f)
+        val r = relayTrack?.let { runCatching { it.setVolume(relayGain) }.fold({ c -> "setVolume $c" }, { e -> describe(e) }) } ?: "нет перевода звонка"
+        return "громкость собеседника ${"%.2f".format(java.util.Locale.US, relayGain)}: $r"
+    }
+
+    override fun relayInfo(): String = if (!relayOn && downLine.isEmpty()) "" else "$relayTo; $downLine; $micLine"
+
+    /** Copies `from` to `to` in 20 ms blocks; each second one line: level, seconds, device. */
+    private fun pipe(from: AudioRecord, to: AudioTrack, who: String, rate: Int, line: (String) -> Unit) {
+        val buf = ShortArray(rate / 50)
+        var frames = 0L
+        var sum = 0.0
+        var n = 0
+        var lastCheck = System.nanoTime()
+        var loudest = -120.0
+        var why = "выключено"
+        try {
+            from.startRecording()
+            to.play()
+            if (to === relayTrack) runCatching { to.setVolume(relayGain) }
+            while (relayOn) {
+                val got = from.read(buf, 0, buf.size)
+                if (got < 0) { why = "read $got"; break }
+                if (got == 0) { Thread.sleep(5); continue }
+                val w = to.write(buf, 0, got)
+                if (w < 0) { why = "write $w"; break }
+                frames += got
+                for (i in 0 until got) sum += buf[i].toDouble() * buf[i]
+                n += got
+                val now = System.nanoTime()
+                if (now - lastCheck > 1_000_000_000L) {
+                    lastCheck = now
+                    val rms = Math.sqrt(sum / maxOf(n, 1)) / 32768.0
+                    val db = if (rms > 0) 20 * Math.log10(rms) else -120.0
+                    loudest = maxOf(loudest, db)
+                    line(String.format(java.util.Locale.US, "%s %.1f dBFS, %.0f с, выход %s", who, db, frames.toDouble() / rate,
+                        to.routedDevice?.let { "${it.type}:${it.productName}" } ?: "?"))
+                    sum = 0.0; n = 0
+                }
+            }
+        } catch (e: Throwable) {
+            why = describe(e)
+        } finally {
+            runCatching { from.stop() }; from.release()
+            runCatching { to.stop() }; to.release()
+            line(String.format(java.util.Locale.US, "%s: закончено (%s), %d с, громче всего %.1f dBFS", who, why, frames / rate, loudest))
+        }
+    }
+
+    private fun watchdog() {
+        val until = System.nanoTime() + 30 * 60 * 1_000_000_000L
+        while (relayOn) {
+            Thread.sleep(500)
+            val why = when {
+                System.nanoTime() - relayAlive > ALIVE_NS -> "приложение не подтвердило звонок за 6 с"
+                System.nanoTime() > until -> "30 минут"
+                audio.mode != MODE_CALL_REDIRECT -> "mode ${audio.mode}"
+                else -> null
+            } ?: continue
+            synchronized(relayLock) { stopRelayLocked(why) }
+            return
+        }
+    }
+
+    private fun stopRelayLocked(why: String) {
+        if (!relayOn && threads.isEmpty()) return
+        relayOn = false
+        runCatching { downRecord?.stop() }
+        runCatching { micRecord?.stop() }
+        threads.filter { it !== Thread.currentThread() }.forEach { it.join(1500) }
+        threads = emptyList()
+        relayTrack = null; downRecord = null; micRecord = null
+        runCatching { audio.mode = AudioManager.MODE_NORMAL }
+        Log.i(TAG, "redirect off: $why")
+        relayTo = "$relayTo, выкл: $why"
     }
 
     private fun stopLocked() {
@@ -238,6 +425,12 @@ class CallAudioService() : ICallAudio.Stub() {
     companion object {
         private const val TAG = "HebrewLiveCall"
         private const val RATE = 16000
+        private const val MODE_CALL_REDIRECT = 5
+        private const val ALIVE_NS = 6_000_000_000L
+        /** Output 1: headphones first (Bluetooth too since 0.53.4: Igor listens with a headset), else the loudspeaker. */
+        private val HEADPHONES = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)
         /** The error with its causes, so a reflection failure says what actually went wrong. */
         fun describe(e: Throwable): String {
             val parts = mutableListOf<String>()

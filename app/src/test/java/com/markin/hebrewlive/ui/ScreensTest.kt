@@ -332,7 +332,7 @@ class ScreensTest {
         rule.onNodeWithText("Показывать иврит").assertExists()
         rule.onNodeWithText("Второй перевод").assertDoesNotExist()
         // 0.53.0: the trials are gone
-        for (t in listOf("Три микрофона (проба)", "Направленный микрофон (проба)", "Способ вывода", "Собеседник через приложение",
+        for (t in listOf("Три микрофона (проба)", "Направленный микрофон (проба)", "Способ вывода",
             "Собеседник, пока идёт озвучка")) rule.onNodeWithText(t).assertDoesNotExist()
     }
 

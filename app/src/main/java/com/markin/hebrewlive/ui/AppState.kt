@@ -95,6 +95,9 @@ class AppState {
     var voiceM by mutableStateOf("")
     var voiceRate by mutableStateOf("1.5")
     var voiceVolume by mutableStateOf("1.0")
+    /** The other side through the app ("off", "0", "1", "2"; 16.12, back in 0.53.4) and its loudness. */
+    var relayOut by mutableStateOf("off")
+    var relayGain by mutableStateOf("1.0")
     var textSize by mutableStateOf("large")
 
     // debug

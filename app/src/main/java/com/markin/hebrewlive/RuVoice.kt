@@ -43,6 +43,10 @@ class RuVoice(private val context: Context) {
         }
     }
     @Volatile private var speakingInCall = false
+    /** Told true when the voice starts reading to a call and false when it has nothing left (Core ducks the relay). */
+    @Volatile var onSpeaking: ((Boolean) -> Unit)? = null
+    @Volatile private var speaking = false
+    private fun speaking(on: Boolean) { if (speaking != on) { speaking = on; runCatching { onSpeaking?.invoke(on) } } }
     /** Telecom said the call is gone; until the next session nothing more is read to it. */
     @Volatile private var callGone = false
 
@@ -114,7 +118,7 @@ class RuVoice(private val context: Context) {
     private fun next() {
         val t = tts ?: return
         while (true) {
-            val item = queue.removeFirstOrNull() ?: run { busy = false; return }
+            val item = queue.removeFirstOrNull() ?: run { busy = false; speaking(false); return }
             val waited = (SystemClock.elapsedRealtime() - item.at) / 1000.0
             val m = mix
             val (skip, rate) = plan(waited, queue.size, m.rate)
@@ -124,6 +128,7 @@ class RuVoice(private val context: Context) {
             }
             speakingInCall = item.inCall
             busy = true
+            speaking(item.inCall)
             item.voice?.let { name -> t.voices?.firstOrNull { it.name == name }?.let { t.voice = it } }
             t.setAudioAttributes(attributes(item.inCall))
             t.setSpeechRate(rate)
@@ -152,7 +157,7 @@ class RuVoice(private val context: Context) {
     }
 
     fun stop() {
-        synchronized(queue) { queue.clear(); busy = false }
+        synchronized(queue) { queue.clear(); busy = false; speaking(false) }
         tts?.stop()
     }
 
